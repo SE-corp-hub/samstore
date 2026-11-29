@@ -11,6 +11,7 @@ import { prisma } from "../persistence/prisma-repositories.js";
 import { OrderAdminService } from "../admin/order-admin.service.js";
 import { manilaDate } from "../domain/reports.js";
 import { hubExtras, hubShelves } from "./hub-extras.js";
+import type { HubDay } from "./hub-orders.service.js";
 
 const run = `HEX${Date.now()}${Math.floor(Math.random() * 1000)}`;
 const storeIds: string[] = [];
@@ -203,12 +204,32 @@ test("selling days: sales, cost, expenses and profit from the sales book, for th
   const days = await extras.days(fx.storeId, 3, now);
   assert.equal(days.filter((d) => d.location === "").length, 3, "every day has a row for the whole store, also a day with no sale");
   const of = (location: string) => days.find((d) => d.day === today && d.location === location);
-  assert.deepEqual(of(""), {
+  // The split for the hub's Sales numbers is checked on its own (its order follows the book's).
+  const bare = (location: string) => {
+    const rest: Partial<HubDay> = { ...of(location) };
+    delete rest.parts;
+    return rest;
+  };
+  const parts = (location: string) =>
+    [...(of(location)?.parts ?? [])].sort((a, b) => `${a.kind} ${a.name}`.localeCompare(`${b.kind} ${b.name}`));
+  assert.deepEqual(bare(""), {
     day: today, location: "", salesMinor: 300_000 + 420_000, costMinor: 240_000, expensesMinor: 70_000, profitMinor: 720_000 - 240_000 - 70_000,
     orders: 2, noCostUnits: 3, hubSalesMinor: 300_000, hubOrders: 1,
   });
-  assert.deepEqual(of("S2"), { day: today, location: "S2", salesMinor: 300_000, costMinor: 240_000, expensesMinor: 20_000, profitMinor: 40_000, orders: 1, noCostUnits: 0, hubSalesMinor: 300_000, hubOrders: 1 });
-  assert.deepEqual(of("S1"), { day: today, location: "S1", salesMinor: 420_000, costMinor: 0, expensesMinor: 0, profitMinor: 420_000, orders: 1, noCostUnits: 3, hubSalesMinor: 0, hubOrders: 0 });
+  assert.deepEqual(bare("S2"), { day: today, location: "S2", salesMinor: 300_000, costMinor: 240_000, expensesMinor: 20_000, profitMinor: 40_000, orders: 1, noCostUnits: 0, hubSalesMinor: 300_000, hubOrders: 1 });
+  assert.deepEqual(bare("S1"), { day: today, location: "S1", salesMinor: 420_000, costMinor: 0, expensesMinor: 0, profitMinor: 420_000, orders: 1, noCostUnits: 3, hubSalesMinor: 0, hubOrders: 0 });
+  // By way of selling (the hub's own order says "hub": the hub knows how it was sold) and by item, with its cost.
+  assert.deepEqual(parts(""), [
+    { kind: "channel", name: "counter", salesMinor: 420_000, costMinor: 0 },
+    { kind: "channel", name: "hub", salesMinor: 300_000, costMinor: 0 },
+    { kind: "rice", name: "Dinorado 25kg", salesMinor: 300_000, costMinor: 240_000 },
+    { kind: "rice", name: "Jasmine 25kg", salesMinor: 420_000, costMinor: 0 },
+  ]);
+  assert.deepEqual(parts("S2"), [
+    { kind: "channel", name: "hub", salesMinor: 300_000, costMinor: 0 },
+    { kind: "rice", name: "Dinorado 25kg", salesMinor: 300_000, costMinor: 240_000 },
+  ]);
+  assert.deepEqual(days.find((d) => d.day !== today && d.location === "")?.parts, [], "a day with no sale has no parts");
   assert.equal(days[0]?.day, today, "today first");
 });
 

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hubOrderCost, hubPriceReason, phoneKey, priceChangeLines, shelvesAway } from "./hub-extras.js";
+import { hubChannel, hubOrderCost, hubPriceReason, phoneKey, priceChangeLines, shelvesAway } from "./hub-extras.js";
 
 test("a mobile number is the same person however it was typed", () => {
   assert.equal(phoneKey("0917 123 4567"), "9171234567");
@@ -78,4 +78,13 @@ test("the hub is told only the rice held away from the order's own shelf, net of
   assert.deepEqual(shelvesAway("w1", legs), [{ location: "S2", name: "Extra Rice Store", items: [{ name: "Dinorado 25kg", quantity: 4 }] }]);
   assert.deepEqual(shelvesAway("w1", legs.slice(0, 1)), [], "all on its own shelf: nothing to tell");
   assert.deepEqual(shelvesAway("w2", legs.slice(0, 2)), [{ location: "S1", name: "Bogs and Lucy", items: [{ name: "Dinorado 25kg", quantity: 6 }] }]);
+});
+
+test("how a sale was made, in the hub's words: the register, a pre-order and a manual sale are the counter", () => {
+  assert.equal(hubChannel("pos"), "counter");
+  assert.equal(hubChannel("PRE_ORDER"), "counter");
+  assert.equal(hubChannel(null), "counter");
+  assert.equal(hubChannel("online"), "shop");
+  assert.equal(hubChannel("AGENT"), "agent");
+  assert.equal(hubChannel("hub"), "hub", "the hub knows how each of its own orders was sold");
 });
