@@ -1501,3 +1501,13 @@ Owner, 26 Nov 2026, after a full test of the three businesses (Samrice, Samrice 
 - **Customers by location.** Each customer sent to the hub now carries `location`, the code of the place they were added at (`StoreCustomer.addedAtId`), so the hub files a new customer under the business that sells from that location instead of always the first one. Empty when not known.
 - No database change. No screen change here.
 - Tests: `integrations/hub-taps.test.ts` (1 new, 1 extended), `integrations/hub-orders.service.test.ts` (version and customer shape). Run together with the hub on a local copy with three linked businesses: Confirm tapped in the hub confirmed the order here within one beat, and a fresh hub copy filed each customer under its own business.
+
+## 2026-11-29 — SE Corp Hub link: each selling day split by way of selling and by item
+
+The owner's Sales numbers plan in the hub (step 3, "Steps 2 to 4 finish", 29 Nov 2026) shows where sales come from and which rice sells. The hub already asked for the selling days (`daysWanted`); each day now also carries its split.
+
+- `HubDay.parts`: `[{ kind: "channel" | "rice", name, salesMinor, costMinor }]`, for the whole store and each location, from the same sales book as the day's totals (so the parts add up to `salesMinor`, sales taken back included).
+- `channel`: how each sale was made, in the hub's words (`hubChannel`): `counter` (the register, a pre-order, a manual sale), `shop` (the online store), `agent`, and `hub` (the hub's own orders; the hub knows how each of those was sold, so it splits them itself).
+- `rice`: each item's name with its sales and its cost (the cost frozen on the line, as in the day's cost). The hub adds the names up by kind of rice, so the names here are never changed.
+- No link version change: an older hub reads past `parts`. No database change. No screen change here.
+- Tests: `integrations/hub-extras.test.ts` (1 new: `hubChannel`), `integrations/hub-extras-db.test.ts` (selling days test extended with the split, against a real database).

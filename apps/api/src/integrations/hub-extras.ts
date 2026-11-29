@@ -18,7 +18,7 @@ import { MAX_REASON_LENGTH } from "../domain/price-override.js";
 import { dayRange, manilaDate } from "../domain/reports.js";
 import { bookLines, salesBook } from "../reports/sales-book.js";
 import type { OrderEditLine } from "../admin/order-admin.service.js";
-import type { HubDay, HubExtras, HubPriceChange, PlacedInfo } from "./hub-orders.service.js";
+import type { HubDay, HubDayPart, HubExtras, HubPriceChange, PlacedInfo } from "./hub-orders.service.js";
 
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
 
@@ -151,6 +151,13 @@ export function priceChangeLines(
 /** Changes an order's lines (OrderAdminService.replaceOrderItems): the hub's price change goes through the same door as the screen's. */
 type ReplaceItems = (storeId: string, orderId: string, items: OrderEditLine[], actorId: string | null, role?: string) => Promise<{ ok: true } | { ok: false; error: { message?: string; errors?: string[] } }>;
 
+/** How a sale was made, in the words the hub reads: the counter (the register, a pre-order, a manual sale), the online
+ * shop, an agent, or the hub itself (the hub knows how each of its own orders was sold). */
+export function hubChannel(source: string | null): string {
+  const s = (source ?? "").toLowerCase();
+  return s === "hub" ? "hub" : s === "online" ? "shop" : s === "agent" ? "agent" : "counter";
+}
+
 export function hubExtras(prisma: PrismaClient, replaceItems: ReplaceItems): Omit<HubExtras, "buys"> {
   /** This store's customer for a hub order: the one the hub named, else the one with this mobile number, else a new one. */
   async function customerFor(storeId: string, info: PlacedInfo, locationId: string | null): Promise<string | null> {
@@ -232,6 +239,17 @@ export function hubExtras(prisma: PrismaClient, replaceItems: ReplaceItems): Omi
       );
       const codes = new Map((await prisma.warehouse.findMany({ where: { storeId }, select: { id: true, code: true } })).map((w) => [w.id, w.code ?? ""]));
       const rows = new Map<string, HubDay>();
+      // Each row's split by way of selling and by item, added up as the book is read.
+      const split = new Map<HubDay, Map<string, HubDayPart>>();
+      const part = (r: HubDay, kind: HubDayPart["kind"], name: string, salesMinor: number, costMinor: number) => {
+        let m = split.get(r);
+        if (!m) split.set(r, (m = new Map()));
+        const k = `${kind} ${name}`;
+        const p = m.get(k) ?? { kind, name, salesMinor: 0, costMinor: 0 };
+        p.salesMinor += salesMinor;
+        p.costMinor += costMinor;
+        m.set(k, p);
+      };
       // Every day of the range has a row for the whole store, so a day with no sale reads 0 in the hub, not "unknown".
       const row = (day: string, location: string) => {
         const k = `${day} ${location}`;
@@ -248,6 +266,7 @@ export function hubExtras(prisma: PrismaClient, replaceItems: ReplaceItems): Omi
       for (const e of book.entries) {
         both(manilaDate(e.at), e.locationId, (r) => {
           r.salesMinor += e.sign * e.totalMinor;
+          part(r, "channel", hubChannel(e.source), e.sign * e.totalMinor, 0);
           if (e.sign === 1) r.orders += 1;
           if (e.source === "hub") {
             r.hubSalesMinor += e.sign * e.totalMinor;
@@ -260,11 +279,15 @@ export function hubExtras(prisma: PrismaClient, replaceItems: ReplaceItems): Omi
         both(manilaDate(l.entry.at), l.entry.locationId, (r) => {
           r.costMinor += l.costMinor;
           if (none) r.noCostUnits += l.line.quantity;
+          part(r, "rice", l.line.productName.trim().slice(0, 120) || "Other", l.salesMinor, l.costMinor);
         });
       }
       const spent = await prisma.expense.findMany({ where: { storeId, voidedAt: null, spentAt: range }, select: { amountMinor: true, spentAt: true, locationId: true } });
       for (const x of spent) both(manilaDate(x.spentAt), x.locationId, (r) => (r.expensesMinor += x.amountMinor));
-      for (const r of rows.values()) r.profitMinor = r.salesMinor - r.costMinor - r.expensesMinor;
+      for (const r of rows.values()) {
+        r.profitMinor = r.salesMinor - r.costMinor - r.expensesMinor;
+        r.parts = [...(split.get(r)?.values() ?? [])].filter((p) => p.salesMinor !== 0 || p.costMinor !== 0);
+      }
       return [...rows.values()].sort((a, b) => (a.day === b.day ? a.location.localeCompare(b.location) : a.day < b.day ? 1 : -1));
     },
   };

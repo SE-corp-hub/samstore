@@ -87,6 +87,18 @@ export interface HubDay {
   /** The part of the sales that came through the hub, so the two sides can be compared. */
   hubSalesMinor: number;
   hubOrders: number;
+  /**
+   * The day split for the hub's Sales numbers (29 Nov 2026): by way of selling (`channel`: counter, shop, agent, hub)
+   * and by item (`rice`: the item's name; the hub adds them up by kind of rice). An older hub reads past it.
+   */
+  parts?: HubDayPart[];
+}
+
+export interface HubDayPart {
+  kind: "channel" | "rice";
+  name: string;
+  salesMinor: number;
+  costMinor: number;
 }
 
 /** The parts of the hub link that need this store's database; each has a harmless default for tests. */
