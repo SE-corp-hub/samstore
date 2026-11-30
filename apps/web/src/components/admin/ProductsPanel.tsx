@@ -17,6 +17,7 @@ import PhotoPicker, { type PhotoChange } from "./PhotoPicker";
 import ProductPhoto from "./ProductPhoto";
 import { kg, peso, pesosToMinor } from "../../lib/number-format";
 import { toast } from "../../lib/toast";
+import { DeleteDialog, HideAtDialog, ShowsAt, hiddenWords, sendHideAt, sendRestore } from "./ProductStoreHide";
 
 /** A sack big enough to also sell per kilo (10 kg or more; the 5 kg packs stay packs). */
 const canSellPerKilo = (p: AdminProduct) => !p.soldByWeight && p.stockBaseUnit === "g" && (p.stockBaseQuantity ?? 0) >= 10_000;
@@ -176,6 +177,10 @@ export interface AdminProduct {
   addedBy?: string | null;
   /** Made by counter staff: waits for the owner's "Looks right". */
   toCheck?: boolean;
+  /** 2026-11-30: the stores (Warehouse ids) where it is hidden from POS, Pre-order and the price list. */
+  hiddenAtIds?: string[];
+  /** Deleted (Products → Delete); only on the Deleted list. */
+  deletedAt?: string | null;
   related: { id: string; name: string; priceMinor: number; isActive: boolean }[];
   upsell: { id: string; name: string; priceMinor: number; isActive: boolean }[];
   category: { id: string; name: string; slug: string } | null;
@@ -337,7 +342,12 @@ export default function ProductsPanel({ role = "" }: { role?: string }) {
   // Finding a rice: search (server), then group buttons, the tiles (All / Below cost / To check / Hidden) and sort.
   const [search, setSearch] = useState("");
   const [group, setGroup] = useState("");
-  const [view, setView] = useState<"all" | "below" | "check" | "hidden">("all");
+  const [view, setView] = useState<"all" | "below" | "check" | "hidden" | "hiddenAt" | "deleted">("all");
+  // 2026-11-30: "Hidden at a store" tile: which store (empty = any store).
+  const [hiddenStore, setHiddenStore] = useState("");
+  const [deletedList, setDeletedList] = useState<AdminProduct[]>([]);
+  const [hideAsk, setHideAsk] = useState<{ hide: boolean; ids: string[] } | null>(null);
+  const [deleteIds, setDeleteIds] = useState<string[] | null>(null);
   const [sort, setSort] = useState<"name" | "price" | "stock" | "newest">("name");
   // Print labels: tick boxes show only while choosing.
   const [picking, setPicking] = useState(false);
@@ -398,6 +408,29 @@ export default function ProductsPanel({ role = "" }: { role?: string }) {
     }).catch(() => undefined);
   }, []);
   const homeName = places.find((w) => w.id === homeId)?.name ?? "your store";
+  // 2026-11-30 (owner's choice): the owner hides rice at any store; a manager only at their own store.
+  const hideStores = ownerRole ? places.map((w) => w.id) : role === "MANAGER" && homeId ? [homeId] : [];
+  const canHide = hideStores.length > 0;
+  // Delete and Bring back: the owner (or a manager with full Products access).
+  const canDelete = canSetUp;
+  const loadDeleted = useCallback(async () => {
+    if (!canDelete) { setDeletedList([]); return; }
+    try {
+      const res = await fetch(`${API_URL}/admin/products?deleted=1`, { headers: adminHeaders() });
+      const d = await res.json().catch(() => null);
+      if (res.ok) setDeletedList((d?.products ?? []) as AdminProduct[]);
+    } catch { /* the Deleted tile just stays hidden */ }
+  }, [canDelete]);
+  useEffect(() => { void loadDeleted(); }, [loadDeleted]);
+  const reloadAll = async () => { await Promise.all([load(), loadDeleted(), loadHere()]); };
+  const bringBack = async (ids: string[]) => {
+    const why = await sendRestore(ids);
+    if (why) { setError(why); return; }
+    const names = deletedList.filter((p) => ids.includes(p.id)).map((p) => p.name);
+    toast(names.length === 1 ? `${names[0]} is back` : `${ids.length} rice are back`, "success");
+    setPicking(false); setSelected([]);
+    await reloadAll();
+  };
   const loadHere = useCallback(async () => {
     if (!hereMode || !homeId) return;
     try {
@@ -679,9 +712,17 @@ export default function ProductsPanel({ role = "" }: { role?: string }) {
   const belowCount = products.filter(isBelow).length;
   const checkCount = canSetUp ? products.filter((p) => p.toCheck).length : 0;
   const hiddenCount = products.filter((p) => !p.isActive).length;
+  /** Hidden at a store: a store login counts its own store only. */
+  const hiddenAtSome = (p: AdminProduct) => (hereMode && homeId ? !!p.hiddenAtIds?.includes(homeId) : (p.hiddenAtIds?.length ?? 0) > 0);
+  const hiddenAtCount = products.filter(hiddenAtSome).length;
+  const deletedCount = deletedList.length;
   const sellingCount = products.length - hiddenCount;
   // A tile whose count dropped to 0 (the last one was fixed) falls back to All.
-  const viewNow = (view === "below" && belowCount === 0) || (view === "check" && checkCount === 0) || (view === "hidden" && hiddenCount === 0) ? "all" : view;
+  const viewNow = (view === "below" && belowCount === 0) || (view === "check" && checkCount === 0) || (view === "hidden" && hiddenCount === 0)
+    || (view === "hiddenAt" && hiddenAtCount === 0) || (view === "deleted" && deletedCount === 0) ? "all" : view;
+  const hiddenStoreNow = places.some((w) => w.id === hiddenStore) ? hiddenStore : "";
+  // A new tile = a new list: nothing stays ticked from the one before.
+  useEffect(() => { setSelected([]); }, [viewNow]);
   const NO_GROUP = "none";
   const groups = useMemo(() => {
     const count = new Map<string, number>();
@@ -691,17 +732,18 @@ export default function ProductsPanel({ role = "" }: { role?: string }) {
   }, [products, categories]);
   const groupNow = groups.some((g) => g.id === group) ? group : "";
   const shown = useMemo(() => {
-    const rows = products.filter((p) =>
+    const rows = (viewNow === "deleted" ? deletedList : products).filter((p) =>
       matchesAddedAt(p, madeAt)
       && (!groupNow || (p.category?.id ?? NO_GROUP) === groupNow)
-      && (viewNow === "all" ? true : viewNow === "below" ? isBelow(p) : viewNow === "check" ? !!p.toCheck : !p.isActive));
+      && (viewNow === "all" || viewNow === "deleted" ? true : viewNow === "below" ? isBelow(p) : viewNow === "check" ? !!p.toCheck
+        : viewNow === "hiddenAt" ? (hiddenStoreNow ? !!p.hiddenAtIds?.includes(hiddenStoreNow) : hiddenAtSome(p)) : !p.isActive));
     const by = sort === "price" ? (a: AdminProduct, b: AdminProduct) => shownPrice(a) - shownPrice(b)
       : sort === "stock" ? (a: AdminProduct, b: AdminProduct) => b.availableQuantity - a.availableQuantity
       : sort === "newest" ? null
       : (a: AdminProduct, b: AdminProduct) => a.name.localeCompare(b.name);
     return by ? [...rows].sort(by) : [...rows].reverse(); // the server lists oldest first
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [products, madeAt, groupNow, viewNow, sort, herePrices, hereMode]);
+  }, [products, deletedList, madeAt, groupNow, viewNow, hiddenStoreNow, sort, herePrices, hereMode, homeId]);
 
   const canLine = full && hereMode ? `The owner gave managers full access. Tap Edit on a rice to change anything on it. The price shown is ${homeName}'s.`
     : canSetUp ? "Tap Edit on a rice to change its name, price, cost or picture. The price here is for all stores."
@@ -771,10 +813,20 @@ export default function ProductsPanel({ role = "" }: { role?: string }) {
       </section>
   );
 
+  /** Where this rice sells: one button per store (2026-11-30). */
+  const showsAt = ed && !ed.deletedAt && places.length > 0 && (
+    <ShowsAt productId={ed.id} productName={ed.name} hiddenAtIds={ed.hiddenAtIds ?? []} places={places} canChange={hideStores}
+      onChanged={(next) => {
+        setProducts((ps) => ps.map((x) => (x.id === ed.id ? { ...x, hiddenAtIds: next } : x)));
+        setModal((m) => (m.editing?.id === ed.id ? { ...m, editing: { ...m.editing, hiddenAtIds: next } } : m));
+      }} />
+  );
+
   const storeBody = ed && storeEdit && (
     <>
       <ScopeTag scope="store" storeName={homeName} />
       {hereCard}
+      {showsAt}
       {storeMode && (
         <section className="prod-sec">
           <div><ScopeTag scope="business" /></div>
@@ -805,6 +857,8 @@ export default function ProductsPanel({ role = "" }: { role?: string }) {
           {hereCard}
         </>
       )}
+      {/* 2026-11-30: where it sells comes first (one tap per store). */}
+      {showsAt}
       {/* A product is the same rice at every store (2026-11-21: say so, so nobody thinks it changes one store only). */}
       <ScopeTag scope="business" />
       {locked && (
@@ -1025,20 +1079,49 @@ export default function ProductsPanel({ role = "" }: { role?: string }) {
           {picking ? (
             <>
               <button type="button" className="btn btn-outline-dark" onClick={() => { setPicking(false); setSelected([]); }}>Cancel</button>
-              <button type="button" className="btn btn-primary" disabled={selected.length === 0} onClick={() => setLabelOpen(true)}>
-                <i className="bi bi-printer me-2" aria-hidden="true"></i>Print {selected.length} {selected.length === 1 ? "label" : "labels"}
-              </button>
+              <span className="prod-picked" role="status">{selected.length} chosen</span>
             </>
           ) : (
             <>
-              <button type="button" className="btn btn-outline-primary" onClick={() => setPicking(true)}><i className="bi bi-tags me-2" aria-hidden="true"></i>Print labels</button>
+              <button type="button" className="btn btn-outline-primary" onClick={() => setPicking(true)}><i className="bi bi-check2-square me-2" aria-hidden="true"></i>Select</button>
               {canSetUp && <button type="button" className="btn btn-outline-primary" onClick={() => setSeveral(true)}><i className="bi bi-table me-2" aria-hidden="true"></i>Add several</button>}
               {canAdd && <button type="button" className="btn btn-primary" onClick={openCreate}><i className="bi bi-plus-lg me-2" aria-hidden="true"></i>New rice</button>}
             </>
           )}
         </div>
       </div>
-      <p className="prod-can" role="note"><i className="bi bi-info-circle-fill" aria-hidden="true"></i><span>{picking ? "Tick the rice you want labels for, then tap Print." : canLine}</span></p>
+      <p className="prod-can" role="note"><i className="bi bi-info-circle-fill" aria-hidden="true"></i><span>{picking ? (viewNow === "deleted" ? "Tick the rice to bring back, then tap Bring back." : "Tick the rice, then choose what to do with them below.") : canLine}</span></p>
+      {/* Select: what to do with the ticked rice. Sticks at the top while the list scrolls. */}
+      {picking && (
+        <div className="prod-pick-bar" role="group" aria-label="With the chosen rice">
+          {viewNow === "deleted" ? (
+            <button type="button" className="btn btn-primary" disabled={selected.length === 0} onClick={() => void bringBack(selected)}>
+              <i className="bi bi-arrow-counterclockwise me-2" aria-hidden="true"></i>Bring back {selected.length || ""}
+            </button>
+          ) : (
+            <>
+              <button type="button" className="btn btn-outline-primary" disabled={selected.length === 0} onClick={() => setLabelOpen(true)}>
+                <i className="bi bi-printer me-2" aria-hidden="true"></i>Print {selected.length === 1 ? "label" : "labels"}
+              </button>
+              {canHide && (
+                <>
+                  <button type="button" className="btn btn-dark" disabled={selected.length === 0} onClick={() => setHideAsk({ hide: true, ids: selected })}>
+                    <i className="bi bi-eye-slash me-2" aria-hidden="true"></i>Hide at stores
+                  </button>
+                  <button type="button" className="btn btn-outline-dark" disabled={selected.length === 0} onClick={() => setHideAsk({ hide: false, ids: selected })}>
+                    <i className="bi bi-eye me-2" aria-hidden="true"></i>Show at stores
+                  </button>
+                </>
+              )}
+              {canDelete && (
+                <button type="button" className="btn btn-outline-danger" disabled={selected.length === 0} onClick={() => setDeleteIds(selected)}>
+                  <i className="bi bi-trash me-2" aria-hidden="true"></i>Delete
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
       {error && !modal.open && <div className="alert alert-danger py-2" role="alert">{error}</div>}
       {several && <AddSeveralProducts onClose={() => setSeveral(false)} onDone={load} />}
 
@@ -1059,10 +1142,35 @@ export default function ProductsPanel({ role = "" }: { role?: string }) {
         )}
         {hiddenCount > 0 && (
           <button type="button" className={`prod-tile prod-tile-hidden${viewNow === "hidden" ? " is-on" : ""}`} aria-pressed={viewNow === "hidden"} onClick={() => setView("hidden")}>
-            <span className="prod-tile-num">{hiddenCount}</span><span className="prod-tile-word"><i className="bi bi-eye-slash-fill" aria-hidden="true"></i>Hidden from sale</span>
+            <span className="prod-tile-num">{hiddenCount}</span><span className="prod-tile-word"><i className="bi bi-eye-slash-fill" aria-hidden="true"></i>Off sale everywhere</span>
+          </button>
+        )}
+        {hiddenAtCount > 0 && (
+          <button type="button" className={`prod-tile prod-tile-hidden${viewNow === "hiddenAt" ? " is-on" : ""}`} aria-pressed={viewNow === "hiddenAt"} onClick={() => setView("hiddenAt")}>
+            <span className="prod-tile-num">{hiddenAtCount}</span><span className="prod-tile-word"><i className="bi bi-shop" aria-hidden="true"></i>{hereMode ? `Hidden at ${homeName}` : "Hidden at a store"}</span>
+          </button>
+        )}
+        {deletedCount > 0 && (
+          <button type="button" className={`prod-tile prod-tile-deleted${viewNow === "deleted" ? " is-on" : ""}`} aria-pressed={viewNow === "deleted"} onClick={() => { setView("deleted"); setSelected([]); }}>
+            <span className="prod-tile-num">{deletedCount}</span><span className="prod-tile-word"><i className="bi bi-trash" aria-hidden="true"></i>Deleted</span>
           </button>
         )}
       </div>
+      {/* Hidden at a store: which store (the owner sees every store). */}
+      {viewNow === "hiddenAt" && !hereMode && places.length > 1 && (
+        <div className="prod-groups" role="group" aria-label="Hidden at which store">
+          <button type="button" className={`btn ${hiddenStoreNow === "" ? "btn-dark" : "btn-outline-dark"}`} aria-pressed={hiddenStoreNow === ""} onClick={() => setHiddenStore("")}>Any store</button>
+          {places.map((w) => {
+            const n = products.filter((p) => p.hiddenAtIds?.includes(w.id)).length;
+            return (
+              <button key={w.id} type="button" className={`btn ${hiddenStoreNow === w.id ? "btn-dark" : "btn-outline-dark"}`} aria-pressed={hiddenStoreNow === w.id} disabled={n === 0} onClick={() => setHiddenStore(w.id)}>
+                {w.name} <span className="prod-group-n">{n}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {viewNow === "deleted" && <p className="prod-deleted-note" role="note">Deleted rice are gone from every store. Past sales and reports keep them. Tap Bring back to put one back as it was.</p>}
 
       <div className="prod-tools">
         <div className="prod-search">
@@ -1099,7 +1207,7 @@ export default function ProductsPanel({ role = "" }: { role?: string }) {
       ) : shown.length === 0 ? (
         <div className="prod-empty">
           <p className="mb-2">No rice matches these choices.</p>
-          <button type="button" className="btn btn-outline-dark" onClick={() => { setView("all"); setGroup(""); setMadeAt(""); }}>Show all rice</button>
+          <button type="button" className="btn btn-outline-dark" onClick={() => { setView("all"); setGroup(""); setMadeAt(""); setHiddenStore(""); }}>Show all rice</button>
         </div>
       ) : (
         <>
@@ -1115,9 +1223,9 @@ export default function ProductsPanel({ role = "" }: { role?: string }) {
               const own = hereMode && herePrices[p.id]?.locationPriceMinor != null;
               const below = isBelow(p);
               return (
-                <li key={p.id} className={`prod-row${p.isActive ? "" : " is-hidden"}${below ? " is-below" : ""}${picking ? " is-picking" : ""}`}>
+                <li key={p.id} className={`prod-row${p.isActive && !(hereMode && homeId && p.hiddenAtIds?.includes(homeId)) ? "" : " is-hidden"}${below ? " is-below" : ""}${picking ? " is-picking" : ""}`}>
                   {picking && (
-                    <input type="checkbox" className="form-check-input prod-tick" aria-label={`Label for ${p.name}`} checked={selected.includes(p.id)}
+                    <input type="checkbox" className="form-check-input prod-tick" aria-label={`Choose ${p.name}`} checked={selected.includes(p.id)}
                       onChange={(e) => setSelected((s) => (e.target.checked ? [...s, p.id] : s.filter((id) => id !== p.id)))} />
                   )}
                   <div className="prod-pic"><ProductPhoto photoKey={p.photoKey} size="thumb" /></div>
@@ -1132,7 +1240,11 @@ export default function ProductsPanel({ role = "" }: { role?: string }) {
                       {p.trackStock === false && <span className="prod-tag prod-tag-warn">Stock not counted</span>}
                       {below && <span className="prod-tag prod-tag-bad"><i className="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>Below cost</span>}
                       {isLow(p) && <span className="prod-tag prod-tag-warn"><i className="bi bi-arrow-down-circle-fill" aria-hidden="true"></i>Low</span>}
-                      {!p.isActive && <span className="prod-tag prod-tag-off"><i className="bi bi-eye-slash-fill" aria-hidden="true"></i>Hidden</span>}
+                      {!p.isActive && !p.deletedAt && <span className="prod-tag prod-tag-off"><i className="bi bi-eye-slash-fill" aria-hidden="true"></i>Off sale everywhere</span>}
+                      {p.isActive && (hereMode && homeId
+                        ? p.hiddenAtIds?.includes(homeId) && <span className="prod-tag prod-tag-off"><i className="bi bi-eye-slash-fill" aria-hidden="true"></i>Hidden at {homeName}</span>
+                        : hiddenWords(p.hiddenAtIds, places) && <span className="prod-tag prod-tag-off"><i className="bi bi-eye-slash-fill" aria-hidden="true"></i>{hiddenWords(p.hiddenAtIds, places)}</span>)}
+                      {p.deletedAt && <span className="prod-tag prod-tag-bad"><i className="bi bi-trash" aria-hidden="true"></i>Deleted {new Date(p.deletedAt).toLocaleDateString()}</span>}
                       {p.toCheck && <span className="prod-tag prod-tag-warn">To check</span>}
                       {p.taxExempt && <span className="prod-tag">No VAT</span>}
                     </span>
@@ -1155,9 +1267,15 @@ export default function ProductsPanel({ role = "" }: { role?: string }) {
                     {p.quantityReserved > 0 && <span className="prod-num-note">{qty(p, p.quantityReserved)} held for orders</span>}
                   </div>
                   <div className="prod-act">
-                    <button type="button" className="btn btn-outline-primary" aria-label={`${rowAction.word} ${p.name}`} onClick={() => openEdit(p)}>
-                      <i className={`bi ${rowAction.icon} me-2`} aria-hidden="true"></i>{rowAction.word}
-                    </button>
+                    {p.deletedAt ? (
+                      <button type="button" className="btn btn-primary" aria-label={`Bring back ${p.name}`} onClick={() => void bringBack([p.id])}>
+                        <i className="bi bi-arrow-counterclockwise me-2" aria-hidden="true"></i>Bring back
+                      </button>
+                    ) : (
+                      <button type="button" className="btn btn-outline-primary" aria-label={`${rowAction.word} ${p.name}`} onClick={() => openEdit(p)}>
+                        <i className={`bi ${rowAction.icon} me-2`} aria-hidden="true"></i>{rowAction.word}
+                      </button>
+                    )}
                   </div>
                 </li>
               );
@@ -1183,9 +1301,14 @@ export default function ProductsPanel({ role = "" }: { role?: string }) {
                     {error && <div className="alert alert-danger py-2 mt-3 mb-0" role="alert">{error}</div>}
                   </div>
                   <div className="modal-footer">
-                    {ed && canSetUp && (
-                      <button type="button" className={`btn me-auto ${ed.isActive ? "btn-outline-danger" : "btn-outline-primary"}`} disabled={saving} onClick={() => void toggleActive(ed)}>
-                        <i className={`bi ${ed.isActive ? "bi-eye-slash" : "bi-eye"} me-2`} aria-hidden="true"></i>{ed.isActive ? "Hide from sale" : "Put back on sale"}
+                    {ed && canDelete && (
+                      <button type="button" className="btn btn-outline-danger me-auto" disabled={saving} onClick={() => setDeleteIds([ed.id])}>
+                        <i className="bi bi-trash me-2" aria-hidden="true"></i>Delete
+                      </button>
+                    )}
+                    {ed && canSetUp && !ed.isActive && (
+                      <button type="button" className="btn btn-outline-primary" disabled={saving} onClick={() => void toggleActive(ed)}>
+                        <i className="bi bi-eye me-2" aria-hidden="true"></i>Put back on sale
                       </button>
                     )}
                     <button type="button" className="btn btn-outline-dark" onClick={closeModal}>{(storeEdit ? hereMaySave : !viewOnly) ? "Cancel" : "Close"}</button>
@@ -1199,6 +1322,21 @@ export default function ProductsPanel({ role = "" }: { role?: string }) {
           </div>
           <div className="modal-backdrop fade show"></div>
         </>
+      )}
+      {hideAsk && (
+        <HideAtDialog hide={hideAsk.hide} productIds={hideAsk.ids} places={places} canChange={hideStores} onClose={() => setHideAsk(null)}
+          onDone={() => { setHideAsk(null); setPicking(false); setSelected([]); void load(); }} />
+      )}
+      {deleteIds && (
+        <DeleteDialog productIds={deleteIds} onClose={() => setDeleteIds(null)}
+          onDone={() => { setDeleteIds(null); setPicking(false); setSelected([]); closeModal(); void reloadAll(); }}
+          onHideInstead={canHide && ownerRole ? (ids) => {
+            void sendHideAt(ids, hideStores, true).then((why) => {
+              if (why) { toast(why, "danger"); return; }
+              toast(ids.length === 1 ? "Hidden at every store" : `${ids.length} rice hidden at every store`, "success");
+              setDeleteIds(null); setPicking(false); setSelected([]); closeModal(); void load();
+            });
+          } : undefined} />
       )}
       {labelOpen && <LabelSheet productIds={selected} onClose={() => { setLabelOpen(false); setPicking(false); setSelected([]); }} />}
       {optionsFor && (

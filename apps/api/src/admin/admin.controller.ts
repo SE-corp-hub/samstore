@@ -22,6 +22,7 @@ import {
 } from "@nestjs/common";
 import { redactCost, seesCost } from "../domain/cost-redact.js";
 import { ownsProducts, productEditRefusal } from "../domain/product-edit-rights.js";
+import { cleanIds, deleteCheck, deleteProducts, hideRefusal, restoreProducts, setHiddenAt } from "./product-hide-delete.js";
 import { canSetLocationLock, cleanScreenIds, isOneStoreLogin, lockPinMatches, newLockSecret, readFeatureLock, readLocationLocks, writeFeatureLock, type LocationLock } from "../domain/feature-lock.js";
 import { verifyPassword } from "../auth/auth.domain.js";
 import { isOwnerSide, requireOwner } from "../auth/owner-only.js";
@@ -684,11 +685,15 @@ export class AdminController {
     @Query("maxPrice") maxPrice?: string,
     @Query("active") active?: string,
     @Headers("x-store-id") headerStoreId?: string,
+    @Query("deleted") deletedQ?: string,
   ) {
     const user = req.user;
     requireUser(user);
         const { storeId, role } = await resolveTenant(user, headerStoreId, TENANT_ROLES.ADMIN);
-        const unfiltered = !search && !categoryId && minPrice === undefined && maxPrice === undefined && active === undefined;
+        // 2026-11-30 Products → Deleted: the deleted rice (whoever may delete may see them, to bring them back).
+        const deleted = deletedQ === "1" || deletedQ === "true";
+        if (deleted) await refuseProductEdit(storeId, role, "owner-only");
+        const unfiltered = !search && !categoryId && minPrice === undefined && maxPrice === undefined && active === undefined && !deleted;
         const shownTo = <T,>(items: T): T => (seesCost(role) ? items : redactCost(items));
         // 2026-11-22: a store login's stock numbers are its own store's (wallKey: its own saved answer).
         const onlyLocationId = currentWall()?.locationId;
@@ -703,6 +708,7 @@ export class AdminController {
           minPriceMinor: minPrice ? Math.round(parseFloat(minPrice) * 100) : undefined,
           maxPriceMinor: maxPrice ? Math.round(parseFloat(maxPrice) * 100) : undefined,
           active: active === undefined ? undefined : active === "true",
+          deleted,
         });
         if (unfiltered) await cacheSet(cacheKey("products", storeId, wallKey()), items, 30_000);
         return { products: shownTo(items), storeId };
@@ -817,18 +823,81 @@ export class AdminController {
     return result.value;
   }
 
-  /** DELETE /admin/products/:id — soft delete. */
+  /**
+   * 2026-11-30 Products → Delete. POST /admin/products/delete-check { productIds } says which may go and
+   * why not (stock left at a store, open orders); POST /admin/products/delete { productIds } deletes the
+   * ones that may; POST /admin/products/restore { productIds } brings them back. Owner (or a manager with
+   * full Products access).
+   */
+  @Post("products/delete-check")
+  async productDeleteCheck(@Req() req: Request & { user?: AuthPrincipal }, @Body() body: { productIds?: unknown }, @Headers("x-store-id") headerStoreId?: string) {
+    const user = req.user;
+    requireUser(user);
+    const { storeId, role } = await resolveTenant(user, headerStoreId, TENANT_ROLES.ADMIN);
+    await refuseProductEdit(storeId, role, "owner-only");
+    const r = await deleteCheck(storeId, body?.productIds);
+    if (!r.ok) throw new HttpException({ type: "validation", message: r.message, errors: [r.message] }, HttpStatus.UNPROCESSABLE_ENTITY);
+    return { products: r.value };
+  }
+
+  @Post("products/delete")
+  async productsDelete(@Req() req: Request & { user?: AuthPrincipal }, @Body() body: { productIds?: unknown }, @Headers("x-store-id") headerStoreId?: string) {
+    const user = req.user;
+    requireUser(user);
+    const { storeId, role } = await resolveTenant(user, headerStoreId, TENANT_ROLES.ADMIN);
+    await refuseProductEdit(storeId, role, "owner-only");
+    const r = await deleteProducts(storeId, user.sub, body?.productIds);
+    if (!r.ok) throw new HttpException({ type: "validation", message: r.message, errors: [r.message] }, HttpStatus.UNPROCESSABLE_ENTITY);
+    await cacheBust(cacheKey("products", storeId));
+    await cacheBust(cacheKey("inventory", storeId));
+    return r.value;
+  }
+
+  @Post("products/restore")
+  async productsRestore(@Req() req: Request & { user?: AuthPrincipal }, @Body() body: { productIds?: unknown }, @Headers("x-store-id") headerStoreId?: string) {
+    const user = req.user;
+    requireUser(user);
+    const { storeId, role } = await resolveTenant(user, headerStoreId, TENANT_ROLES.ADMIN);
+    await refuseProductEdit(storeId, role, "owner-only");
+    const r = await restoreProducts(storeId, body?.productIds);
+    if (!r.ok) throw new HttpException({ type: "validation", message: r.message, errors: [r.message] }, HttpStatus.UNPROCESSABLE_ENTITY);
+    await cacheBust(cacheKey("products", storeId));
+    await cacheBust(cacheKey("inventory", storeId));
+    return r.value;
+  }
+
+  /**
+   * 2026-11-30 POST /admin/products/hide-at { productIds, warehouseIds, hide }: hide (or show again) rice at
+   * chosen stores. Owner: any store. A manager: only their own store. Heads and counters: refused.
+   */
+  @Post("products/hide-at")
+  async productsHideAt(@Req() req: Request & { user?: AuthPrincipal }, @Body() body: { productIds?: unknown; warehouseIds?: unknown; hide?: unknown }, @Headers("x-store-id") headerStoreId?: string) {
+    const user = req.user;
+    requireUser(user);
+    const { storeId, role } = await resolveTenant(user, headerStoreId, TENANT_ROLES.ADMIN);
+    if (typeof body?.hide !== "boolean") throw new HttpException({ type: "validation", message: "hide must be true or false", errors: ["hide must be true or false"] }, HttpStatus.UNPROCESSABLE_ENTITY);
+    const why = hideRefusal(role, currentWall()?.locationId ?? null, cleanIds(body?.warehouseIds));
+    if (why) throw new HttpException({ type: "forbidden", message: why }, HttpStatus.FORBIDDEN);
+    const r = await setHiddenAt(storeId, user.sub, body?.productIds, body?.warehouseIds, body.hide);
+    if (!r.ok) throw new HttpException({ type: "validation", message: r.message, errors: [r.message] }, HttpStatus.UNPROCESSABLE_ENTITY);
+    await cacheBust(cacheKey("products", storeId));
+    await cacheBust(cacheKey("inventory", storeId));
+    return r.value;
+  }
+
+  /** DELETE /admin/products/:id — delete one rice (the same check as Products → Delete). */
   @Delete("products/:id")
   async removeProduct(@Req() req: Request & { user?: AuthPrincipal }, @Param("id") id: string, @Headers("x-store-id") headerStoreId?: string) {
     const user = req.user;
     requireUser(user);
     const { storeId, role } = await resolveTenant(user, headerStoreId, TENANT_ROLES.ADMIN);
     await refuseProductEdit(storeId, role, "owner-only");
-    const result = await this.productsAdmin.remove(storeId, id);
-    if (!result.ok) throw new HttpException(result.error, statusFor(result.error));
+    const r = await deleteProducts(storeId, user.sub, [id]);
+    if (!r.ok) throw new HttpException({ type: "not_found", message: r.message }, HttpStatus.NOT_FOUND);
+    if (r.value.kept.length > 0) throw new HttpException({ type: "conflict", message: r.value.kept[0]!.blocks.join(" "), errors: r.value.kept[0]!.blocks }, HttpStatus.CONFLICT);
     await cacheBust(cacheKey("products", storeId));
     await cacheBust(cacheKey("inventory", storeId));
-    return result.value;
+    return { id };
   }
 
   /** POST /admin/products/:id/kilo-item — body { on }: "Also sell per kilo" on a sack rice (makes / hides its kilo item). */

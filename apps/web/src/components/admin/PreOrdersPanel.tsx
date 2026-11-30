@@ -65,6 +65,8 @@ interface PosProduct {
   isActive?: boolean;
   /** Kilo rice (sold per kilo): a pre-order counts whole items, so it is not offered here yet. */
   soldByWeight?: boolean;
+  /** 2026-11-30: the stores where it is hidden (Products → Where it sells): not offered at those stores. */
+  hiddenAtIds?: string[];
 }
 interface PosCustomer { id: string; name: string | null; email: string | null; phone: string | null; address?: string | null; addedAt?: { id: string; name: string } | null; }
 interface CartLine { product: PosProduct; quantity: number; variantId?: string | null; /** The store the rice is taken from (owner, 2026-11-30); empty = the pre-order's own store. */ from?: string | null; /** The owner chose `from` on Check. */ fromPicked?: boolean; /** What is typed in the price box, kept while typing. */ priceText?: string; /** Manual price (centavos each) when it differs from the list price. */ price?: number; reason?: string }
@@ -251,8 +253,9 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
   /** The products at this store's price, with this store's count. */
   const buildProducts = useMemo(
     // Kilo rice is sold at the counter (POS) only for now: a pre-order counts whole sacks and packs.
-    () => rawProducts.filter((p) => p.isActive !== false && !p.soldByWeight).map((p) => ({ ...p, group: p.category?.name ?? null, priceMinor: atStore.price.get(p.id) ?? p.priceMinor, shelf: atStore.stock.has(p.id) ? atStore.stock.get(p.id)! : null })),
-    [rawProducts, atStore],
+    // Hidden at this store (Products → Where it sells): not offered here.
+    () => rawProducts.filter((p) => p.isActive !== false && !p.soldByWeight && !(locationId && p.hiddenAtIds?.includes(locationId))).map((p) => ({ ...p, group: p.category?.name ?? null, priceMinor: atStore.price.get(p.id) ?? p.priceMinor, shelf: atStore.stock.has(p.id) ? atStore.stock.get(p.id)! : null })),
+    [rawProducts, atStore, locationId],
   );
   // Unit cost per product (from the counter list, saved for offline) and whether this login may see it.
   const [floors, setFloors] = useState<Map<string, { floorMinor: number; lowestMinor?: number; ownShelfCost: boolean; unit: string }>>(new Map());

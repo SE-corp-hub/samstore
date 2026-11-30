@@ -35,8 +35,9 @@ export class ProductAdminService {
 
   /** List with filters: search (name/SKU), category, price range, active status, featured, tag. */
   /** `onlyLocationId` (2026-11-22): a store login's stock numbers are its own store's only. */
-  async listFiltered(storeId: string, f: { search?: string; categoryId?: string; minPriceMinor?: number; maxPriceMinor?: number; active?: boolean; featured?: boolean; tag?: string; onlyLocationId?: string }) {
-    const where: Record<string, unknown> = { storeId };
+  /** `deleted` (2026-11-30): true = only the deleted rice (Products → Deleted, owner); otherwise deleted rice are left out. */
+  async listFiltered(storeId: string, f: { search?: string; categoryId?: string; minPriceMinor?: number; maxPriceMinor?: number; active?: boolean; featured?: boolean; tag?: string; onlyLocationId?: string; deleted?: boolean }) {
+    const where: Record<string, unknown> = { storeId, deletedAt: f.deleted ? { not: null } : null };
     if (f.search) {
       where.OR = [
         { name: { contains: f.search, mode: "insensitive" } },
@@ -63,6 +64,7 @@ export class ProductAdminService {
         variants: { orderBy: { name: "asc" }, select: { id: true, name: true, sku: true, priceMinor: true, costMinor: true, stockBaseQuantity: true, quantityOnHand: true, quantityReserved: true, isActive: true } },
         addons: { orderBy: { sortOrder: "asc" }, include: { options: { orderBy: { sortOrder: "asc" }, select: { id: true, name: true, priceMinor: true, isActive: true } } } },
         relationsFrom: { orderBy: { sortOrder: "asc" }, select: { kind: true, targetProduct: { select: { id: true, name: true, priceMinor: true, isActive: true } } } },
+        hiddenAt: { select: { warehouseId: true } },
       },
     });
     // "Also sell per kilo": each sack's kilo item (its own line in Products, found even when a filter hides it).
@@ -110,6 +112,9 @@ export class ProductAdminService {
       // Where it was made (store, screen, who) and whether the owner still has to check it.
       ...tagOf({ addedAtId: p.addedAtId, addedById: p.createdById, addedVia: p.addedVia }),
       toCheck: p.reviewStatus === "FOR_REVIEW",
+      // 2026-11-30: the stores (Warehouse ids) where this rice is hidden from POS, Pre-order and the price list.
+      hiddenAtIds: p.hiddenAt.map((h) => h.warehouseId),
+      deletedAt: p.deletedAt ? p.deletedAt.toISOString() : null,
       related: link("related"),
       upsell: link("upsell"),
       category: p.category,
@@ -378,14 +383,6 @@ export class ProductAdminService {
         });
       }
     });
-    return { ok: true, value: { id: productId } };
-  }
-
-  /** Soft-delete a product (isActive = false). */
-  async remove(storeId: string, productId: string): Promise<AdminResult<{ id: string }>> {
-    const product = await prisma.product.findFirst({ where: { id: productId, storeId } });
-    if (!product) return { ok: false, error: { type: "not_found", message: "Product not found" } };
-    await prisma.product.update({ where: { id: productId }, data: { isActive: false } });
     return { ok: true, value: { id: productId } };
   }
 

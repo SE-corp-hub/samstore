@@ -58,6 +58,7 @@ export class InventoryService {
         category: { select: { id: true, name: true } },
         stockLevels: true,
         variants: { orderBy: { name: "asc" }, select: { id: true, name: true, sku: true, costMinor: true, stockBaseQuantity: true, quantityOnHand: true, quantityReserved: true, isActive: true } },
+        hiddenAt: { select: { warehouseId: true } },
       },
       orderBy: { name: "asc" },
     });
@@ -92,6 +93,8 @@ export class InventoryService {
          reorderThreshold: threshold,
          /** The stores (location ids) where this rice is low, emptiest first. */
          lowAt,
+         /** 2026-11-30: stores where it is hidden from selling (Products → Where it sells). Its stock still counts. */
+         hiddenAtIds: p.hiddenAt.map((h) => h.warehouseId),
          costMinor: p.costMinor,
          trackStock: p.trackStock !== false,
          stockBaseUnit: p.stockBaseUnit,

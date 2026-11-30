@@ -1076,6 +1076,7 @@ html[data-text-size] .start-cust.chosen, .start-cust.chosen { border: 3px solid 
 .inv-badge { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0 0.45rem; border-radius: 6px; font-weight: 700; }
 .inv-badge-out { color: var(--inv-red); background: var(--inv-red-bg); }
 .inv-badge-low { color: var(--inv-amber); background: var(--inv-amber-bg); }
+.inv-badge-hidden { color: #4a4640; background: #ece8e1; }
 .inv-num { text-align: center; padding: 0.35rem 0.25rem; min-width: 3.4rem; }
 .inv-big { display: block; font-size: 1.65rem; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; color: #1f1d1a; }
 .inv-flag { display: block; font-size: 0.875rem; font-weight: 700; line-height: 1.2; }
