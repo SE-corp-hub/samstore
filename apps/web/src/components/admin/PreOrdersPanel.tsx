@@ -248,10 +248,6 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
   const [atStore, setAtStore] = useState<{ price: Map<string, number>; stock: Map<string, number> }>({ price: new Map(), stock: new Map() });
   const locRef = useRef<string | undefined>(undefined);
   const catalogAsk = useRef(0); // only the latest store asked for may fill the screen
-  const [moveTarget, setMoveTarget] = useState<Preorder | null>(null);
-  const [moveTo, setMoveTo] = useState("");
-  const [moveBusy, setMoveBusy] = useState(false);
-  const [moveError, setMoveError] = useState<string | null>(null);
   /** The products at this store's price, with this store's count. */
   const buildProducts = useMemo(
     // Kilo rice is sold at the counter (POS) only for now: a pre-order counts whole sacks and packs.
@@ -470,25 +466,6 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
     } catch (e) {
       setError(e instanceof Error ? e.message : "Void failed");
     }
-  };
-
-  /** The owner moves a waiting pre-order to another store: the rice follows, the agreed price stays. */
-  const doMovePre = async () => {
-    if (!moveTarget || !moveTo || moveBusy) return;
-    setMoveBusy(true); setMoveError(null);
-    try {
-      const res = await fetch(`${API_URL}/admin/pos/preorders/${moveTarget.id}/move`, {
-        method: "POST", headers: { "Content-Type": "application/json", ...adminHeaders() },
-        body: JSON.stringify({ locationId: moveTo }),
-      });
-      const d = await res.json().catch(() => null);
-      if (!res.ok) { setMoveError(d?.errors?.join(", ") ?? d?.message ?? "Could not move the pre-order. Try again."); return; }
-      toast(`${moveTarget.orderNumber} moved to ${d?.locationName ?? "the other store"}`);
-      setMoveTarget(null);
-      await Promise.all([loadPreorders(), loadBuilder()]);
-    } catch {
-      setMoveError("Could not move the pre-order. Check the internet and try again.");
-    } finally { setMoveBusy(false); }
   };
 
   const openFinalize = (p: Preorder) => {
@@ -810,8 +787,6 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
     { paidBy: p.paidBy ?? "cash", tenderedMinor: p.tenderedMinor, changeMinor: p.changeMinor, offline: true },
     storeName || "SAM STORE", new Date(p.completedAt ?? Date.now()));
 
-  /** Moving a pre-order between stores is the owner's, and only makes sense with more than one store. */
-  const canMove = isOwner && locations.length > 1;
   /** One pre-order as a card: who, what, how much, then the actions (Complete sale first). */
   const preCard = (p: Preorder, pastDue: boolean, local = false) => (
     <div className="col" key={p.id}>
@@ -841,11 +816,10 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
           {!local && p.status === "ON_HOLD" && (
             <>
               <button className="btn btn-success btn-lg w-100 mb-2" onClick={() => openFinalize(p)}><i className="bi bi-check2-circle me-1" aria-hidden="true"></i>Complete sale</button>
-              {/* The owner has a fourth action (move to another store), so the four sit two by two. */}
-              <div className={canMove ? "preorder-actions preorder-actions-4" : "d-flex gap-2"}>
+              {/* Print · Change · Delete for every role (Move store taken off 2026-11-30, the user's ask). */}
+              <div className="d-flex gap-2">
                 <button className="btn btn-outline-primary flex-fill" onClick={() => printSlip(preorderSlip(p))}><i className="bi bi-printer me-1" aria-hidden="true"></i>Print</button>
                 <button className="btn btn-outline-dark flex-fill" disabled={offline} onClick={() => void openPreEdit(p)}><i className="bi bi-pencil me-1" aria-hidden="true"></i>Change</button>
-                {canMove && <button className="btn btn-outline-dark flex-fill" disabled={offline} onClick={() => { setMoveTarget(p); setMoveTo(""); setMoveError(null); }}><i className="bi bi-arrow-left-right me-1" aria-hidden="true"></i>Move store</button>}
                 <button className="btn btn-outline-danger flex-fill" disabled={offline} onClick={() => { setConfirmVoid({ id: p.id, orderNumber: p.orderNumber }); setVoidReason(""); }}><i className="bi bi-trash me-1" aria-hidden="true"></i>Delete</button>
               </div>
             </>
@@ -1310,42 +1284,6 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
       {receiptOrder && <ReceiptModal orderId={receiptOrder} onClose={() => setReceiptOrder(null)} />}
 
       {subTab === "build" ? renderBuild() : <div className="fit-scroll">{renderList(subTab === "finalize")}</div>}
-
-      {/* Move a waiting pre-order to another store (owner) */}
-      {moveTarget && (
-        <>
-          <div className="modal fade show d-block" tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="po-move-title">
-            <div className="modal-dialog modal-dialog-centered">
-              <div className="modal-content">
-                <div className="modal-header">
-                  <h5 className="modal-title" id="po-move-title">Move {moveTarget.orderNumber} to another store?</h5>
-                  <button type="button" className="btn-close" aria-label="Close" onClick={() => setMoveTarget(null)}></button>
-                </div>
-                <div className="modal-body">
-                  <p className="mb-2">{moveTarget.customerName || "This customer"} will pick it up at the store you choose.{moveTarget.locationName ? ` It is at ${moveTarget.locationName} now.` : ""}</p>
-                  <p className="text-muted mb-3">The rice goes back on the first store's shelf and is taken from the new store's. The price stays the same.</p>
-                  <div className="fw-semibold mb-2" id="po-move-pick">Move it to</div>
-                  <div className="d-flex flex-wrap gap-2" role="group" aria-labelledby="po-move-pick">
-                    {locations.filter((l) => l.id !== moveTarget.locationId).map((l) => (
-                      <button key={l.id} type="button" className={`btn btn-lg ${moveTo === l.id ? "btn-dark" : "btn-outline-dark"}`} aria-pressed={moveTo === l.id} onClick={() => setMoveTo(l.id)}>
-                        {moveTo === l.id && <i className="bi bi-check-lg me-1" aria-hidden="true"></i>}{l.name}
-                      </button>
-                    ))}
-                  </div>
-                  {moveError && <div className="alert alert-danger py-2 mt-3 mb-0" role="alert">{moveError}</div>}
-                </div>
-                <div className="modal-footer">
-                  <button className="btn btn-outline-dark btn-lg" onClick={() => setMoveTarget(null)}>Keep it here</button>
-                  <button className="btn btn-success btn-lg" disabled={!moveTo || moveBusy} onClick={doMovePre}>
-                    <i className="bi bi-arrow-left-right me-1" aria-hidden="true"></i>{moveBusy ? "Moving…" : "Move"}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div className="modal-backdrop fade show"></div>
-        </>
-      )}
 
       {/* Delete pre-order confirm */}
       {confirmVoid && (
