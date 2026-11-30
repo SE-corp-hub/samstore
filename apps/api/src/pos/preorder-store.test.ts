@@ -308,3 +308,40 @@ test("completed with no internet and sent later: the sale and its cash are on th
   assert.equal(r.ok, true, msg(r));
   assert.equal((await order(credit.orderId)).occurredAt?.getTime(), soldAt.getTime());
 });
+
+test("owner takes a pre-order's rice from another store (2026-11-30): that shelf, the order's own price, profit share on completion", async () => {
+  const fx = await fixture();
+  const line = (quantity: number, from?: string) => ({ productId: fx.riceId, quantity, ...(from ? { sourceLocationId: from } : {}) });
+  // A store login may not take the rice from another store.
+  const refused = await pos.createPreOrder(fx.storeId, fx.lipaStaff, { customerId: fx.customerId, items: [line(1, fx.bt)], idempotencyKey: key() });
+  assert.equal(refused.ok, false);
+  if (!refused.ok) assert.equal(refused.error.type, "forbidden", msg(refused));
+
+  // The owner: Bogs and Lucy's pre-order, Bogs and Lucy's price, the rice set aside at Bahay Tindahan (it may go short there too).
+  const made = await take(fx, fx.owner, 2, { locationId: fx.main, items: [line(2, fx.bt)] });
+  assert.equal(made.totalMinor, 2 * 130_000, "the order's own store's price");
+  let o = await order(made.orderId);
+  assert.deepEqual([o.sellingLocationId, o.items[0]!.sourceLocationId], [fx.main, fx.bt]);
+  assert.deepEqual([await onHand(fx, fx.main), await onHand(fx, fx.bt)], [10, 18], "left Bahay Tindahan's shelf, not the main store's");
+
+  // Changed by the owner: the line keeps its store; one more sack also comes from Bahay Tindahan.
+  const edited = await pos.replaceItems(fx.storeId, fx.owner, made.orderId, { items: [line(3, fx.bt)] }, { source: "PRE_ORDER" });
+  assert.equal(edited.ok, true, msg(edited));
+  assert.deepEqual([await onHand(fx, fx.main), await onHand(fx, fx.bt)], [10, 17]);
+
+  // Moved to Lipa: the line from Bahay Tindahan stays set aside there.
+  const moved = await pos.movePreorder(fx.storeId, fx.owner, made.orderId, fx.lipa);
+  assert.equal(moved.ok, true, msg(moved));
+  assert.deepEqual([await onHand(fx, fx.lipa), await onHand(fx, fx.bt)], [1, 17]);
+  const back = await pos.movePreorder(fx.storeId, fx.owner, made.orderId, fx.main);
+  assert.equal(back.ok, true, msg(back));
+
+  // Completed: Bogs and Lucy's sale, and Bahay Tindahan's profit share is booked for the 3 sacks.
+  const done = await pos.finalizePreorder(fx.storeId, fx.owner, made.orderId, { paymentMethod: "cash", tenderedMinor: 390_000 });
+  assert.equal(done.ok, true, msg(done));
+  o = await order(made.orderId);
+  assert.equal(o.items[0]!.sourceLocationId, fx.bt);
+  const share = await prisma.storePayableEntry.findMany({ where: { storeId: fx.storeId, orderId: made.orderId, kind: "PROFIT_SHARE" } });
+  assert.equal(share.length > 0, true, "profit share booked");
+  assert.equal(await onHand(fx, fx.bt), 17, "completing does not take it again");
+});

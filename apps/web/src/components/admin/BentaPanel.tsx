@@ -49,7 +49,7 @@ import { quickCash } from "../../lib/quick-cash";
 import Steps from "./Steps";
 import DayBar, { type DayState } from "./DayBar";
 import DrawerMoney, { DrawerMoneyButtons, type DrawerKind } from "./DrawerMoney";
-import OrderCheck, { type CheckLine, type FromChoice } from "./OrderCheck";
+import OrderCheck, { bigStockFirst, type CheckLine, type FromChoice } from "./OrderCheck";
 import ProductFinder from "./ProductFinder";
 import PickTile from "./PickTile";
 import { noteUse } from "../../lib/product-find";
@@ -72,7 +72,7 @@ interface Item {
 // Shape of GET /admin/customers (flat: name/phone on the row).
 interface Customer { id: string; name: string | null; phone: string | null; address?: string | null; addedAt?: { id: string; name: string } | null; creditApproved: boolean; creditLimitMinor: number; creditUnlimited?: boolean; creditStatus?: string; creditAvailableMinor?: number | null; creditBalanceMinor: number }
 type Mode = "PIECE" | "KILO" | "PESO";
-interface CartLine { productId: string; mode: Mode; value: string; sourceLocationId: string | null; /** Manual price (centavos per piece / per kilo), only when it differs from the list price. */ price?: number; reason?: string }
+interface CartLine { productId: string; mode: Mode; value: string; sourceLocationId: string | null; /** The owner chose the store this line comes from on Check (2026-11-30). */ fromPicked?: boolean; /** Manual price (centavos per piece / per kilo), only when it differs from the list price. */ price?: number; reason?: string }
 interface Held { id: string; label: string; at: number; locationId: string; cart: CartLine[]; /** Who was buying: a customer id, "walkin", or missing (holds saved before 2026-11-21). */ who?: string }
 type Pay = "cash" | "gcash" | "maya" | "bank" | "split" | "utang";
 const PAY_LABEL: Record<Pay, string> = { cash: "Cash", gcash: "GCash", maya: "Maya", bank: "Bank transfer", split: "Split", utang: "Credit" };
@@ -1117,35 +1117,40 @@ export default function BentaPanel() {
   const fromStores = (() => {
     const sell = locations.find((l) => l.id === locationId);
     const rest = fromChoices.filter((l) => l.id !== locationId);
-    return sell ? [sell, ...rest] : rest;
+    const list = sell ? [sell, ...rest] : rest;
+    // The owner (2026-11-30): Bahay Tindahan (the big stock) first, then the selling store and the rest.
+    return ownerLogin ? bigStockFirst(list) : list;
   })();
   const movable = (i: number) => { const it = byId.get(cart[i]?.productId ?? ""); return !!it && it.tracked && !it.loose && cart[i]!.mode !== "PESO"; };
   const showFrom = mustChoose && fromStores.length > 1;
+  // The owner must choose, on Check, the store every sack comes from (nothing is chosen for them).
+  const pickFrom = showFrom && ownerLogin;
+  const fromOf = (l: CartLine) => (pickFrom && !l.fromPicked && !l.sourceLocationId ? "" : l.sourceLocationId ?? locationId);
   const fromFor = (idx: number): FromChoice | undefined => {
     if (!showFrom || !movable(idx)) return undefined;
     const it = byId.get(cart[idx]!.productId)!;
     const need = computed[idx]!.units;
     return {
-      value: cart[idx]!.sourceLocationId ?? locationId,
+      value: fromOf(cart[idx]!),
       options: fromStores.map((l) => { const n = it.stock[l.id] ?? 0; return { id: l.id, code: l.code ?? l.name, name: l.name, count: `${n} left`, enough: n >= need }; }),
-      onPick: (id) => setCart(cart.map((x, j) => (j === idx ? { ...x, sourceLocationId: id === locationId ? null : id } : x))),
+      onPick: (id) => setCart(cart.map((x, j) => (j === idx ? { ...x, sourceLocationId: id === locationId ? null : id, fromPicked: true } : x))),
     };
   };
   const allFrom: FromChoice | null = (() => {
     const idxs = cart.map((_, i) => i).filter(movable);
-    if (!showFrom || idxs.length < 2) return null;
-    const vals = new Set(idxs.map((i) => cart[i]!.sourceLocationId ?? locationId));
+    if (!showFrom || idxs.length < (pickFrom ? 1 : 2)) return null;
+    const vals = new Set(idxs.map((i) => fromOf(cart[i]!)));
     return {
       value: vals.size === 1 ? [...vals][0]! : "",
       options: fromStores.map((l) => {
         const ok = idxs.every((i) => (byId.get(cart[i]!.productId)?.stock[l.id] ?? 0) >= computed[i]!.units);
         return { id: l.id, code: l.code ?? l.name, name: l.name, count: ok ? "has all" : "short", enough: ok };
       }),
-      onPick: (id) => setCart(cart.map((x, i) => (idxs.includes(i) ? { ...x, sourceLocationId: id === locationId ? null : id } : x))),
+      onPick: (id) => setCart(cart.map((x, i) => (idxs.includes(i) ? { ...x, sourceLocationId: id === locationId ? null : id, fromPicked: true } : x))),
     };
   })();
   const checkCard = step === "check" && (
-    <OrderCheck wide={wide} allFrom={allFrom} sellingId={locationId} storeName={saleStore ? `${saleStore.code ? `${saleStore.code} · ` : ""}${saleStore.name}` : null} who={whoName}
+    <OrderCheck wide={wide} allFrom={allFrom} sellingId={locationId} mustPickFrom={pickFrom} storeName={saleStore ? `${saleStore.code ? `${saleStore.code} · ` : ""}${saleStore.name}` : null} who={whoName}
       totalMinor={total} itemsText={`${cartCount} ${cartCount === 1 ? "item" : "items"}`} goLabel={`Correct — Pay ${peso(total)}`}
       onBack={() => setStep("pick")} onGo={() => { if (!pay) setPay("cash"); setStep("pay"); }}
       note={offline ? "No internet: the sale is saved on this tablet and sent later." : null}
@@ -1159,7 +1164,7 @@ export default function BentaPanel() {
         if (promoAt[idx] != null) notes.push({ text: "Promo price", tone: "success" });
         else if (l.price !== undefined && it && l.price !== it.priceMinor) notes.push({ text: `New price · usual ${peso(it.priceMinor)}`, tone: "warning" });
         if (it && isBelowCost(unit, it.floorMinor)) notes.push({ text: "Below cost", tone: "danger" });
-        if (l.sourceLocationId && !fromFor(idx)) notes.push({ text: `From ${code(l.sourceLocationId)}`, tone: "info" });
+        if (l.sourceLocationId && !fromFor(idx)) notes.push({ text: `From ${ownerLogin ? locations.find((x) => x.id === l.sourceLocationId)?.name ?? code(l.sourceLocationId) : code(l.sourceLocationId)}`, tone: "info" });
         // Main store selling a consignment store's rice: that store's profit comes off what it owes (booked when the sale is saved).
         const src = l.sourceLocationId ? locations.find((x) => x.id === l.sourceLocationId) : undefined;
         if (src?.consignment && saleStore?.isMain) notes.push({ text: `${src.name}'s profit comes off what it owes`, tone: "info" });

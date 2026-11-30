@@ -265,7 +265,7 @@ export interface PosSellItem {
   /**
    * Rice Ops M3 (Kunin sa ibang tindahan): serve this line from ANOTHER location. The
    * stock is held there and leaves only at its signed release (Ilabas); the sale is
-   * this store's. Immediate sales only (not holds / pre-orders); product lines only.
+   * this store's. Immediate sales and the owner's pre-orders (not holds); product lines only.
    */
   sourceLocationId?: string;
 }

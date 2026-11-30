@@ -38,7 +38,8 @@ import { heldSteps, QUEUE_EVENT, queuedSteps, sendStep } from "../../lib/offline
 import { takeOffShelf, waitingShelf } from "../../lib/offline-stock";
 import { PROMO_OFF, PROMO_REASON, promoFrom, promoPrices, promoSacks, type QuotaPromo } from "../../lib/quota-promo";
 import { newSaleKey } from "../../lib/saleKey";
-import OrderCheck, { FromButtons, type CheckLine } from "./OrderCheck";
+import OrderCheck, { bigStockFirst, FromButtons, type CheckLine, type FromChoice } from "./OrderCheck";
+import Steps from "./Steps";
 import { rememberedStore, rememberStore } from "../../lib/owner-store";
 
 const PREORDER_PATH = "/admin/pos/preorder";
@@ -66,7 +67,9 @@ interface PosProduct {
   soldByWeight?: boolean;
 }
 interface PosCustomer { id: string; name: string | null; email: string | null; phone: string | null; address?: string | null; addedAt?: { id: string; name: string } | null; }
-interface CartLine { product: PosProduct; quantity: number; variantId?: string | null; /** What is typed in the price box, kept while typing. */ priceText?: string; /** Manual price (centavos each) when it differs from the list price. */ price?: number; reason?: string }
+interface CartLine { product: PosProduct; quantity: number; variantId?: string | null; /** The store the rice is taken from (owner, 2026-11-30); empty = the pre-order's own store. */ from?: string | null; /** The owner chose `from` on Check. */ fromPicked?: boolean; /** What is typed in the price box, kept while typing. */ priceText?: string; /** Manual price (centavos each) when it differs from the list price. */ price?: number; reason?: string }
+/** The owner's steps on a new pre-order (2026-11-30), like POS with Save in place of Pay. */
+const OWNER_PRE_STEPS = ["Customer", "Items", "Check", "Save", "Done"];
 const unitOf = (l: CartLine) => l.price ?? l.product.priceMinor;
 const priceMissingReason = (l: CartLine) => l.price !== undefined && l.price !== l.product.priceMinor && !reasonOk(l.reason);
 
@@ -229,6 +232,13 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
   const [locationId, setLocationId] = useState("");
   const [homeLocationId, setHomeLocationId] = useState<string | null>(null);
   const [isOwner, setIsOwner] = useState(() => ["OWNER", "MANAGER", "PLATFORM_ADMIN"].includes(savedCopy<{ role?: string }>("/admin/me/rice")?.role ?? ""));
+  // The OWNER login only (2026-11-30): steps bar, choose where each rice comes from on Check, Done card.
+  const [ownerLogin, setOwnerLogin] = useState(() => savedCopy<{ role?: string }>("/admin/me/rice")?.role === "OWNER");
+  /** Every place the rice may come from (stores and the warehouse) and the selling store's take-rice-from rule. */
+  const [allLocs, setAllLocs] = useState<(StoreOption & { consignment?: boolean; isMain?: boolean })[]>([]);
+  const [takeFrom, setTakeFrom] = useState<string[] | null>(null);
+  /** The pre-order just saved (owner's Done card). */
+  const [savedPre, setSavedPre] = useState<{ orderNumber: string; customerName: string; totalMinor: number; queued: boolean } | null>(null);
   // Owner: "Start a pre-order" asks the store and the customer first; both start empty for every new pre-order.
   const [storePicked, setStorePicked] = useState(false);
   /** Every store's count of each tracked rice (owner's Check: which store has this order). */
@@ -330,7 +340,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
    */
   const loadBuilder = useCallback(async (loc: string | undefined = locRef.current): Promise<Map<string, number> | null> => {
     type Cat = {
-      location?: { id: string }; locations?: StoreOption[]; seesCost?: boolean; quotaPromo?: Parameters<typeof promoFrom>[0];
+      location?: { id: string }; locations?: (StoreOption & { consignment?: boolean; isMain?: boolean })[]; takeFrom?: string[] | null; seesCost?: boolean; quotaPromo?: Parameters<typeof promoFrom>[0];
       products?: { id: string; priceMinor?: number; tracked?: boolean; stock?: Record<string, number>; floorMinor?: number; lowestMinor?: number; ownShelfCost?: boolean; loose?: boolean; gramsPerUnit?: number | null; categoryId?: string | null }[];
     };
     const ask = ++catalogAsk.current;
@@ -341,6 +351,8 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
       locRef.current = at || undefined;
       setLocationId(at);
       setLocations((cat.locations ?? []).filter((l) => l.type === "STORE" || l.id === at));
+      setAllLocs((cat.locations ?? []).filter((l) => l.type !== "BUFFER"));
+      setTakeFrom(Array.isArray(cat.takeFrom) ? cat.takeFrom : null);
       prices = new Map(cat.products.filter((x) => typeof x.priceMinor === "number").map((x) => [x.id, x.priceMinor!]));
       // Only the chosen store's free stock (never the total of all stores), less what waits on this tablet.
       const shelf = takeOffShelf(cat.products.filter((x) => x.tracked).map((x) => ({ ...x, stock: x.stock ?? {} })), waitingShelf([...queuedSteps(), ...heldSteps()], cat.products));
@@ -379,6 +391,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
       const me = await cachedGet<{ homeLocationId?: string | null; role?: string }>("/admin/me/rice");
       setHomeLocationId(me?.homeLocationId ?? null);
       setIsOwner(["OWNER", "MANAGER", "PLATFORM_ADMIN"].includes(me?.role ?? ""));
+      if (me) setOwnerLogin(me.role === "OWNER");
       await first;
       const ownerWant = me && !me.homeLocationId && ownerLike(me.role) ? rememberedStore() ?? undefined : undefined;
       const want = me?.homeLocationId ?? ownerWant;
@@ -398,7 +411,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
 
   const clearBuild = () => {
     setBuildCart([]); setBuildCustomerId(""); setBuildNewName(""); setBuildNewPhone("");
-    setNewItemOpen(false); setEditingPre(null); setCheckOpen(false);
+    setNewItemOpen(false); setEditingPre(null); setCheckOpen(false); setSavedPre(null);
     // The next pre-order starts at the customer; the store from last time stays (Change on the start card).
     setStorePicked(!!locRef.current && rememberedStore() === locRef.current); setStartOpen(true);
   };
@@ -421,7 +434,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
     const own = p.locationId && p.locationId !== locRef.current ? await loadBuilder(p.locationId) : null;
     const d = await fetch(`${API_URL}/admin/orders/${p.id}`, { headers: adminHeaders() }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     if (!d?.items) { setError("Could not load pre-order items"); return; }
-    const lines: CartLine[] = (d.items as { productId: string | null; productName: string; quantity: number; unitPriceMinor: number; variantId?: string | null; variantName?: string | null; priceOverrideReason?: string | null }[]).map((i) => {
+    const lines: CartLine[] = (d.items as { productId: string | null; productName: string; quantity: number; unitPriceMinor: number; variantId?: string | null; variantName?: string | null; priceOverrideReason?: string | null; sourceLocationId?: string | null }[]).map((i) => {
       const known = buildProducts.find((x) => x.id === i.productId);
       const list = known ? (!i.variantId && own?.has(known.id) ? own.get(known.id)! : catalogPriceFor(known.id, i.variantId)) : i.unitPriceMinor;
       const product: PosProduct = {
@@ -431,7 +444,8 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
       } as PosProduct;
       // A quota promo price is worked out again from the lines (it goes if the order drops under the sacks needed).
       const changed = i.unitPriceMinor !== list && i.priceOverrideReason !== PROMO_REASON;
-      return { product, quantity: i.quantity, variantId: i.variantId ?? null, price: changed ? i.unitPriceMinor : undefined, reason: changed ? i.priceOverrideReason ?? undefined : undefined };
+      // A line taken from another store keeps that store when the pre-order is changed.
+      return { product, quantity: i.quantity, variantId: i.variantId ?? null, price: changed ? i.unitPriceMinor : undefined, reason: changed ? i.priceOverrideReason ?? undefined : undefined, from: i.sourceLocationId ?? null, fromPicked: !!i.sourceLocationId };
     });
     clearBuild();
     setBuildCart(lines);
@@ -582,6 +596,10 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
     changeLine(lineKey(l), (x) => ({ ...x, priceText: v, price: same || !Number.isFinite(m) ? undefined : m, reason: same ? undefined : reasonOk(x.reason) ? x.reason : lastReason() }));
   };
 
+  /** A line the owner takes from another store (not the pre-order's own). */
+  const fromPart = (l: CartLine) => (l.from && l.from !== locationId && !l.variantId ? { sourceLocationId: l.from } : {});
+  const ownerDone = ownerLogin && !homeLocationId;
+  const ownerSteps = ownerDone && !editingPre && subTab === "build";
   const overridePart = (l: CartLine) => (l.price !== undefined && l.price !== l.product.priceMinor ? { unitPriceMinorOverride: l.price, priceOverrideReason: l.reason?.trim() } : {});
 
   const floorOf = (l: CartLine) => (l.variantId ? 0 : floors.get(l.product.id)?.floorMinor ?? 0);
@@ -641,7 +659,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
         if (typeof navigator !== "undefined" && navigator.onLine === false) { setError("Changing a pre-order needs the internet. Make a new one, or try again when the internet is back."); return; }
         res = await fetch(`${API_URL}/admin/pos/preorders/${editingPre.id}/items`, {
           method: "PATCH", headers: { "Content-Type": "application/json", ...adminHeaders() },
-          body: JSON.stringify({ items: pricedCart.map((l) => ({ productId: l.product.id, variantId: l.variantId ?? undefined, quantity: l.quantity, ...overridePart(l) })) }),
+          body: JSON.stringify({ items: pricedCart.map((l) => ({ productId: l.product.id, variantId: l.variantId ?? undefined, quantity: l.quantity, ...overridePart(l), ...fromPart(l) })) }),
         });
       } else {
         // A new customer is made by the server with the pre-order, so this works with no internet too.
@@ -651,7 +669,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
         // A new name's town: the one chosen on the start card, else the Lipa / Bauan button that is on (staff typing a name).
         const town = buildNewTown && buildNewTown.name === name ? buildNewTown.town : areaLabel(area as Area);
         const who = buildCustomerId ? { customerId: buildCustomerId } : { customerName: name, customerPhone: buildNewPhone.trim() || undefined, customerAddress: town || undefined };
-        const body = { items: pricedCart.map((l) => ({ productId: l.product.id, quantity: l.quantity, ...overridePart(l) })), ...who, idempotencyKey: key, ...(locationId ? { locationId } : {}) };
+        const body = { items: pricedCart.map((l) => ({ productId: l.product.id, quantity: l.quantity, ...overridePart(l), ...fromPart(l) })), ...who, idempotencyKey: key, ...(locationId ? { locationId } : {}) };
         const customerName = buildCustomerId ? (buildCustomers.find((c) => c.id === buildCustomerId)?.name ?? "") : name;
         const view: Preorder = {
           id: key, orderNumber: offlineRef(key), customerName, storeCustomerId: buildCustomerId || null, status: "ON_HOLD",
@@ -660,16 +678,20 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
           items: pricedCart.map((l) => ({ productId: l.product.id, productName: l.product.name, unitPriceMinor: unitOf(l), quantity: l.quantity, lineTotalMinor: unitOf(l) * l.quantity })),
         };
         const sent = await sendStep(PREORDER_PATH, body, `Pre-order ${customerName}`, view);
+        // The owner sees a Done card (like POS) with New pre-order and See waiting list.
+        const done = ownerDone ? { customerName, totalMinor: view.totalMinor } : null;
         if (sent.status === "queued") {
           clearBuild();
-          setSubTab("list");
+          if (done) setSavedPre({ ...done, orderNumber: view.orderNumber, queued: true });
+          else setSubTab("list");
           return;
         }
         if (!sent.ok) { setError(sent.data?.errors?.join(", ") ?? sent.data?.message ?? SLOW_SERVER); return; }
         toast(`Pre-order saved — ${String(sent.data?.orderNumber ?? "")}`);
         clearBuild();
+        if (done) setSavedPre({ ...done, orderNumber: String(sent.data?.orderNumber ?? ""), queued: false });
         await Promise.all([loadPreorders(), loadBuilder()]);
-        setSubTab("list");
+        if (!done) setSubTab("list");
         return;
       }
       const data = await readJson(res);
@@ -909,7 +931,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
   );
 
   // Part 2: the heading sits in the product bar with the search box; the products scroll in their own box.
-  const itemsLead = <h2 id="po-items" className="h5 mb-0 d-flex align-items-center text-nowrap me-1"><Num n={2} />Tap items to add</h2>;
+  const itemsLead = <h2 id="po-items" className="h5 mb-0 d-flex align-items-center text-nowrap me-1">{!ownerSteps && <Num n={2} />}Tap items to add</h2>;
   const pickSection = newItemOpen ? (
     <div className="fit-scroll">
       {itemsLead}
@@ -1091,7 +1113,42 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
     } finally { setMovingStore(false); }
   };
   const tracked = buildCart.filter((l) => stockAll.has(l.product.id));
-  const storeSlot = mustChoose && locations.length > 1 && (
+  // The OWNER (2026-11-30): like POS, every sack is taken from a store the owner chooses on Check (nothing pre-chosen;
+  // Bahay Tindahan first). The order keeps its own store and prices.
+  const fromStores = (() => {
+    const sell = allLocs.find((l) => l.id === locationId);
+    const allowed = takeFrom ? takeFrom.map((id) => allLocs.find((l) => l.id === id)).filter((l): l is (typeof allLocs)[number] => !!l) : allLocs;
+    const rest = allowed.filter((l) => l.id !== locationId);
+    return bigStockFirst(sell ? [sell, ...rest] : rest);
+  })();
+  const pickFrom = mustChoose && ownerLogin && fromStores.length > 1;
+  const movableLine = (l: CartLine) => stockAll.has(l.product.id) && !l.variantId;
+  const fromOfLine = (l: CartLine) => (l.fromPicked || (l.from && l.from !== locationId) ? l.from || locationId : "");
+  const setFrom = (keys: string[], id: string) =>
+    setBuildCart((c) => c.map((l) => (keys.includes(lineKey(l)) ? { ...l, from: id === locationId ? null : id, fromPicked: true } : l)));
+  const fromForLine = (l: CartLine): FromChoice | undefined => {
+    if (!pickFrom || !movableLine(l)) return undefined;
+    const st = stockAll.get(l.product.id) ?? {};
+    return {
+      value: fromOfLine(l),
+      options: fromStores.map((x) => { const n = Math.max(0, st[x.id] ?? 0); return { id: x.id, code: x.code ?? x.name, name: x.name, count: n >= l.quantity ? `${n} left` : `short, ${n} left`, enough: n >= l.quantity }; }),
+      onPick: (id) => setFrom([lineKey(l)], id),
+    };
+  };
+  const allFromPre: FromChoice | null = (() => {
+    const lines = buildCart.filter(movableLine);
+    if (!pickFrom || lines.length === 0) return null;
+    const vals = new Set(lines.map(fromOfLine));
+    return {
+      value: vals.size === 1 ? [...vals][0]! : "",
+      options: fromStores.map((x) => {
+        const ok = lines.every((l) => (stockAll.get(l.product.id)?.[x.id] ?? 0) >= l.quantity);
+        return { id: x.id, code: x.code ?? x.name, name: x.name, count: ok ? "has all" : "short", enough: ok };
+      }),
+      onPick: (id) => setFrom(lines.map(lineKey), id),
+    };
+  })();
+  const storeSlot = mustChoose && !ownerLogin && locations.length > 1 && (
     <div className="check-order-store">
       <div className="check-from-title"><i className="bi bi-shop me-1" aria-hidden="true"></i>Rice set aside at:</div>
       <FromButtons anyStore label="Store that sets the rice aside" choice={{
@@ -1108,7 +1165,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
   );
   // Sideways: the products on the left; who it is for and the order on the right. Upright: the order under the products. A phone keeps a sticky Save bar.
   const checkCard = (
-    <OrderCheck wide={wide} money={maybePrice} storeSlot={storeSlot || undefined} busy={buildBusy || movingStore} storeName={(editingPre ? editingPre.locationName : storeHere ? `${storeHere.code ? `${storeHere.code} · ` : ""}${storeHere.name}` : null) || null}
+    <OrderCheck wide={wide} money={maybePrice} storeSlot={storeSlot || undefined} allFrom={allFromPre} sellingId={locationId} mustPickFrom={pickFrom} anyStore busy={buildBusy || movingStore} storeName={(editingPre ? editingPre.locationName : storeHere ? `${storeHere.code ? `${storeHere.code} · ` : ""}${storeHere.name}` : null) || null}
       who={editingPre ? (editingPre.customerName || "—") : whoName} totalMinor={buildSubtotal} itemsText={`${itemsInOrder} item${itemsInOrder === 1 ? "" : "s"}`}
       goLabel={editingPre ? "Correct — Save changes" : "Correct — Save pre-order"}
       onBack={() => { setCheckOpen(false); setError(null); }} onGo={() => void savePreorder()}
@@ -1120,9 +1177,13 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
         else if (l.price !== undefined && l.price !== l.product.priceMinor) notes.push({ text: `New price · usual ${maybePrice(l.product.priceMinor)}`, tone: "warning" });
         if (lineBelow(l)) notes.push({ text: "Below cost", tone: "danger" });
         const orig = buildCart[idx]!;
+        // Bogs and Lucy (main) taking Bahay Tindahan's rice: Bahay Tindahan's profit comes off what it owes (booked on Complete sale).
+        const src = orig.from ? allLocs.find((x) => x.id === orig.from) : undefined;
+        if (src?.consignment && allLocs.find((x) => x.id === locationId)?.isMain) notes.push({ text: `${src.name}'s profit comes off what it owes`, tone: "info" });
+        if (orig.from && !fromForLine(orig)) notes.push({ text: `From ${src?.name ?? "another store"}`, tone: "info" });
         const changed = orig.price !== undefined && orig.price !== orig.product.priceMinor;
         return {
-          key: lineKey(l), name: l.product.name, qtyText: String(l.quantity), eachText: `${maybePrice(unit)} each`, totalMinor: unit * l.quantity, notes,
+          key: lineKey(l), name: l.product.name, qtyText: String(l.quantity), eachText: `${maybePrice(unit)} each`, totalMinor: unit * l.quantity, notes, from: fromForLine(orig),
           // Change it right here: − / +, the trash can, and Price opens the price box with its reason under the line.
           qty: l.quantity, unitWord: "", canMinus: l.quantity > 1,
           onMinus: () => setQty(orig, orig.quantity - 1), onPlus: () => setQty(orig, orig.quantity + 1), onRemove: () => setQty(orig, 0),
@@ -1140,7 +1201,22 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
         };
       })} />
   );
-  const renderBuild = () => checkOpen ? <div className="fit-col">{checkCard}</div> : wide ? (
+  const doneCard = savedPre && (
+    <section className="sale-card fit-card po-done text-center" aria-labelledby="po-done-title">
+      <div className="card-body">
+        <div className="po-done-icon" aria-hidden="true"><i className="bi bi-check-circle-fill"></i></div>
+        <h2 id="po-done-title" className="h3 fw-bold mb-1">Pre-order saved</h2>
+        <div className="fs-4 mb-1">{savedPre.orderNumber}{savedPre.customerName ? ` · ${savedPre.customerName}` : ""}</div>
+        <div className="sale-total justify-content-center mb-2"><span className="amount">{maybePrice(savedPre.totalMinor)}</span></div>
+        {savedPre.queued && <div className="check-note mb-2">No internet: saved on this tablet and sent later.</div>}
+        <div className="d-flex flex-wrap justify-content-center gap-2">
+          <button type="button" className="btn btn-success btn-lg fw-bold" onClick={() => { clearBuild(); setError(null); }}><i className="bi bi-plus-lg me-1" aria-hidden="true"></i>New pre-order</button>
+          <button type="button" className="btn btn-outline-dark btn-lg" onClick={() => { setSavedPre(null); setSubTab("list"); }}><i className="bi bi-hourglass-split me-1" aria-hidden="true"></i>See waiting list</button>
+        </div>
+      </div>
+    </section>
+  );
+  const renderBuild = () => savedPre ? <div className="fit-col">{doneCard}</div> : checkOpen ? <div className="fit-col">{checkCard}</div> : wide ? (
     <div className="fit-row">
       <div className="fit-col fit-main">{startCard || pickSection}</div>
       <div className="fit-col fit-side">{whoSection}{orderSection}</div>
@@ -1176,7 +1252,9 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
     <div ref={fitRef} className="sell-screen tone-sell sell-fit">
       {/* One row: the title, Waiting / Done, and the one green button. */}
       <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
-        <h1 className="h4 mb-0 me-1">{subTab !== "build" ? "Pre-order" : editingPre ? `Change ${editingPre.orderNumber}` : "New pre-order"}</h1>
+        <h1 className={`h4 mb-0 me-1${ownerSteps ? " visually-hidden" : ""}`}>{subTab !== "build" ? "Pre-order" : editingPre ? `Change ${editingPre.orderNumber}` : "New pre-order"}</h1>
+        {/* The owner (2026-11-30): the same steps bar as POS, with Save in place of Pay. */}
+        {ownerSteps && <Steps className="mb-0 me-auto steps-po" items={OWNER_PRE_STEPS} current={savedPre ? 4 : checkOpen ? 2 : asking ? 0 : 1} />}
         {/* Which store this pre-order belongs to. A login tied to one store, or a pre-order being changed, cannot switch. */}
         {subTab === "build" && (editingPre ? editingPre.locationName : homeLocationId ? storeHere?.name : null) && (
           <span className="badge text-bg-dark fs-6"><i className="bi bi-shop me-1" aria-hidden="true"></i>{editingPre ? editingPre.locationName : storeHere?.name}</span>
