@@ -33,11 +33,18 @@ export type CheckLine = {
 
 /** One store to take stock from, with how many it has. */
 export type FromOption = { id: string; code: string; name: string; count: string; enough: boolean };
+/** `value` "" = no store chosen yet (the owner must choose one on Check, 2026-11-30). */
 export type FromChoice = { value: string; options: FromOption[]; onPick: (id: string) => void };
+
+/** Bahay Tindahan (S2, the store that keeps the big stock) first in the owner's store buttons (2026-11-30); the rest keep their order. */
+export function bigStockFirst<T extends { name: string; code?: string | null }>(list: T[]): T[] {
+  const big = (l: T) => l.code === "S2" || /bahay\s*tindahan/i.test(l.name);
+  return [...list.filter(big), ...list.filter((l) => !big(l))];
+}
 
 /** "From S1 · 12 left": the store buttons, each with its count. A store without enough is shown but cannot be picked
  *  (except the selling store itself, which may go below zero). */
-export function FromButtons({ choice, sellingId, label, anyStore = false }: { choice: FromChoice; sellingId?: string; label: string; /** Every store may be picked (Pre-order: rice is set aside, it may come in later). */ anyStore?: boolean }) {
+export function FromButtons({ choice, sellingId, label, anyStore = false, byName = false }: { choice: FromChoice; sellingId?: string; label: string; /** Every store may be picked (Pre-order: rice is set aside, it may come in later). */ anyStore?: boolean; /** The store's name on the button, not its code (owner, 2026-11-30). */ byName?: boolean }) {
   return (
     <div className="check-from-stores" role="group" aria-label={label}>
       {choice.options.map((o) => {
@@ -45,8 +52,8 @@ export function FromButtons({ choice, sellingId, label, anyStore = false }: { ch
         const can = anyStore || o.enough || o.id === sellingId;
         return (
           <button key={o.id} type="button" className={`btn check-from-store ${on ? "btn-dark" : can ? "btn-outline-dark" : "btn-outline-secondary"}`}
-            aria-pressed={on} disabled={!can && !on} title={o.name} onClick={() => choice.onPick(o.id)}>
-            {on && <i className="bi bi-check-lg me-1" aria-hidden="true"></i>}<span className="fw-bold">{o.code}</span>
+            aria-pressed={on} disabled={!can && !on} title={o.name} aria-label={`${o.name}, ${o.count}`} onClick={() => choice.onPick(o.id)}>
+            {on && <i className="bi bi-check-lg me-1" aria-hidden="true"></i>}<span className="fw-bold">{byName ? o.name : o.code}</span>
             <span className={`check-from-count${o.enough ? "" : " short"}`}>{o.count}</span>
           </button>
         );
@@ -63,6 +70,7 @@ export function FromButtons({ choice, sellingId, label, anyStore = false }: { ch
  */
 export default function OrderCheck({
   storeName, who, lines, totalMinor, itemsText, goLabel, backLabel = "Back — change", onBack, onGo, busy = false, wide = false, note, money = peso, allFrom, sellingId, storeSlot,
+  mustPickFrom = false, anyStore = false,
 }: {
   storeName?: string | null;
   who: string;
@@ -85,8 +93,26 @@ export default function OrderCheck({
   sellingId?: string;
   /** Shown in place of the Store box (Pre-order: the store buttons with how much of the order each has). */
   storeSlot?: ReactNode;
+  /** Owner (2026-11-30): every line with a "from" must have its store chosen before the green button goes on;
+   *  the stores are shown by name. */
+  mustPickFrom?: boolean;
+  /** Every store may be picked, also one that is short (Pre-order). */
+  anyStore?: boolean;
 }) {
   const [openFrom, setOpenFrom] = useState<string | null>(null);
+  const [askFrom, setAskFrom] = useState(false);
+  const missing = mustPickFrom ? lines.filter((l) => l.from && !l.from.value) : [];
+  useEffect(() => { if (missing.length === 0) setAskFrom(false); }, [missing.length]);
+  const go = () => {
+    if (missing.length > 0) {
+      setAskFrom(true);
+      const first = missing[0]!;
+      setOpenFrom(first.key);
+      requestAnimationFrame(() => listRef.current?.querySelector(`[data-line="${CSS.escape(first.key)}"]`)?.scrollIntoView({ block: "nearest" }));
+      return;
+    }
+    onGo();
+  };
   // A long order scrolls: say so, until the last line has been seen.
   const listRef = useRef<HTMLOListElement>(null);
   const [more, setMore] = useState(false);
@@ -104,7 +130,7 @@ export default function OrderCheck({
     <div className="check-list-box">
     <ol ref={listRef} className="check-lines list-unstyled mb-0" aria-label={`Items in this order, ${lines.length} ${lines.length === 1 ? "line" : "lines"}`} tabIndex={0}>
       {lines.map((l, i) => (
-        <li key={l.key} className="check-line">
+        <li key={l.key} className="check-line" data-line={l.key}>
           <span className="check-no" aria-hidden="true">{i + 1}</span>
           <span className="check-what">
             <span className="check-name">{l.name}</span>
@@ -139,11 +165,20 @@ export default function OrderCheck({
               {l.from && (() => {
                 const cur = l.from.options.find((o) => o.id === l.from!.value);
                 const short = cur ? !cur.enough : false;
+                if (!cur && mustPickFrom) {
+                  return (
+                    <button type="button" className={`btn check-from-btn need${openFrom === l.key ? " btn-dark" : " btn-warning"}`} disabled={busy}
+                      aria-expanded={openFrom === l.key} aria-label={`Choose the store ${l.name} comes from`}
+                      onClick={() => setOpenFrom(openFrom === l.key ? null : l.key)}>
+                      <i className="bi bi-shop me-1" aria-hidden="true"></i>Choose store
+                    </button>
+                  );
+                }
                 return (
                   <button type="button" className={`btn check-from-btn ${openFrom === l.key ? "btn-dark" : short ? "btn-warning" : "btn-outline-primary"}`} disabled={busy}
                     aria-expanded={openFrom === l.key} aria-label={`Where ${l.name} comes from: ${cur?.name ?? ""}, ${cur?.count ?? ""}. Change`}
                     onClick={() => setOpenFrom(openFrom === l.key ? null : l.key)}>
-                    <i className="bi bi-shop me-1" aria-hidden="true"></i>From {cur?.code ?? "?"}<span className="check-from-count">{cur?.count}</span>
+                    <i className="bi bi-shop me-1" aria-hidden="true"></i><span className="check-from-name">From {(mustPickFrom ? cur?.name : cur?.code) ?? "?"}</span><span className="check-from-count">{cur?.count}</span>
                   </button>
                 );
               })()}
@@ -158,7 +193,7 @@ export default function OrderCheck({
           {l.from && openFrom === l.key && (
             <div className="check-price check-from">
               <div className="check-from-title">Take {l.name} from:</div>
-              <FromButtons label={`Take ${l.name} from`} sellingId={sellingId} choice={{ ...l.from, onPick: (id) => { l.from!.onPick(id); setOpenFrom(null); } }} />
+              <FromButtons label={`Take ${l.name} from`} sellingId={sellingId} anyStore={anyStore} byName={mustPickFrom} choice={{ ...l.from, onPick: (id) => { l.from!.onPick(id); setOpenFrom(null); } }} />
             </div>
           )}
         </li>
@@ -168,10 +203,14 @@ export default function OrderCheck({
     </div>
   );
   const allRow = allFrom && allFrom.options.length > 1 && (
-    <div className="check-all-from">
-      <span className="check-from-title">All items from:</span>
-      <FromButtons label="Take every item from" sellingId={sellingId} choice={allFrom} />
+    <div className={`check-all-from${mustPickFrom ? " by-name" : ""}${askFrom ? " ask" : ""}`}>
+      <span className="check-from-title">{mustPickFrom ? "Where does the rice come from?" : "All items from:"}</span>
+      <FromButtons label="Take every item from" sellingId={sellingId} anyStore={anyStore} byName={mustPickFrom} choice={{ ...allFrom, onPick: (id) => { allFrom.onPick(id); setOpenFrom(null); } }} />
     </div>
+  );
+  // Tapped the green button with a store still to choose: say so, right above the buttons.
+  const askNote = askFrom && missing.length > 0 && (
+    <div className="check-ask-from" role="alert"><i className="bi bi-exclamation-circle me-1" aria-hidden="true"></i>Choose a store · {missing.length} left</div>
   );
   const who_ = (
     <dl className="check-who mb-0">
@@ -189,7 +228,7 @@ export default function OrderCheck({
       <button type="button" className="btn btn-outline-dark btn-lg" disabled={busy} data-pos-esc onClick={onBack}>
         <i className="bi bi-arrow-left me-1" aria-hidden="true"></i>{backLabel}<KeyHint text="Esc" />
       </button>
-      <button type="button" className="btn btn-success btn-lg fw-bold check-go" disabled={busy} data-pos-key="next" data-pos-enter onClick={onGo}>
+      <button type="button" className={`btn btn-lg fw-bold check-go ${missing.length > 0 ? "btn-secondary" : "btn-success"}`} disabled={busy} aria-disabled={missing.length > 0} data-pos-key="next" data-pos-enter onClick={go}>
         {busy ? "Please wait…" : <><i className="bi bi-check-lg me-1" aria-hidden="true"></i>{goLabel}<KeyHint action="next" /></>}
       </button>
     </div>
@@ -208,6 +247,7 @@ export default function OrderCheck({
               {who_}
               {total}
               {note && <div className="check-note">{note}</div>}
+              {askNote}
               {actions}
             </div>
           </div>
@@ -219,6 +259,7 @@ export default function OrderCheck({
             {list}
             {total}
             {note && <div className="check-note">{note}</div>}
+            {askNote}
             {actions}
           </>
         )}

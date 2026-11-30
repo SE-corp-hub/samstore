@@ -29,6 +29,7 @@ import { taxColumnsFor } from "../domain/tax-store.js";
 import { priceAt, saleKey, SellingError } from "../domain/selling.js";
 import { ALL_LOCATION_ROLES } from "../domain/people.js";
 import { loadActor, locationRefusal, type Actor } from "../people/people.service.js";
+import { shelvesFor } from "../domain/sources.js";
 import { freezeLineCosts, settleHandedOverOrder, settleSaleAtStore } from "../selling/settle-sale.js";
 import { Prisma } from "@prisma/client";
 import { formatOrderNumber } from "../domain/order-number.js";
@@ -86,7 +87,7 @@ export class PosService {
  *  resolve their own price + stock (variant must belong to the product and be active). */
   private async loadProducts(storeId: string, items: PosSellItem[], opts: { allowRemote?: boolean; allowShort?: boolean; /** The store that sells (a pre-order's store): its own price and its own shelf. Empty = the main store, main price. */ locationId?: string | null; /** Who is pricing, and the prices already on the order: staff may change a price only down to the lowest price (selling/lowest-price.ts). */ pricedBy?: { role: string | undefined; kept?: Map<string, number> } } = {}): Promise<PosResult<{ products: any[]; lines: LoadedLine[]; totals: any }>> {
     const ids = items.map((i) => i.productId);
-    // Rice Ops M3: a line may be served from another location — immediate sales only.
+    // Rice Ops M3: a line may be served from another location — immediate sales, and the owner's pre-orders (2026-11-30).
     const remoteIds = [...new Set(items.map((i) => i.sourceLocationId).filter((x): x is string => typeof x === "string" && x.length > 0))];
     if (remoteIds.length > 0 && !opts.allowRemote) {
       return { ok: false, error: { type: "validation", errors: ["Take from another store is for immediate sales only"] } };
@@ -135,8 +136,8 @@ export class PosService {
         }
       } else if (!isTracked(p)) {
         continue; // Track stock off — sells at any time, nothing to check
-      } else if (opts.allowShort && !it.sourceLocationId) {
-        continue; // Pre-order / hold: may be taken even when the count is short (it goes below zero)
+      } else if (opts.allowShort && (!it.sourceLocationId || opts.allowRemote)) {
+        continue; // Pre-order / hold: may be taken even when the count is short (it goes below zero), also from another store
       } else {
         const remote = it.sourceLocationId && it.sourceLocationId !== defaultLocation?.id ? it.sourceLocationId : null;
         const pick = pickDeductionLevel(p.stockLevels, it.quantity, remote ? { warehouseId: remote, defaultWarehouseId: defaultLocation?.id ?? null } : { defaultWarehouseId: defaultLocation?.id ?? null });
@@ -213,6 +214,34 @@ export class PosService {
   /** Decrement stock for a set of lines (prefer default warehouse, then any level) + ledger. */
   private async decrementStock(tx: any, storeId: string, lines: StockLine[], opts: { orderId?: string | null; createdBy?: string | null; allowBelowZero?: boolean; /** The shelf it leaves (empty = the main store's). */ warehouseId?: string | null } = {}) {
     await deductStock(tx, storeId, lines, { type: "CONSUME", orderId: opts.orderId, createdBy: opts.createdBy, allowBelowZero: opts.allowBelowZero, ...(opts.warehouseId ? { warehouseId: opts.warehouseId } : {}) });
+  }
+
+  /** A pre-order's rice leaves each line's own store: the store it takes it from (owner, 2026-11-30), else the pre-order's store. */
+  private async takePreorderStock(tx: any, storeId: string, lines: LoadedLine[], opts: { orderId: string; createdBy: string; locationId: string | null }) {
+    const groups = new Map<string, LoadedLine[]>();
+    for (const l of lines) {
+      const at = l.sourceLocationId ?? opts.locationId ?? "";
+      groups.set(at, [...(groups.get(at) ?? []), l]);
+    }
+    for (const [at, group] of groups) {
+      await this.decrementStock(tx, storeId, group, { orderId: opts.orderId, createdBy: opts.createdBy, allowBelowZero: true, warehouseId: at || null });
+    }
+  }
+
+  /** "Take the rice from another store" on a pre-order: the owner only, and only from the places the store may take rice from. */
+  private async preorderFromRefusal(storeId: string, actor: Actor, loc: { id: string; name: string } | null, items: PosSellItem[], kept: Set<string> = new Set()): Promise<PosResult<never> | null> {
+    // A store the order already takes rice from may stay when someone else changes the order.
+    const remoteIds = [...new Set(items.map((i) => i.sourceLocationId).filter((x): x is string => typeof x === "string" && x.length > 0 && x !== loc?.id && !kept.has(x)))];
+    if (remoteIds.length === 0) return null;
+    if (!(ALL_LOCATION_ROLES as readonly string[]).includes(actor.role)) {
+      return { ok: false, error: { type: "forbidden", message: "Only the owner can take a pre-order's rice from another store" } };
+    }
+    if (!loc) return null;
+    const allowed = await shelvesFor(prisma, storeId, loc.id);
+    const barred = allowed ? remoteIds.find((id) => !allowed.includes(id)) : undefined;
+    if (!barred) return null;
+    const name = (await prisma.warehouse.findFirst({ where: { id: barred, storeId }, select: { name: true } }))?.name ?? "that store";
+    return { ok: false, error: { type: "validation", errors: [`${loc.name} may not take rice from ${name}. The owner sets this in Menu, Locations.`] } };
   }
 
   // ─── pre-orders follow their store (per-store build, step 1a) ─────────────────────
@@ -305,6 +334,7 @@ export class PosService {
       // Counter price override audit — the reason a receipt can explain this price.
       priceOverridden: l.priceOverridden, priceOverrideReason: l.priceOverrideReason,
       catalogUnitPriceMinor: l.catalogUnitPriceMinor,
+      sourceLocationId: l.sourceLocationId ?? null,
     }));
     // M4: freeze the VAT breakdown with the sale. POS orders carry no delivery fee, and the
     // discount (voucher/loyalty) is applied to the VATable base before tax.
@@ -348,6 +378,7 @@ export class PosService {
         priceOverriddenById: i.priceOverridden ? actorId : null,
         priceOverriddenAt: i.priceOverridden ? overriddenAt : null,
         catalogUnitPriceMinor: i.priceOverridden ? i.catalogUnitPriceMinor : null,
+        sourceLocationId: i.sourceLocationId,
       })),
     });
     await tx.orderStatusHistory.create({ data: { orderId: data.id, storeId, toStatus: data.status, actorType: "pos", actorId: actorId } });
@@ -690,7 +721,9 @@ export class PosService {
     const store_ = await this.sellingStore(storeId, actor, input.locationId);
     if (!store_.ok) return store_;
     const loc = store_.value;
-    const loaded = await this.loadProducts(storeId, input.items, { allowShort: true, locationId: loc?.id ?? null, pricedBy: { role: actor.role } });
+    const fromRefusal = await this.preorderFromRefusal(storeId, actor, loc, input.items);
+    if (fromRefusal) return fromRefusal;
+    const loaded = await this.loadProducts(storeId, input.items, { allowShort: true, allowRemote: true, locationId: loc?.id ?? null, pricedBy: { role: actor.role } });
     if (!loaded.ok) return loaded;
     const { storeCustomerId: custId, displayName } = await this.resolveCustomer(storeId, input, { locationId: loc?.id ?? null, userId: actorId, via: "PREORDER" });
     if (!custId) {
@@ -711,7 +744,7 @@ export class PosService {
         idempotencyKey: key,
         sellingLocationId: loc?.id ?? null,
       });
-      await this.decrementStock(tx, storeId, lines, { orderId: id, createdBy: actorId, allowBelowZero: true, warehouseId: loc?.id ?? null });
+      await this.takePreorderStock(tx, storeId, lines, { orderId: id, createdBy: actorId, locationId: loc?.id ?? null });
       // The cost as it is today; it is frozen again when the pre-order is completed (the day it becomes a sale).
       await freezeLineCosts(tx, { storeId, orderId: id, locationId: loc?.id ?? null });
     }, txOptions());
@@ -908,7 +941,12 @@ export class PosService {
     const before = await prisma.orderItem.findMany({ where: { orderId: holdId } });
     // A price someone changed earlier (the owner's discount) may stay when staff change the order.
     const kept = new Map(before.filter((i) => i.priceOverridden && i.productId && !i.variantId).map((i) => [i.productId!, i.unitPriceMinor]));
-    const loaded = await this.loadProducts(storeId, input.items, { allowShort: hold.source === "PRE_ORDER", locationId: preLoc, pricedBy: { role: actor.role, kept } });
+    if (hold.source === "PRE_ORDER") {
+      const loc = preLoc ? await prisma.warehouse.findFirst({ where: { id: preLoc, storeId }, select: { id: true, name: true } }) : null;
+      const fromRefusal = await this.preorderFromRefusal(storeId, actor, loc, input.items, new Set(before.map((i) => i.sourceLocationId).filter((x): x is string => !!x)));
+      if (fromRefusal) return fromRefusal;
+    }
+    const loaded = await this.loadProducts(storeId, input.items, { allowShort: hold.source === "PRE_ORDER", allowRemote: hold.source === "PRE_ORDER", locationId: preLoc, pricedBy: { role: actor.role, kept } });
     if (!loaded.ok) return loaded;
     const { lines, totals } = loaded.value;
     // M4: a re-price changes the VAT base — re-freeze it instead of keeping the
@@ -929,7 +967,8 @@ export class PosService {
           .map((i) => ({ productId: i.productId ?? "", variantId: i.variantId ?? null, quantity: i.quantity }));
         // Restore stock for removed lines, decrement for added (delta approach).
         await this.restoreStock(tx, storeId, nowLines, { orderId: holdId, createdBy: actorId });
-        await this.decrementStock(tx, storeId, lines, { orderId: holdId, createdBy: actorId, allowBelowZero: hold.source === "PRE_ORDER", warehouseId: preLoc });
+        if (hold.source === "PRE_ORDER") await this.takePreorderStock(tx, storeId, lines, { orderId: holdId, createdBy: actorId, locationId: preLoc });
+        else await this.decrementStock(tx, storeId, lines, { orderId: holdId, createdBy: actorId, warehouseId: preLoc });
         await tx.orderItem.deleteMany({ where: { orderId: holdId } });
         await tx.orderItem.createMany({
           data: lines.map((l) => ({
@@ -943,6 +982,7 @@ export class PosService {
             priceOverriddenById: l.priceOverridden ? actorId : null,
             priceOverriddenAt: l.priceOverridden ? overriddenAt : null,
             catalogUnitPriceMinor: l.priceOverridden ? l.catalogUnitPriceMinor : null,
+            sourceLocationId: l.sourceLocationId ?? null,
           })),
         });
         await tx.order.update({ where: { id: holdId }, data: { subtotalMinor: totals.subtotalMinor, totalMinor: totals.totalMinor, snapshot: { lines, source: hold.source.toLowerCase(), paymentMethod: hold.paymentMethod } as object, ...taxCols } });
@@ -966,16 +1006,19 @@ export class PosService {
     if (!(ALL_LOCATION_ROLES as readonly string[]).includes(actor.role)) {
       return { ok: false, error: { type: "forbidden", message: "Only the owner can move a pre-order to another store" } };
     }
-    const order = await prisma.order.findFirst({ where: { storeId, id, source: "PRE_ORDER", status: "ON_HOLD" }, include: { items: { select: { productId: true, variantId: true, quantity: true } } } });
+    const order = await prisma.order.findFirst({ where: { storeId, id, source: "PRE_ORDER", status: "ON_HOLD" }, include: { items: { select: { productId: true, variantId: true, quantity: true, sourceLocationId: true } } } });
     if (!order) return { ok: false, error: { type: "not_found", message: "Pre-order not found" } };
     const to = typeof toLocationId === "string" && toLocationId ? await prisma.warehouse.findFirst({ where: { id: toLocationId, storeId, isActive: true }, select: { id: true, name: true, type: true } }) : null;
     if (!to) return { ok: false, error: { type: "validation", errors: ["Choose a store"] } };
     if (to.type === "BUFFER") return { ok: false, error: { type: "validation", errors: ["The Buffer store cannot sell — pick a store"] } };
     if (order.sellingLocationId === to.id) return { ok: true, value: { id, locationId: to.id, locationName: to.name } };
-    const lines: StockLine[] = order.items.filter((i) => !!i.productId).map((i) => ({ productId: i.productId!, variantId: i.variantId ?? null, quantity: i.quantity }));
+    // Lines the owner took from another store stay set aside there; only the store's own lines follow the order.
+    const lines: StockLine[] = order.items.filter((i) => !!i.productId && !i.sourceLocationId).map((i) => ({ productId: i.productId!, variantId: i.variantId ?? null, quantity: i.quantity }));
     await prisma.$transaction(async (tx) => {
       const moved = await tx.order.updateMany({ where: { id, status: "ON_HOLD" }, data: { sellingLocationId: to.id } });
       if (moved.count !== 1) throw new Error("This pre-order was already completed");
+      // A line taken from the store it now moves to is that store's own line.
+      await tx.orderItem.updateMany({ where: { orderId: id, storeId, sourceLocationId: to.id }, data: { sourceLocationId: null } });
       await this.restoreStock(tx, storeId, lines, { orderId: id, createdBy: actor.userId });
       await this.decrementStock(tx, storeId, lines, { orderId: id, createdBy: actor.userId, allowBelowZero: true, warehouseId: to.id });
       await freezeLineCosts(tx, { storeId, orderId: id, locationId: to.id });
