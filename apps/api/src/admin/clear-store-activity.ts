@@ -27,7 +27,7 @@ export const CLEAR_TABLES = [
  */
 export const KEEP_TABLES = [
   "Account", "AuditLog", "Campaign", "CampaignRecipient", "CannedReply", "Category", "Conversation",
-  "CustomerPrice", "DeliveryZone", "Kargador", "LocationPrice", "Message", "MessengerPage",
+  "CustomerPrice", "DeliveryZone", "Kargador", "LocationPrice", "ProductHiddenAt", "Message", "MessengerPage",
   "MessengerUser", "NotificationLog", "PasswordResetHistory", "PaymentMethod", "PriceHistory",
   "Product", "ProductAddon", "ProductAddonOption", "ProductImage", "ProductPhoto", "ProductRelation",
   "ProductVariant", "PublicStoreLink", "RackSack", "Register", "RolePermission", "SecurityIncident", "SmsMessage",

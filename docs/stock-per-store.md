@@ -26,3 +26,10 @@ Every place has its own shelf row per rice (`StockLevel`, one per `warehouseId`)
 
 Tests: `apps/api/src/inventory/store-separate.test.ts` (owner, Lipa counter, Bahay Tindahan counter at all four places),
 `apps/api/src/domain/low-stock.test.ts`.
+
+## Hide a rice at a store, and Delete (2026-11-30)
+
+- **Hidden at a store** (`ProductHiddenAt`, one row per rice per store): Products → rice window → "Where it sells", or Select → "Hide at stores" / "Show at stores". The rice leaves that store's POS, Pre-order and price list (`/admin/benta/catalog` skips it; Pre-order and Change items skip `hiddenAtIds`). Its stock there still counts: Inventory shows "Not sold at …", and Count, Move stock and reports are unchanged.
+- **Who:** the owner at any store; a manager only at their own store (`hideRefusal` in `apps/api/src/admin/product-hide-delete.ts`); heads and counters cannot.
+- **Delete** (`Product.deletedAt`): owner (or a manager with full Products access). The check refuses a rice with stock (or a shortage) at any store, stock in a size, or an item in an open order or pre-order. Deleted rice leave every list; past sales keep their names; Products → Deleted → "Bring back" restores them (with their kilo item).
+- Migration `20261130090000_product_hidden_at` (add-only).

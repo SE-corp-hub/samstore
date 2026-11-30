@@ -230,6 +230,7 @@ model Store {
   notifications          NotificationLog[]
   warehouses             Warehouse[]
   locationPrices         LocationPrice[]
+  productsHiddenAt       ProductHiddenAt[]
   kargadors              Kargador[]
   stockReturns           StockReturn[]
   resackJobs             ResackJob[]
@@ -408,6 +409,9 @@ model Product {
   // 2026-11-21 where it was made: the store (Warehouse.id) and the screen (domain/added-where.ts). Empty = from before.
   addedAtId             String?
   addedVia              String?
+  // 2026-11-30 Delete on Products: gone from every list and screen; past sales and reports keep it. "Bring back" clears it.
+  deletedAt             DateTime?
+  deletedById           String?
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
 
@@ -419,6 +423,7 @@ model Product {
   stockLevel     StockLevel?       @relation(fields: [stockLevelId], references: [id]) // legacy single-level (no warehouse); kept for backward compat
   stockLevels    StockLevel[]      @relation("ProductStockLevels")
   locationPrices LocationPrice[]
+  hiddenAt       ProductHiddenAt[]
   cartItems      CartItem[]
   orderItems     OrderItem[]
   purchaseItems  PurchaseItem[]
@@ -887,6 +892,7 @@ model Warehouse {
   transfersFrom  StockTransfer[] @relation("TransferFrom")
   transfersTo    StockTransfer[] @relation("TransferTo")
   prices         LocationPrice[]
+  hiddenProducts ProductHiddenAt[]
   members        UserStore[]       @relation("MemberHomeLocation")
   stockReturns   StockReturn[]
   resacks        ResackJob[]
@@ -926,6 +932,23 @@ model LocationPrice {
   updatedBy   String?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
+
+  @@unique([storeId, productId, warehouseId])
+  @@index([storeId, warehouseId])
+}
+
+// 2026-11-30: a product hidden at one store (Products → "Shows at"). No row = it shows there.
+// Hidden = gone from that store's POS, Pre-order and price list; its stock there still counts.
+model ProductHiddenAt {
+  id          String    @id @default(cuid())
+  storeId     String
+  store       Store     @relation(fields: [storeId], references: [id])
+  productId   String
+  product     Product   @relation(fields: [storeId, productId], references: [storeId, id], onDelete: Cascade)
+  warehouseId String
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  hiddenById  String?
+  createdAt   DateTime  @default(now())
 
   @@unique([storeId, productId, warehouseId])
   @@index([storeId, warehouseId])

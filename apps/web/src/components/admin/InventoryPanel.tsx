@@ -17,6 +17,8 @@ interface InvItem {
   trackStock?: boolean;
   /** The stores (location ids) where this rice is low against that store's own reorder level. */
   lowAt?: (string | null)[];
+  /** 2026-11-30: stores where it is hidden from selling (Products → Where it sells). Its stock still counts. */
+  hiddenAtIds?: string[];
   stockBaseUnit: string | null; stockBaseQuantity: number | null;
   stockConversionFamily: string | null;
   stockLevels: { warehouseId: string | null; quantityOnHand: number; quantityReserved: number; reorderThreshold?: number }[];
@@ -557,6 +559,9 @@ export default function InventoryPanel({ role = "" }: { role?: string }) {
                                   {r.status === "out" && <span className="inv-badge inv-badge-out"><i className="bi bi-x-octagon" aria-hidden="true"></i>Sold out</span>}
                                   {r.status === "low" && !allStores && <span className="inv-badge inv-badge-low"><i className="bi bi-exclamation-triangle" aria-hidden="true"></i>{statusText(r)}</span>}
                                   {r.quantityReserved > 0 && <span>{qtyText(r, r.quantityReserved)} held for orders</span>}
+                                  {(allStores ? (r.hiddenAtIds?.length ?? 0) > 0 : r.hiddenAtIds?.includes(warehouseId)) && (
+                                    <span className="inv-badge inv-badge-hidden"><i className="bi bi-eye-slash" aria-hidden="true"></i>{allStores ? `Not sold at ${(r.hiddenAtIds ?? []).map(placeName).join(", ")}` : "Not sold here"}</span>
+                                  )}
                                   {!allStores && size && !unitWord(r) && <span>{size}</span>}
                                 </span>
                               </span>

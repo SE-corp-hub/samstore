@@ -232,7 +232,7 @@ export class BentaService {
   async catalog(storeId: string, actor: Actor, locationId: string | undefined) {
     return this.run(async () => {
       const wanted = locationId || actor.homeLocationId || null;
-      const [warehouses, products, prices, levels, sold, costMode, promo, categories, racks] = await Promise.all([
+      const [warehouses, products, prices, levels, sold, costMode, promo, categories, racks, hidden] = await Promise.all([
         prisma.warehouse.findMany({ where: { storeId }, select: { id: true, name: true, code: true, type: true, isActive: true, isDefault: true, consignment: true, sellPerKilo: true }, orderBy: [{ isDefault: "desc" }, { name: "asc" }] }),
         prisma.product.findMany({ where: { storeId, isActive: true, reviewStatus: { not: "MERGED" } }, select: productSelect, orderBy: { name: "asc" } }),
         // The asked-for location's prices; with none asked, every location's (the default is picked below).
@@ -245,6 +245,8 @@ export class BentaService {
         prisma.category.findMany({ where: { storeId }, select: { id: true, name: true } }),
         // Display racks: the sacks that can fill each kilo rice (besides its own sack).
         prisma.rackSack.findMany({ where: { storeId }, orderBy: { createdAt: "asc" }, select: { kiloProductId: true, sackProductId: true } }),
+        // 2026-11-30 Products → "Shows at": the rice hidden at each store.
+        prisma.productHiddenAt.findMany({ where: { storeId }, select: { productId: true, warehouseId: true } }),
       ]);
       const rackOf = new Map<string, string[]>();
       for (const r of racks) rackOf.set(r.kiloProductId, [...(rackOf.get(r.kiloProductId) ?? []), r.sackProductId]);
@@ -275,8 +277,10 @@ export class BentaService {
         stockBy.set(l.productId, m);
       }
       // "Sell per kilo here" off (the default): this store sells by the sack only, so no kilo rice on its list.
+      // Hidden at this store (Products → "Shows at"): not on its price list. Its stock there still counts.
+      const hiddenHere = new Set(hidden.filter((h) => h.warehouseId === loc.id).map((h) => h.productId));
       const items = products
-        .filter((p) => found.sellPerKilo || !isLoose(p))
+        .filter((p) => (found.sellPerKilo || !isLoose(p)) && !hiddenHere.has(p.id))
         .map((p) => ({
           id: p.id, name: p.name, sku: p.sku, photoKey: p.photoKey, categoryId: p.categoryId, group: p.categoryId ? groupName.get(p.categoryId) ?? null : null, loose: isLoose(p), gramsPerUnit: p.stockBaseUnit === "g" ? p.stockBaseQuantity : null,
           priceMinor: priceAt(p.priceMinor, priceBy.get(p.id)), mainPriceMinor: p.priceMinor, forReview: p.reviewStatus === "FOR_REVIEW", kiloOfId: p.kiloOfId,
