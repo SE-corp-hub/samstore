@@ -35,7 +35,7 @@ const MAX_ROWS = 5_000;
 
 /** RFC 4180-style CSV: quotes, doubled quotes, commas and newlines inside quotes, BOM, CRLF. */
 export function parseCsv(text: string): string[][] {
-  const s = text.replace(/^﻿/, "");
+  const s = text.replace(/^\uFEFF/, "");
   const out: string[][] = [];
   let row: string[] = [];
   let cell = "";

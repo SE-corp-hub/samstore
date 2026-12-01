@@ -231,7 +231,7 @@ export function CustomerAreaFilter({ customers, area, onArea, compact = false }:
       {opts.map((o) => {
         const on = o.id === area;
         return (
-          <button key={o.id || "all"} type="button" className={`btn area-btn ${on ? "btn-dark" : "btn-outline-dark"}`} aria-pressed={on}
+          <button key={o.id || "all"} type="button" className={`btn area-btn ${on ? "btn-dark" : "btn-outline-dark"}`} aria-pressed={on} aria-label={`${o.label}: ${o.count} ${o.count === 1 ? "customer" : "customers"}`}
             disabled={o.count === 0 && !on} onClick={() => onArea(o.id)}>
             {on && <i className="bi bi-check-lg me-1" aria-hidden="true"></i>}{o.label}
             {compact ? <span className="visually-hidden">, {o.count}</span> : <span className="area-count">{o.count}</span>}

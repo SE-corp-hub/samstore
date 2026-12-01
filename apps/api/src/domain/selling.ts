@@ -58,6 +58,7 @@ export interface PricedLine {
 
 const MAX_PIECES = 999;
 const MAX_LINE_MINOR = 100_000_000; // ₱1,000,000 per line — anything bigger is a typo
+const TOO_LARGE = "That is too much for one line: the most is ₱1,000,000. Check the number of sacks or the price.";
 
 const isInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v);
 
@@ -69,7 +70,7 @@ export function priceLine(product: SellableProduct, unitPriceMinor: number, ask:
     if (given !== 1) throw new SellingError(`${product.name}: kilos or pesos? Enter only one`);
     if (ask.amountMinor !== undefined && ask.amountMinor !== null && ask.amountMinor !== "") {
       if (!isInt(ask.amountMinor) || ask.amountMinor <= 0) throw new SellingError("Enter the amount in pesos");
-      if (ask.amountMinor > MAX_LINE_MINOR) throw new SellingError("The amount is too large");
+      if (ask.amountMinor > MAX_LINE_MINOR) throw new SellingError(TOO_LARGE);
       let grams: number;
       try {
         grams = gramsForAmount(ask.amountMinor, unitPriceMinor);
@@ -99,7 +100,7 @@ export function priceLine(product: SellableProduct, unitPriceMinor: number, ask:
   if (!isInt(ask.quantity) || ask.quantity <= 0) throw new SellingError(`How many ${product.name}?`);
   if (ask.quantity > MAX_PIECES) throw new SellingError("Too many — up to 999 per line");
   const total = unitPriceMinor * ask.quantity;
-  if (total > MAX_LINE_MINOR) throw new SellingError("The amount is too large");
+  if (total > MAX_LINE_MINOR) throw new SellingError(TOO_LARGE);
   const grams = (product.stockBaseUnit ?? "").toLowerCase() === "g" && product.stockBaseQuantity ? product.stockBaseQuantity * ask.quantity : null;
   return { soldBy: "PIECE", stockQty: ask.quantity, grams, unitPriceMinor, lineTotalMinor: total, enteredAmountMinor: null };
 }

@@ -1156,7 +1156,7 @@ export class AdminController {
     const actor = await loadActor(storeId, user.sub, role);
     const place = await prisma.warehouse.findFirst({ where: { id: locationId, storeId }, select: { id: true, type: true } });
     if (!place) throw new HttpException({ type: "not_found", message: "That store was not found" }, HttpStatus.NOT_FOUND);
-    if (!canManageLocation(actor, place.id)) throw new HttpException({ type: "forbidden", message: "You can change only your own store's settings" }, HttpStatus.FORBIDDEN);
+    if (!canManageLocation(actor, place.id)) throw new HttpException({ type: "forbidden", message: actor.homeLocationId === place.id ? "Only the owner, a manager or the store head can change this store's settings" : "You can change only your own store's settings" }, HttpStatus.FORBIDDEN);
     const errors: string[] = [];
     const switches: Record<string, boolean> = {};
     for (const k of SWITCH_KEYS) {

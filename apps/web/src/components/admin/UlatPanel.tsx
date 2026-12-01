@@ -71,7 +71,7 @@ function CostModeSwitch({ onChanged }: { onChanged: () => void }) {
 /** Excel opens a CSV with a BOM; cells quoted when needed. */
 function downloadCsv(name: string, rows: (string | number | null | undefined)[][]) {
   const cell = (v: string | number | null | undefined) => { const s = v === null || v === undefined ? "" : String(v); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const blob = new Blob([`﻿${rows.map((r) => r.map(cell).join(",")).join("\r\n")}\r\n`], { type: "text/csv;charset=utf-8" });
+  const blob = new Blob([`\uFEFF${rows.map((r) => r.map(cell).join(",")).join("\r\n")}\r\n`], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = name;

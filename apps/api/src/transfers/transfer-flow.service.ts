@@ -406,7 +406,13 @@ export class TransferFlowService {
       if (!order) return invalid("Order not found in this store");
       const sold = await prisma.orderItem.aggregate({ where: { orderId: order.id, productId: product.id }, _sum: { quantity: true } });
       const already = await prisma.stockReturn.aggregate({ where: { storeId, orderId: order.id, productId: product.id }, _sum: { quantity: true } });
-      if ((already._sum.quantity ?? 0) + qty > (sold._sum.quantity ?? 0)) return invalid(`Cannot return more than was bought (${isKiloItem(product) ? formatKilos(sold._sum.quantity ?? 0) : sold._sum.quantity ?? 0})`);
+      const bought = sold._sum.quantity ?? 0;
+      const back = already._sum.quantity ?? 0;
+      if (back + qty > bought) {
+        const n = (q: number) => (isKiloItem(product) ? formatKilos(q) : String(q));
+        if (back >= bought) return invalid(`Everything bought on this order was already returned (${n(bought)})`);
+        return invalid(back > 0 ? `Only ${n(bought - back)} left to return: ${n(bought)} bought, ${n(back)} already returned` : `Cannot return more than was bought (${n(bought)})`);
+      }
     }
     const kargador = input.kargadorId ? await prisma.kargador.findFirst({ where: { id: input.kargadorId, storeId, isActive: true }, select: { id: true } }) : null;
     if (input.kargadorId && !kargador) return invalid("Unknown porter");

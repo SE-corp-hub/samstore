@@ -118,7 +118,7 @@ export default function StorePricesPanel() {
     if (!(await mayGo(row, minor))) return;
     await put(`/admin/warehouses/${locationId}/prices/${row.productId}`, { priceMinor: minor }, `${row.name}: ${peso(minor)} at ${storeName}`);
   };
-  const useMain = async (row: Row) => {
+  const takeMainPrice = async (row: Row) => {
     setRowError(null);
     if (!(await mayGo(row, row.mainPriceMinor))) {
       // Show why, right at this rice, with its price ready to change instead.
@@ -182,7 +182,7 @@ export default function StorePricesPanel() {
                       {canEdit && !mine && (
                         <div className="d-flex flex-wrap gap-2">
                           <button type="button" className="btn btn-outline-primary" style={{ minHeight: 48 }} onClick={() => open(row, "price")}><i className="bi bi-pencil me-1" aria-hidden="true"></i>Change price</button>
-                          {own && <button type="button" className="btn btn-outline-secondary" style={{ minHeight: 48 }} disabled={saving} onClick={() => void useMain(row)}>Use main price</button>}
+                          {own && <button type="button" className="btn btn-outline-secondary" style={{ minHeight: 48 }} disabled={saving} onClick={() => void takeMainPrice(row)}>Use main price</button>}
                           {canSetLowest && <button type="button" className="btn btn-outline-secondary" style={{ minHeight: 48 }} onClick={() => open(row, "lowest")}>Lowest price</button>}
                         </div>
                       )}

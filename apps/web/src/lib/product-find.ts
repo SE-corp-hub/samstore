@@ -92,17 +92,17 @@ export function saveView(v: FinderView) {
 }
 
 /** How often each product was tapped on this device, so the usual ones come first. */
-const useKey = (list: string) => `product-use:${list}`;
+const usedKey = (list: string) => `product-use:${list}`;
 export function noteUse(list: string, productId: string) {
   try {
-    const m = JSON.parse(window.localStorage.getItem(useKey(list)) ?? "{}") as Record<string, number>;
+    const m = JSON.parse(window.localStorage.getItem(usedKey(list)) ?? "{}") as Record<string, number>;
     m[productId] = (m[productId] ?? 0) + 1;
-    window.localStorage.setItem(useKey(list), JSON.stringify(m));
+    window.localStorage.setItem(usedKey(list), JSON.stringify(m));
   } catch { /* convenience only */ }
 }
 export function mostUsed(list: string, max: number): string[] {
   try {
-    const m = JSON.parse(window.localStorage.getItem(useKey(list)) ?? "{}") as Record<string, number>;
+    const m = JSON.parse(window.localStorage.getItem(usedKey(list)) ?? "{}") as Record<string, number>;
     return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, max).map(([id]) => id);
   } catch { return []; }
 }
