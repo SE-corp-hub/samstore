@@ -319,7 +319,7 @@ export class RiceReportsService {
       // One store chosen: that store's expenses. All stores: every expense, the whole-business ones too. Cancelled ones never count.
       const expensesMinor = isOwnerRole ? (await prisma.expense.aggregate({ where: { storeId, voidedAt: null, ...(expenseAt ? { locationId: expenseAt } : {}), spentAt: { gte: dayBounds.from, lt: dayBounds.to } }, _sum: { amountMinor: true } }))._sum.amountMinor ?? 0 : 0;
       // Staff never see profit: it is taken out here, not just hidden on the screen.
-      const shown = isOwnerRole ? sections : sections.map((s) => ({ ...s, sales: { ...s.sales, grossProfitMinor: undefined as unknown as number, profitShareMinor: undefined as unknown as number } }));
+      const shown = isOwnerRole ? sections : sections.map((s) => ({ ...s, sales: { ...s.sales, costMinor: undefined as unknown as number, grossProfitMinor: undefined as unknown as number, profitShareMinor: undefined as unknown as number } }));
       return {
         date, sections: shown,
         total: {

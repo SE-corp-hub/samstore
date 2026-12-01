@@ -22,15 +22,19 @@ test("M3: the receipt shows every tender and prints as a 57 mm slip", async ({ p
   const productsRes = await request.get(`${API}/admin/products`, { headers });
   const productList = ((await productsRes.json()).products ?? []) as { id: string; priceMinor: number }[];
   expect(productList.length, "the store needs a product").toBeGreaterThan(0);
-  const saleRes = await request.post(`${API}/admin/pos/sell`, {
+  // 2026-12-01: the old /admin/pos/sell door is closed; sell the way the POS screen does.
+  const saleRes = await request.post(`${API}/admin/benta`, {
     headers,
     data: {
-      items: [{ productId: productList[0].id, quantity: 1 }],
-      paymentMethod: "cash",
-      tenders: [
-        { methodCode: "cash", amountMinor: 1000, tenderedMinor: 2000 }, // ₱10 applied, ₱20 handed → ₱10 change
-        { methodCode: "gcash", amountMinor: Math.max(100, productList[0].priceMinor - 1000), reference: "GC-E2E-09" },
-      ],
+      idempotencyKey: `e2e-09-${Date.now()}`,
+      lines: [{ productId: productList[0].id, quantity: 1 }],
+      payment: {
+        method: "split",
+        tenders: [
+          { method: "cash", amountMinor: 1000, tenderedMinor: 2000 }, // ₱10 applied, ₱20 handed → ₱10 change
+          { method: "gcash", amountMinor: Math.max(100, productList[0].priceMinor - 1000), reference: "GC-E2E-09" },
+        ],
+      },
     },
   });
   expect([200, 201], `sell failed: HTTP ${saleRes.status()} ${(await saleRes.text()).slice(0, 160)}`).toContain(saleRes.status());

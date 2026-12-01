@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Headers, HttpException, HttpStatus, Inject, Param, Patch, Post, Query, Req, UseGuards } from "@nestjs/common";
-import type { ApiError, PosSellRequest, PosHoldRequest, PosHoldItemsRequest, PosHoldCompleteRequest, PreOrderCreateRequest, PreOrderFinalizeRequest } from "@sam-store/contracts";
+import type { ApiError, PosHoldItemsRequest, PosHoldCompleteRequest, PreOrderCreateRequest, PreOrderFinalizeRequest } from "@sam-store/contracts";
 import { JwtAuthGuard, type AuthPrincipal } from "../auth/auth.guard.js";
 import { resolveTenant, TENANT_ROLES } from "../auth/tenant-context.js";
 import { prisma } from "../persistence/prisma-repositories.js";
@@ -38,15 +38,14 @@ export class PosController {
     return { storeId, actor: await loadActor(storeId, req.user!.sub, role) };
   }
 
-  /** POST /admin/pos/sell — immediate cash/utang sale (V1: tendered + change, credit dates). */
+  /**
+   * POST /admin/pos/sell — CLOSED (2026-12-01). The old sale door skipped the Z-read lock and the
+   * lowest price; every screen sells through POST /admin/benta, which keeps both rules.
+   */
   @Post("sell")
-  async sell(@Req() req: Request & { user?: AuthPrincipal }, @Body() body: PosSellRequest, @Headers("x-store-id") headerStoreId?: string, @Headers("idempotency-key") idempotencyKey?: string) {
-    const user = req.user!;
-    const storeId = await this.guardAndStore(req, headerStoreId);
-    // Rice Ops M5: the key may come in the body or the Idempotency-Key header.
-    const result = await this.pos.sell(storeId, user.sub, { ...body, ...(body?.idempotencyKey === undefined && idempotencyKey ? { idempotencyKey } : {}) });
-    if (!result.ok) throw new HttpException(result.error, statusFor(result.error));
-    return { ...result.value, storeId };
+  async sell(@Req() req: Request & { user?: AuthPrincipal }, @Headers("x-store-id") headerStoreId?: string) {
+    await this.guardAndStore(req, headerStoreId);
+    throw new HttpException({ type: "gone", message: "This old sale address is closed. Sell on the POS screen." }, HttpStatus.GONE);
   }
 
   /** POST /admin/pos/sells/:id/for-delivery — convert a completed POS sale into a delivery order (address required, payment already captured: cash=paid, credit=utang). */
@@ -60,14 +59,11 @@ export class PosController {
       return result.value;
     }
 
-    /** POST /admin/pos/hold — create a held order (stock decremented, status ON_HOLD). */
-    @Post("hold")
-  async hold(@Req() req: Request & { user?: AuthPrincipal }, @Body() body: PosHoldRequest, @Headers("x-store-id") headerStoreId?: string) {
-    const user = req.user!;
-    const storeId = await this.guardAndStore(req, headerStoreId);
-    const result = await this.pos.hold(storeId, user.sub, body);
-    if (!result.ok) throw new HttpException(result.error, statusFor(result.error));
-    return { ...result.value, storeId };
+  /** POST /admin/pos/hold — CLOSED (2026-12-01): no screen makes a hold here; it skipped the POS rules like the old sale door. */
+  @Post("hold")
+  async hold(@Req() req: Request & { user?: AuthPrincipal }, @Headers("x-store-id") headerStoreId?: string) {
+    await this.guardAndStore(req, headerStoreId);
+    throw new HttpException({ type: "gone", message: "This old hold address is closed. Use Hold on the POS screen." }, HttpStatus.GONE);
   }
 
   /** GET /admin/pos/holds — current ON_HOLD orders (pos holds only, pre-orders excluded). */

@@ -6,7 +6,7 @@
 import { placeIdentity } from "../../lib/store-identity";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API_URL } from "../../config";
-import { adminHeaders } from "../../lib/admin";
+import { adminHeaders, getAdminRole, isOwnerRole } from "../../lib/admin";
 import { connectionState } from "../../lib/offlineCache";
 import { getWidget, overviewNotice, RETRY_EVERY_MS, type Notice } from "../../lib/overview-load";
 import BarChart from "./BarChart";
@@ -91,6 +91,7 @@ export default function OverviewPanel({ onNavigate, storeName }: OverviewProps) 
 
   // Top 10 customers, last 30 days (owner only — silently skipped for other roles)
   useEffect(() => {
+    if (!isOwnerRole(getAdminRole())) return; // the server refuses every other login, so do not ask
     fetch(`${API_URL}/admin/rice/top-customers`, { headers: adminHeaders() })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => setTop(d && d.byAmount ? d : null))

@@ -115,6 +115,9 @@ export const WALL_RULES: readonly WallRule[] = [
   { kind: "owner-only", methods: ["PATCH"], path: /^\/admin\/customers\/:id\/approval$/, what: "Approving customers", managerMay: true },
   // 2026-11-22: the business settings and the store-to-store money are the owner's (a manager runs one store).
   { kind: "owner-only", path: /^\/admin\/payable(\/|$)/, what: "The money between stores" },
+  // 2026-12-01: old whole-business money screens (hidden in the menu) answered every login by address.
+  { kind: "owner-only", path: /^\/admin\/(bir|erp|security)\//, what: "The business books" },
+  { kind: "owner-only", path: /^\/admin\/registers\/(report|sessions)(\/|$)/, what: "The drawer reports" },
   { kind: "own-order", path: /^\/admin\/orders\/:id(\/|$)/ },
   { kind: "own-order", path: /^\/admin\/pos\/(holds|preorders|sells)\/:id(\/|$)/ },
 ];
