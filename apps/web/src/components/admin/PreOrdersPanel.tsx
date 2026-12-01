@@ -8,6 +8,7 @@
 // POST /admin/pos/preorder, POST /admin/pos/preorders/:id/finalize,
 // POST /admin/pos/holds/:id/void, GET /admin/orders/:id + PATCH /admin/orders/:id/items.
 
+import { tapGuard } from "../../lib/same-spot-tap";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { API_URL } from "../../config";
 import { adminHeaders } from "../../lib/admin";
@@ -261,6 +262,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
   const [floors, setFloors] = useState<Map<string, { floorMinor: number; lowestMinor?: number; ownShelfCost: boolean; unit: string }>>(new Map());
   const [seesCost, setSeesCost] = useState(false);
   const keptBelow = useRef(new Set<string>()); // below-cost prices someone chose to keep
+  const sameSpot = useMemo(() => tapGuard(), []); // two quick taps on one spot = the same rice, even when the list moved
   const [buildCustomers, setBuildCustomers] = useState<PosCustomer[]>([]);
   const [buildCart, setBuildCart] = useState<CartLine[]>([]);
   const [newItemOpen, setNewItemOpen] = useState(false);
@@ -928,7 +930,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
           return (
             <PickTile layout={view === "list" ? "row" : "tile"} name={p.name} photoKey={p.photoKey} price={maybePrice(p.priceMinor)} countText={n > 0 ? `${n} in order` : undefined}
               stock={p.shelf === null ? undefined : p.shelf <= 0 ? (view === "list" ? "No stock yet" : "None in stock yet") : `${p.shelf} in stock`}
-              ariaLabel={`Add ${p.name}${n > 0 ? `, ${n} in this order` : ""}`} onClick={() => { noteUse("preorder", p.id); addProduct(p); }} />
+              ariaLabel={`Add ${p.name}${n > 0 ? `, ${n} in this order` : ""}`} onClick={() => { const q = buildProducts.find((x) => x.id === sameSpot(p.id)) ?? p; noteUse("preorder", q.id); addProduct(q); }} />
           );
         }} />
     </>

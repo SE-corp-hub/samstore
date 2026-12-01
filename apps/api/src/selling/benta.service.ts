@@ -442,7 +442,9 @@ export class BentaService {
       // The drawer rule ("open the drawer before taking cash") is about CASH: a GCash, Maya or bank sale
       // is tied to an open drawer when there is one, but never refused for want of one.
       const takesCash = method === "cash" || (method === "split" && (input.payment?.tenders ?? []).some((t) => (t.method ?? "").toLowerCase() === "cash"));
-      const registerSessionId = method === "utang" ? null : gate.on ? gate.sessionId : await this.drawerFor(storeId, loc.id, !!fromCount || !takesCash);
+      // 2026-12-01: cash the owner keeps (a whole cash sale) never goes into the drawer, so it does not wait for one.
+      const ownerKeepsAll = method === "cash" && input.cashToOwner === true && actor.role === "OWNER";
+      const registerSessionId = method === "utang" ? null : gate.on ? gate.sessionId : await this.drawerFor(storeId, loc.id, !!fromCount || !takesCash || ownerKeepsAll);
 
       const store = await prisma.store.findUnique({ where: { id: storeId }, include: { settings: true } });
       if (!store) throw new StepError(notFound("Store not found"));

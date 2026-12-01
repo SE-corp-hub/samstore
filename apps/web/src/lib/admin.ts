@@ -405,6 +405,8 @@ export function hasNoStoreYet(role: string): boolean {
 
 export function allowedTabs(role: string): string[] {
   const tabs = TABS_BY_ROLE[role] ?? [];
+  // A manager with no store yet: the server refuses the whole-business screens, so the menu does not offer them.
+  if (hasNoStoreYet(role)) return tabs.filter((t) => !WHOLE_BUSINESS_TABS.includes(t));
   if (!isStoreLogin(role)) return tabs;
   const own = tabs.filter((t) => !WHOLE_BUSINESS_TABS.includes(t));
   // The head of a store also gets the screen for that store's own prices.

@@ -11,9 +11,10 @@
 //   New item: a rice that isn't in the system yet, with what is on hand now.
 // One idempotency key per sale, kept until it succeeds: a double-tap is one sale.
 
+import { tapGuard } from "../../lib/same-spot-tap";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { API_URL } from "../../config";
-import { adminHeaders, getAdminStoreId } from "../../lib/admin";
+import { adminHeaders, getAdminRole, getAdminStoreId, hasNoStoreYet } from "../../lib/admin";
 import { toast } from "../../lib/toast";
 import { heldSteps, queuedSteps, sendStep } from "../../lib/offlineQueue";
 import { PROMO_OFF, PROMO_REASON, promoFrom, promoPrices, promoSacks, type QuotaPromo } from "../../lib/quota-promo";
@@ -197,6 +198,7 @@ export default function BentaPanel() {
   const [seesCost, setSeesCost] = useState(false);
   const [promo, setPromo] = useState<QuotaPromo>(PROMO_OFF); // the owner's quota promo (Settings), saved with the price list
   const keptBelow = useRef(new Set<string>()); // below-cost prices someone chose to sell at anyway
+  const sameSpot = useMemo(() => tapGuard(), []); // two quick taps on one spot = the same rice, even when the list moved
   // Owner: "Start a sale" asks the store and who is buying first; both start empty for every sale.
   const [mustChoose, setMustChoose] = useState(() => choosesEachSale(savedCopy<{ role?: string }>("/admin/me/rice")?.role));
   // Only the owner may keep a sale's cash ("Who keeps the cash?"), not a manager.
@@ -238,7 +240,8 @@ export default function BentaPanel() {
     };
     // Offline in the store: the last product list and prices saved on this tablet.
     const d = await savedThenFresh<ApiBody>(`/admin/benta/catalog${q}`, show);
-    if (!d?.products && ask === catalogAsk.current) setError(errText(d, "Could not load the products — connect to the internet once so the tablet can save them"));
+    // A login with no store yet: the banner at the top already says why nothing loads.
+    if (!d?.products && ask === catalogAsk.current && !hasNoStoreYet(getAdminRole())) setError(errText(d, "Could not load the products — connect to the internet once so the tablet can save them"));
     return shown;
   }, []);
 
@@ -429,6 +432,15 @@ export default function BentaPanel() {
   const allPay = morePay || pay === "maya" || pay === "bank" || pay === "split";
   const takesCash = pay === "cash" || (pay === "split" && parts.some((x) => x.method === "cash" && toMinor(x.amount || "0") > 0));
   const asksCashTo = ownerLogin && takesCash;
+  // The drawer rule is about cash that goes INTO the drawer: cash the owner keeps does not wait for it.
+  const drawerShut = drawerOpen === false && shiftRequired && !(asksCashTo && cashTo === "owner");
+  // Why Finish sale is still grey, in the order the counter fixes it (shown under the button).
+  const whyNot = !pay || busy ? null
+    : pay === "cash" && drawerShut ? (asksCashTo && !cashTo ? "Choose who keeps the cash, or open the cash drawer first." : "Open the cash drawer first.")
+    : pay === "cash" && !tendered ? "Tap Exact or enter the cash received first."
+    : pay === "cash" && toMinor(tendered) < total ? "The cash received is less than the total."
+    : asksCashTo && !cashTo ? "Choose who keeps the cash."
+    : null;
   const canSubmit = total > 0 && !!pay && !busy
     && (!asksCashTo || !!cashTo)
     && (pay !== "cash" || (!!tendered && toMinor(tendered) >= total))
@@ -641,7 +653,7 @@ export default function BentaPanel() {
             stock={!i.tracked ? undefined : left <= 0 ? (view === "list" ? "None left" : "None left here") : `${i.loose ? kg(left) : left} left`} stockOut={i.tracked && left <= 0}
             extra={i.forReview ? <span className="badge text-bg-warning">To review</span> : undefined}
             ariaLabel={`Add ${i.loose ? "one kilo of " : ""}${i.name}${n > 0 ? `, ${inText} in this sale` : ""}`}
-            onClick={() => void addOne(i)} />
+            onClick={() => void addOne(byId.get(sameSpot(i.id)) ?? i)} />
         );
       }} />
   );
@@ -1245,7 +1257,7 @@ export default function BentaPanel() {
             {openCard || quickCount || editCard || cartCard || (
               <>
                 {!mustChoose && storeBar}
-                <div className="card"><div className="card-body text-center text-muted py-4"><i className="bi bi-hand-index fs-1 d-block mb-2" aria-hidden="true"></i>{asking ? "First choose the store and who is buying (on the left)." : "Tap a product to start a sale."}</div></div>
+                <div className="card"><div className="card-body text-center text-muted py-4"><i className="bi bi-hand-index fs-1 d-block mb-2" aria-hidden="true"></i>{asking ? "First choose the store and who is buying (on the left)." : dayBlocked ? `${saleStore?.name || "This store"} is closed for today. No more sales until the day is opened again.` : "Tap a product to start a sale."}</div></div>
               </>
             )}
           </div>
@@ -1278,7 +1290,7 @@ export default function BentaPanel() {
                 <span className="fw-semibold">How are they paying?</span>
                 {!allPay && <button type="button" className="btn btn-link px-1 text-nowrap" onClick={() => setMorePay(true)}>Other ways</button>}
               </div>
-              <div className="d-grid gap-2 mb-3" style={{ gridTemplateColumns: "repeat(3, 1fr)" }} role="group" aria-label="How are they paying?">
+              <div className="d-grid gap-2 mb-3" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }} role="group" aria-label="How are they paying?">
                 {(["cash", "gcash", "utang", ...(allPay ? ["maya", "bank", "split"] : [])] as Pay[]).map((p) => (
                   <button key={p} type="button" className={`btn btn-lg px-2 pay-way ${pay === p ? "btn-dark" : "btn-outline-dark"}`} aria-pressed={pay === p} data-pos-key={PAY_KEY[p]} onClick={() => setPay(p)}>
                     <i className={`bi ${PAY_ICON[p]}`} aria-hidden="true"></i>{PAY_LABEL[p]}{PAY_KEY[p] && <KeyHint action={PAY_KEY[p]} below />}
@@ -1286,11 +1298,11 @@ export default function BentaPanel() {
                 ))}
               </div>
 
-              {pay === "cash" && !(drawerOpen === false && shiftRequired) && (
+              {pay === "cash" && !drawerShut && (
                 <div className="quick-cash mb-2" role="group" aria-label="Quick cash amounts">
                   {quickCash(total).map((m) => (
                     <button key={m} type="button" className={`btn btn-lg ${tendered && toMinor(tendered) === m ? "btn-dark" : "btn-outline-dark"}`} data-pos-key={m === total ? "exact" : undefined} onClick={() => setTendered(String(m / 100))}>
-                      {m === total ? <>Exact<KeyHint action="exact" /></> : peso(m)}
+                      {m === total ? <>Exact<KeyHint action="exact" /></> : m % 100 === 0 ? peso(m).replace(/\.00$/, "") : peso(m)}
                     </button>
                   ))}
                 </div>
@@ -1338,11 +1350,11 @@ export default function BentaPanel() {
              </div>
              {padSide && (
                <div className="col-md-6">
-                 {pay === "cash" && drawerOpen === false && shiftRequired && (
+                 {pay === "cash" && drawerShut && (
                    <OpenDrawer onOpened={() => { setDrawerOpen(true); setError(null); }} />
                  )}
                  {/* One pad at a time: the cash pad shows once the drawer is open. */}
-                 {pay === "cash" && !(drawerOpen === false && shiftRequired) && (
+                 {pay === "cash" && !drawerShut && (
                    <>
                      <NumPad value={tendered} onChange={setTendered} decimals={2} label="Cash received" unit="₱" />
                      {tendered && <div className={`mt-2 text-center change-due ${change < 0 ? "text-danger" : "text-success"}`} aria-live="polite">{change < 0 ? `Short ${peso(-change)}` : `Change to give ${peso(change)}`}</div>}
@@ -1424,7 +1436,7 @@ export default function BentaPanel() {
                 <button type="button" className="btn btn-outline-dark btn-lg" data-pos-esc disabled={busy} onClick={() => setStep("check")}>Back<KeyHint text="Esc" /></button>
                 <button type="button" className="btn btn-success btn-lg flex-fill py-3 fw-bold sale-pay" data-pos-key="next" data-pos-enter disabled={!canSubmit} onClick={() => void submit()}>{busy ? "Please wait…" : <>Finish sale<KeyHint action="next" /></>}</button>
               </div>
-              {pay === "cash" && !tendered && <div className="text-center text-muted mt-1">{drawerOpen === false && shiftRequired ? "Open the cash drawer first." : "Tap Exact or enter the cash received first."}</div>}
+              {whyNot && <div className="text-center fw-semibold mt-1 finish-why" role="status">{whyNot}</div>}
             </div>
           </div>
             </div>
