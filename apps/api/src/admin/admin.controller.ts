@@ -1,6 +1,6 @@
 import { summarizeOrderItems, OPEN_ITEM_STATUSES } from "../domain/order-items-summary.js";
 import { addedAtStore, addedTagReader } from "../domain/added-where.js";
-import { currentWall, orderWall, wallKey } from "../auth/wall.js";
+import { currentWall, isCounterLogin, orderWall, wallKey } from "../auth/wall.js";
 import {
   Body,
   Controller,
@@ -1059,7 +1059,9 @@ export class AdminController {
     // 2026-11-20: the drawer rule is each store's own. A login tied to one store reads its store's.
     const actor = await loadActor(storeId, user.sub, role);
     const sw = await switchesAt(prisma, storeId, actor.homeLocationId);
-    return { storeId, locationId: actor.homeLocationId, requireOpenShift: sw.requireOpenShift };
+    // canChange: the screen shows the switch greyed for a counter login.
+    const canChange = actor.homeLocationId ? canManageLocation(actor, actor.homeLocationId) : seesAllStores(actor);
+    return { storeId, locationId: actor.homeLocationId, requireOpenShift: sw.requireOpenShift, canChange };
   }
 
   /** PATCH /admin/counter-settings — change a counter switch. Only the listed keys are accepted. */
@@ -1075,6 +1077,12 @@ export class AdminController {
     if (typeof body?.requireOpenShift !== "boolean") throw new HttpException({ type: "validation", errors: ["requireOpenShift must be true or false"] }, HttpStatus.BAD_REQUEST);
     // A login tied to one store changes only its own store's rule; a login with no store, the business's.
     const actor = await loadActor(storeId, user.sub, role);
+    // 2026-12-01: a cash rule is not for counter logins. Same people as Settings → This store:
+    // the owner, and the manager or head of the store. With no store: the owner only.
+    if (actor.homeLocationId ? !canManageLocation(actor, actor.homeLocationId) : !seesAllStores(actor)) {
+      throw new HttpException({ type: "forbidden", message: "Only the owner, the manager or the store head can change this" }, HttpStatus.FORBIDDEN);
+    }
+    await prisma.auditLog.create({ data: { storeId, actorType: "USER", actorId: user.sub, action: "store.settings", entityType: actor.homeLocationId ? "Warehouse" : "Store", entityId: actor.homeLocationId ?? storeId, after: { requireOpenShift: body.requireOpenShift } } });
     if (actor.homeLocationId) {
       await prisma.warehouse.updateMany({ where: { id: actor.homeLocationId, storeId }, data: { requireOpenShift: body.requireOpenShift } });
     } else {
@@ -1194,13 +1202,17 @@ export class AdminController {
   async getSettings(@Req() req: Request & { user?: AuthPrincipal }, @Headers("x-store-id") headerStoreId?: string) {
     const user = req.user;
     requireUser(user);
-        const { storeId } = await resolveTenant(user, headerStoreId, TENANT_ROLES.ADMIN);
-        const hit = await cacheGet<unknown>(cacheKey("settings", storeId));
-        if (hit) return { ...(hit as object), storeId };
+        const { storeId, role } = await resolveTenant(user, headerStoreId, TENANT_ROLES.ADMIN);
+        // 2026-12-01: the web shop link's secret code is the owner's; a counter login gets the settings without it.
+        const counter = await isCounterLogin(storeId, user.sub, role);
+        const forLogin = <T extends { publicLink?: { slug: string; status: string } | null }>(s: T) =>
+          counter && s.publicLink ? { ...s, publicLink: { slug: s.publicLink.slug, status: s.publicLink.status } } : s;
+        const hit = await cacheGet<{ publicLink?: { slug: string; status: string } | null }>(cacheKey("settings", storeId));
+        if (hit) return { ...forLogin(hit), storeId };
         const settings = await this.settingsAdmin.get(storeId);
         if (!settings) throw new HttpException({ type: "not_found", message: "Store not found" }, HttpStatus.NOT_FOUND);
         await cacheSet(cacheKey("settings", storeId), settings, 60_000);
-        return { ...settings, storeId };
+        return { ...forLogin(settings), storeId };
   }
 
   /** PATCH /admin/settings — update store settings. */

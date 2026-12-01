@@ -21,26 +21,20 @@ export class BirService {
       orderBy: { createdAt: "asc" },
     });
     const settings = await prisma.storeSettings.findUnique({ where: { storeId } });
-    const rate = (settings?.vatRateBp ?? 1200) / 10000;
     const header = row(["Date", "Receipt No", "Customer", "TIN", "Gross Sales", "VATable Amount", "VAT", "Exempt Sales", "Discount"]);
-    const lines = orders.map((o) => {
-      const vatExempt = o.vatExemptMinor ?? 0;
-      const discount = o.discountMinor ?? 0;
-      const net = o.totalMinor - (o.deliveryFeeMinor ?? 0);
-      const vatable = net - vatExempt;
-      const vat = settings?.vatEnabled ? Math.round(vatable * rate) : 0;
-      return row([
-        o.createdAt.toISOString().slice(0, 10),
-        o.orderNumber,
-        o.customerName,
-        settings?.tin ?? "",
-        o.totalMinor / 100,
-        (vatable - discount) / 100,
-        vat / 100,
-        vatExempt / 100,
-        discount / 100,
-      ]);
-    });
+    // 2026-12-01: the VAT the receipt printed (frozen on the order at the sale), not worked out again
+    // here: prices include VAT, so ₱1,350 is ₱1,205.36 + ₱144.64, never ₱1,350 + ₱162.
+    const lines = orders.map((o) => row([
+      o.createdAt.toISOString().slice(0, 10),
+      o.orderNumber,
+      o.customerName,
+      settings?.tin ?? "",
+      o.totalMinor / 100,
+      o.vatableMinor / 100,
+      o.vatMinor / 100,
+      (o.vatExemptMinor ?? 0) / 100,
+      (o.discountMinor ?? 0) / 100,
+    ]));
     return [header, ...lines].join("\n");
   }
 

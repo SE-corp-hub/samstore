@@ -36,6 +36,7 @@ async function makeOrder(storeId: string) {
       discountMinor: 0,
       totalMinor: 12000,
       vatExemptMinor: 0,
+      vatableMinor: 10000, vatMinor: 1200, vatRateBp: 1200, // as frozen at the sale: prices include VAT (₱112 = ₱100 + ₱12)
       snapshot: {},
       paymentMethod: "cod",
       paymentStatus: "COLLECTED",
@@ -84,8 +85,9 @@ test("Sales Journal CSV includes the fulfilled order with VAT/TIN columns", asyn
   assert.equal(rowCells[2], '"Maria ""M"" Santos"', "CSV escaping");
   assert.equal(rowCells[3], "123-456-789-000", "store TIN printed");
   assert.equal(rowCells[4], "120", "gross sales in pesos");
-  assert.equal(rowCells[5], "112", "vatable (net − delivery 8)");
-  assert.equal(rowCells[6], "13.44", "12% VAT of 112");
+  // 2026-12-01: the journal prints the VAT frozen on the order (what the receipt showed), not 12% on top again.
+  assert.equal(rowCells[5], "100", "vatable as on the receipt");
+  assert.equal(rowCells[6], "12", "VAT as on the receipt");
 });
 
 test("Cash Receipts Journal CSV lists cash received", async () => {

@@ -88,12 +88,15 @@ test("the wall: who is behind it, what it refuses, and what the lists show", asy
     ["GET", "/admin/reports/profit"], ["GET", "/admin/reports/sales-by-payment"], ["GET", "/admin/analytics/summary"], ["GET", "/admin/purchases"], ["POST", "/admin/purchases"],
     ["GET", "/admin/suppliers"], ["POST", "/admin/purchase-orders"], ["GET", "/admin/purchase-orders/owed"], ["GET", "/admin/purchase-orders/suppliers"], ["POST", "/admin/purchase-orders/:id/cancel"], ["GET", "/admin/customers/export.csv"], ["GET", "/admin/crm/customers"],
     ["GET", "/admin/export"], ["GET", "/admin/rice/weekly"], ["POST", "/admin/products"], ["PATCH", "/admin/products/:id"], ["DELETE", "/admin/products/:id"], ["PUT", "/admin/products/:id/photo"],
+    // 2026-12-01: the old whole-business money screens answered every login by address.
+    ["GET", "/admin/bir/sales-journal"], ["GET", "/admin/bir/cash-receipts-journal"], ["GET", "/admin/erp/trial-balance"], ["GET", "/admin/erp/income-statement"], ["POST", "/admin/erp/backfill"],
+    ["GET", "/admin/security/incidents"], ["GET", "/admin/registers/report"], ["GET", "/admin/registers/sessions"], ["GET", "/admin/registers/sessions/:id"],
   ] as const) {
     const v = await ask(bt, method, path);
     assert.deepEqual([v.ok, v.ok ? 0 : v.status], [false, 403], `${method} ${path} is for the owner`);
     assert.equal((await ask(null, method, path)).ok, true, `${method} ${path} stays open to the owner`);
   }
-  for (const [method, path] of [["GET", "/admin/products"], ["GET", "/admin/products/categories"], ["GET", "/admin/orders"], ["GET", "/admin/customers"], ["GET", "/admin/customers/:id"], ["GET", "/admin/rice/daily"], ["GET", "/admin/analytics/daily"], ["GET", "/admin/expenses"], ["GET", "/admin/purchase-orders"]] as const) {
+  for (const [method, path] of [["GET", "/admin/products"], ["GET", "/admin/products/categories"], ["GET", "/admin/orders"], ["GET", "/admin/customers"], ["GET", "/admin/customers/:id"], ["GET", "/admin/rice/daily"], ["GET", "/admin/analytics/daily"], ["GET", "/admin/expenses"], ["GET", "/admin/purchase-orders"], ["GET", "/admin/registers/current"], ["POST", "/admin/registers/open"]] as const) {
     assert.equal((await ask(bt, method, path)).ok, true, `${method} ${path} stays open to a store login`);
   }
   for (const path of ["/admin/orders/:id", "/admin/orders/:id/status", "/admin/orders/:id/payments", "/admin/orders/:id/void", "/admin/orders/:id/refund", "/admin/orders/:id/receipt", "/admin/pos/holds/:id/complete", "/admin/pos/preorders/:id/finalize", "/admin/pos/sells/:id/for-delivery"]) {

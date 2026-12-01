@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from "react";
 import { cachedGet, savedCopy } from "./offlineCache";
-import { isOwnerRole } from "./admin";
+import { getAdminToken, isOwnerRole } from "./admin";
 
 export const LOCK_PATH = "/admin/feature-lock";
 /** How long the locked screens stay open after the right PIN. */
@@ -120,6 +120,7 @@ export function useFeatureLock(storeKey: string | null): { lock: FeatureLock | n
   useEffect(() => {
     let alive = true;
     setLock(savedCopy<FeatureLock>(LOCK_PATH));
+    if (!getAdminToken()) return; // the login screen: nobody to ask for yet
     void cachedGet<FeatureLock>(LOCK_PATH).then((d) => { if (alive && d) setLock(d); });
     return () => { alive = false; };
   }, [storeKey, tick]);
