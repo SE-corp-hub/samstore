@@ -359,6 +359,8 @@ test("M8: Manual na bawas — reason and signature; the stock moves; over 1% goe
   assert.match(msg(await svc.writeOff(fx.storeId, fx.staff1, { productId: fx.sin25.id, quantity: 1, reason: "IBA", signatures: staffSig })), /Enter the reason/);
   assert.equal((await svc.writeOff(fx.storeId, fx.staff2, { locationId: fx.s1, productId: fx.sin25.id, quantity: 1, reason: "BASA", signatures: staffSig })).ok, false, "Store 2 staff cannot write off Store 1 stock");
   // Rice sold from Store 2 out of Store 1 leaves Store 1 at once (no release step), so it cannot be written off either.
+  // 2026-12-01: a counter takes another store's rice only from the stores the owner listed for its store.
+  await prisma.warehouse.update({ where: { id: fx.staff2.homeLocationId! }, data: { sourceLocationIds: [fx.s1] } });
   const held = await benta.sell(fx.storeId, fx.staff2, { idempotencyKey: key(), lines: [{ productId: fx.sin25.id, quantity: 7, sourceLocationId: fx.s1 }], payment: { method: "cash" } });
   assert.equal(held.ok, true, msg(held));
   assert.match(msg(await svc.writeOff(fx.storeId, fx.staff1, { productId: fx.sin25.id, quantity: 2, reason: "BASA", signatures: staffSig })), /The system shows only 1 here/);

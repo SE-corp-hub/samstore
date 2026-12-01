@@ -257,6 +257,8 @@ export class PosService {
       const loc = await pick(asked);
       if (!loc) return { ok: false, error: { type: "validation", errors: ["Choose a store"] } };
       if (loc.type === "BUFFER") return { ok: false, error: { type: "validation", errors: ["The Buffer store cannot sell — pick a store"] } };
+      // 2026-12-01: the warehouse keeps rice, it does not sell or take orders.
+      if (loc.type === "WAREHOUSE") return { ok: false, error: { type: "validation", errors: [`${loc.name} is the warehouse: it does not sell. Choose a store.`] } };
       const refusal = locationRefusal(actor, loc.id);
       if (refusal) return { ok: false, error: { type: "forbidden", message: refusal } };
       return { ok: true, value: { id: loc.id, name: loc.name } };
@@ -723,6 +725,13 @@ export class PosService {
     const loc = store_.value;
     const fromRefusal = await this.preorderFromRefusal(storeId, actor, loc, input.items);
     if (fromRefusal) return fromRefusal;
+    // 2026-12-01: rice the owner hid at this store (Products, "Shows at") is not ordered here.
+    // An order written earlier, while the tablet had no signal, is kept (its start time is in the past).
+    if (loc && !offlineSoldAt(input.startAt, new Date())) {
+      const ids = [...new Set(input.items.map((i) => i.productId).filter((x): x is string => typeof x === "string"))];
+      const hid = ids.length ? await prisma.productHiddenAt.findMany({ where: { storeId, warehouseId: loc.id, productId: { in: ids } }, select: { product: { select: { name: true } } } }) : [];
+      if (hid.length) return { ok: false, error: { type: "validation", errors: [`${hid.map((h) => h.product.name).join(", ")} is not sold at ${loc.name}. The owner chooses this in Products, "Shows at".`] } };
+    }
     const loaded = await this.loadProducts(storeId, input.items, { allowShort: true, allowRemote: true, locationId: loc?.id ?? null, pricedBy: { role: actor.role } });
     if (!loaded.ok) return loaded;
     const { storeCustomerId: custId, displayName } = await this.resolveCustomer(storeId, input, { locationId: loc?.id ?? null, userId: actorId, via: "PREORDER" });

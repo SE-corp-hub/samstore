@@ -16,6 +16,7 @@
 // Totals are server-computed. Stock leaves the selling location in the same
 // transaction as the order, its payment and its signatures.
 
+import { ALL_LOCATION_ROLES } from "../domain/people.js";
 import { mainLocationId } from "../domain/main-store.js";
 import { orderPrefixAt } from "../domain/store-identity.js";
 import { switchesAt } from "../day/store-switches.js";
@@ -356,6 +357,16 @@ export class BentaService {
     const out = await this.run(async () => {
       const loc = await this.location(storeId, actor, input.locationId);
       if (loc.type === "BUFFER") throw new SellingError("The Buffer store cannot sell — pick a store");
+      // 2026-12-01 selling rules per store. A sale that ALREADY happened (it waited on the tablet with no
+      // signal, a paper slip, or a count's shortages) is never refused by them: the rice is gone and the
+      // money taken, so it is recorded and, where a rule was passed, written to the history for the owner.
+      const happened = !!input.paperSlip || !!offlineSoldAt(input.soldAt, new Date()) || !!fromCount;
+      const passed: string[] = [];
+      // The warehouse keeps rice, it does not sell (the same rule Truck arrived has).
+      if (loc.type === "WAREHOUSE") {
+        if (!happened) throw new SellingError(`${loc.name} is the warehouse: it does not sell. Choose a store.`);
+        passed.push("sold at the warehouse");
+      }
       const lines = Array.isArray(input.lines) ? input.lines : [];
       if (lines.length === 0) throw new SellingError("The sale is empty");
       if (lines.length > 50) throw new SellingError("Up to 50 lines per sale");
@@ -369,10 +380,23 @@ export class BentaService {
       const remoteIds = [...new Set(lines.map((l) => l.sourceLocationId).filter((x): x is string => !!x && x !== loc.id))];
       const remotes = new Map((await prisma.warehouse.findMany({ where: { storeId, id: { in: remoteIds }, isActive: true }, select: { id: true, name: true } })).map((w) => [w.id, w]));
       if (remotes.size !== remoteIds.length) throw new SellingError("Unknown location to take from");
-      // The store's take-rice-from rule: only the places on its list (no rule yet = any place, as before).
+      // Rice the owner hid at this store (Products, "Shows at") is not sold here.
+      const hiddenHere = ids.length ? await prisma.productHiddenAt.findMany({ where: { storeId, warehouseId: loc.id, productId: { in: ids } }, select: { productId: true } }) : [];
+      if (hiddenHere.length) {
+        const names = hiddenHere.map((h) => products.get(h.productId)?.name ?? "a rice").join(", ");
+        if (!happened) throw new SellingError(`${names} is not sold at ${loc.name}. The owner chooses this in Products, "Shows at".`);
+        passed.push(`sold rice hidden here: ${names}`);
+      }
+      // The store's take-rice-from rule: only the places on its list (Menu, Locations).
       const allowed = remoteIds.length ? await shelvesFor(prisma, storeId, loc.id) : null;
       const barred = allowed ? remoteIds.find((id) => !allowed.includes(id)) : undefined;
       if (barred) throw new SellingError(`${loc.name} may not take rice from ${remotes.get(barred)!.name}. The owner sets this in Menu, Locations.`);
+      // 2026-12-01: with NO list yet, any place used to be open to every login. Now the owner or a manager
+      // decides that; a counter login takes another store's rice only from the places the owner listed.
+      if (remoteIds.length && !allowed && actor.role !== "MANAGER" && !(ALL_LOCATION_ROLES as readonly string[]).includes(actor.role)) {
+        if (!happened) throw new SellingError(`Only the owner or a manager can take rice from another store here. To let the counter do it, the owner lists the stores ${loc.name} takes rice from in Menu, Locations.`);
+        passed.push(`took rice from ${remoteIds.map((id) => remotes.get(id)!.name).join(", ")}`);
+      }
 
       // A customer picked at the counter may have special prices; they beat the store's price (not a manual change, so no reason is needed).
       // A new customer typed at the counter while offline: put on the list now (same name = same customer, so a retry makes no second one).
@@ -578,6 +602,8 @@ export class BentaService {
           await tx.auditLog.create({
             data: { storeId, actorType: "USER", actorId: actor.userId, action: paper ? "benta.paper_slip" : fromCount ? "benta.count_walk_in" : "benta.sell", entityType: "Order", entityId: orderId, after: { orderNumber, totalMinor: subtotal, method, locationId: loc.id, ...(paper ? { slipNo: paper.slipNo, occurredAt: paper.occurredAt.toISOString() } : at !== now ? { soldOfflineAt: at.toISOString() } : {}) } },
           });
+          // A sale that had already happened and passed a store rule: kept, and written down for the owner.
+          if (passed.length) await tx.auditLog.create({ data: { storeId, actorType: "USER", actorId: actor.userId, action: "benta.rule_passed", entityType: "Order", entityId: orderId, after: { orderNumber, locationId: loc.id, rules: passed } } });
         }, txOptions());
       } catch (e) {
         if (e instanceof WalkInTaken) throw new StepError(conflict(e.message));
