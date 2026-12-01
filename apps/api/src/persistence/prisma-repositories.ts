@@ -3,7 +3,7 @@
 // only on the interfaces, so no service changes are required.
 
 import { mainLocationId } from "../domain/main-store.js";
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient, type Prisma } from "@prisma/client";
 import type {
   StoreRecord,
   ProductRecord,
@@ -365,8 +365,8 @@ export class PrismaCartRepository implements CartRepository {
 }
 
 export class PrismaOrderSequenceRepository implements OrderSequenceRepository {
-  async nextOrderSequence(storeId: string): Promise<number> {
-    const counter = await prisma.storeCounter.upsert({
+  async nextOrderSequence(storeId: string, db?: unknown): Promise<number> {
+    const counter = await ((db as Prisma.TransactionClient | undefined) ?? prisma).storeCounter.upsert({
       where: { storeId_kind: { storeId, kind: ORDER_SEQUENCE_KIND } },
       update: { value: { increment: 1 } },
       create: { storeId, kind: ORDER_SEQUENCE_KIND, value: 1 },

@@ -207,7 +207,11 @@ export interface CartRepository {
 }
 
 export interface OrderSequenceRepository {
-  nextOrderSequence(storeId: string): Promise<number>;
+  /**
+   * The next receipt number of the business. Pass the sale's own transaction as `db`: the number is
+   * then taken only if the sale is saved, so a refused or repeated sale leaves no gap.
+   */
+  nextOrderSequence(storeId: string, db?: unknown): Promise<number>;
 }
 
 export interface OrderRepository {

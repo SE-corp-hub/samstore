@@ -740,12 +740,13 @@ export class PosService {
     }
     const store = await prisma.store.findUnique({ where: { id: storeId }, include: { settings: true } });
     if (!store) return { ok: false, error: { type: "not_found", message: "Store not found" } };
-    const seq = await this.sequences.nextOrderSequence(storeId);
-    const orderNumber = formatOrderNumber(store.slug, seq, { prefix: await orderPrefixAt(prisma, storeId, loc?.id, store.settings?.orderNumberPrefix) });
+    const numberPrefix = await orderPrefixAt(prisma, storeId, loc?.id, store.settings?.orderNumberPrefix);
+    let orderNumber = ""; // taken inside the transaction: a pre-order that is not saved leaves no gap in the numbers
     const id = randomId();
     const { lines, totals } = loaded.value;
 
     await prisma.$transaction(async (tx) => {
+      orderNumber = formatOrderNumber(store.slug, await this.sequences.nextOrderSequence(storeId, tx), { prefix: numberPrefix });
       await this.makeOrder(tx, storeId, actorId, {
         id, orderNumber, status: "ON_HOLD", source: "PRE_ORDER", paymentMethod: "credit", paymentStatus: "PENDING",
         currencyCode: store.currencyCode, totals, storeCustomerId: custId, customerName: displayName, lines,
