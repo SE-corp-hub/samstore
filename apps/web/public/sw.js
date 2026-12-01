@@ -23,6 +23,53 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+// 2026-12-01 — save the whole app ahead, not screen by screen. The page sends the list of this
+// build's files (/api/app-files) each time it opens online with a new version. Every file not
+// saved yet is fetched and kept; then the pages are saved again so they match these files, and
+// files of older builds are thrown away. Answers { ok, saved, failed } on the message port.
+const AHEAD_AT_ONCE = 4;
+async function saveAhead(files) {
+  const cache = await caches.open(CACHE);
+  const want = files.filter((f) => typeof f === "string" && f.startsWith("/_next/static/"));
+  let saved = 0, failed = 0;
+  const queue = want.slice();
+  const work = async () => {
+    for (let f = queue.shift(); f; f = queue.shift()) {
+      try {
+        if (await cache.match(f)) continue;
+        const res = await fetch(f, { cache: "no-cache" });
+        if (!res.ok) { failed++; continue; }
+        await cache.put(f, res);
+        saved++;
+      } catch { failed++; }
+    }
+  };
+  await Promise.all(Array.from({ length: AHEAD_AT_ONCE }, work));
+  if (failed > 0) return { ok: false, saved, failed };
+  // Every file is in: the saved pages must name THESE files, so save them again...
+  for (const page of ["/admin/dashboard", "/admin/login"]) {
+    try { const res = await fetch(page, { cache: "no-cache" }); if (res.ok) await cache.put(page, res); else return { ok: false, saved, failed: 1 }; }
+    catch { return { ok: false, saved, failed: 1 }; }
+  }
+  // ...and only then drop the files of older builds (a screen left open from before reloads itself onto the new ones).
+  const keep = new Set(want);
+  for (const req of await cache.keys()) {
+    const u = new URL(req.url);
+    if (u.origin !== self.location.origin) continue;
+    if (u.pathname.startsWith("/_next/static/") && !keep.has(u.pathname)) await cache.delete(req);
+    // A page saved with "?tab=..." by an older build names files that are gone now: the plain page above answers for it.
+    else if (u.pathname.startsWith("/admin/") && u.search) await cache.delete(req);
+  }
+  return { ok: true, saved, failed: 0 };
+}
+
+self.addEventListener("message", (event) => {
+  const d = event.data;
+  if (!d || d.type !== "save-ahead" || !Array.isArray(d.files)) return;
+  const port = event.ports && event.ports[0];
+  event.waitUntil(saveAhead(d.files).catch(() => ({ ok: false, saved: 0, failed: 1 })).then((r) => { if (port) port.postMessage(r); }));
+});
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;

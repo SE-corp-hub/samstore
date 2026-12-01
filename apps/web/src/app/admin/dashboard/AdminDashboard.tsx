@@ -47,8 +47,23 @@ const panelLoading = () => (
     <span className="ms-2 text-muted">Loading…</span>
   </div>
 );
+// A screen whose files are not on this tablet yet and cannot be fetched (no signal, or the app was
+// just updated): say so and offer a reload, instead of the white "Application error" page (2026-12-01).
+// The reload opens the saved app; once the tablet has been online, every screen's files are saved ahead.
+function PanelNeedsNet() {
+  return (
+    <div className="card mx-auto" style={{ maxWidth: 560 }} role="alert">
+      <div className="card-body text-center py-4">
+        <i className="bi bi-wifi-off fs-1 d-block mb-2" aria-hidden="true"></i>
+        <h2 className="h5">This screen needs the internet once</h2>
+        <p className="mb-3">It is not saved on this tablet yet. Connect to the internet, then tap the button. Your sales are safe, and POS still works.</p>
+        <button type="button" className="btn btn-success btn-lg" onClick={() => window.location.reload()}><i className="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>Load this screen again</button>
+      </div>
+    </div>
+  );
+}
 const panel = (loader: () => Promise<{ default: React.ComponentType<PanelProps> }>) =>
-  dynamic(loader, { ssr: false, loading: panelLoading });
+  dynamic(() => loader().catch(() => ({ default: PanelNeedsNet as React.ComponentType<PanelProps> })), { ssr: false, loading: panelLoading });
 
 interface PanelProps { onNavigate?: (tab: string) => void; role?: string; onAgentOrders?: () => void }
 
