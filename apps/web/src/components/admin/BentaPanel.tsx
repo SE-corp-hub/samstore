@@ -139,6 +139,8 @@ export default function BentaPanel() {
   const [locations, setLocations] = useState<Loc[]>([]);
   /** Where this store may take rice from, itself first (null = no rule set, any place). */
   const [takeFrom, setTakeFrom] = useState<string[] | null>(null);
+  // 2026-12-01: another store's rice in a sale is for the owner or a manager; a counter sells its own store's stock.
+  const [mayTakeOther, setMayTakeOther] = useState(() => ["OWNER", "MANAGER"].includes(savedCopy<{ role?: string }>("/admin/me/rice")?.role ?? ""));
   const [locationId, setLocationId] = useState("");
   const [homeLocationId, setHomeLocationId] = useState<string | null>(null);
   const [items, setItems] = useState<Item[]>([]);
@@ -325,7 +327,7 @@ export default function BentaPanel() {
       void savedThenFresh<{ customers?: Customer[] }>("/admin/customers", (cs) => setCustomers((cs?.customers ?? []) as Customer[]));
       const me = await cachedGet<{ homeLocationId?: string | null; role?: string }>("/admin/me/rice");
       setHomeLocationId(me?.homeLocationId ?? null);
-      if (me) { setMustChoose(choosesEachSale(me.role) && !me.homeLocationId); setOwnerLogin(me.role === "OWNER"); }
+      if (me) { setMustChoose(choosesEachSale(me.role) && !me.homeLocationId); setOwnerLogin(me.role === "OWNER"); setMayTakeOther(me.role === "OWNER" || me.role === "MANAGER"); }
       const ownerWant = me && !me.homeLocationId && choosesEachSale(me.role) ? rememberedStore() ?? undefined : undefined;
       const want = where(me?.homeLocationId) ?? ownerWant;
       const shown = await catalog;
@@ -398,7 +400,11 @@ export default function BentaPanel() {
   };
   const here = locations.find((l) => l.id === locationId);
   // "Take from another store" offers only the places the owner allowed, in the owner's order.
-  const fromChoices = takeFrom ? takeFrom.map((id) => locations.find((l) => l.id === id)).filter((l): l is Loc => !!l) : locations;
+  const fromChoicesAll = takeFrom ? takeFrom.map((id) => locations.find((l) => l.id === id)).filter((l): l is Loc => !!l) : locations;
+  // A counter login: only the stores the owner listed for this store (no list = its own store only).
+  const fromChoices = mayTakeOther || takeFrom ? fromChoicesAll : fromChoicesAll.filter((l) => l.id === locationId);
+  // The warehouse keeps rice, it does not sell: it is never offered under "Selling at" (it stays a place to take rice from).
+  const sellPlaces = locations.filter((l) => l.type !== "WAREHOUSE");
   const code = (id: string) => { const l = locations.find((x) => x.id === id); return l?.code ?? l?.name ?? "?"; };
   // Quota promo: enough sacks of the chosen groups in this sale and each of them is cheaper. It goes to
   // the server as a price change with the reason "Quota promo"; a price someone typed is left alone.
@@ -1046,7 +1052,7 @@ export default function BentaPanel() {
           )}
           {short && (
             <div className="alert alert-danger mt-2 mb-0">
-              <strong>Short</strong> — only {it.loose ? kg(avail) : avail} at {code(from)}. Use − on the line, or take from another location.
+              <strong>Short</strong> — only {it.loose ? kg(avail) : avail} at {code(from)}. {fromChoices.length > 1 ? "Use − on the line, or take from another location." : "Use − on the line."}
               {from === locationId && <button type="button" className="btn btn-dark btn-sm ms-2" onClick={() => setChecking({ productId: it.id, name: it.name })}>Any left? Count</button>}
             </div>
           )}
@@ -1076,7 +1082,7 @@ export default function BentaPanel() {
   const asking = mustChoose && step === "pick" && !newItem && cart.length === 0 && (startOpen || !storeKnown || !whoKnown);
   const whoName = priceCustomer ? (customers.find((c) => c.id === priceCustomer)?.name ?? customers.find((c) => c.id === priceCustomer)?.phone ?? (isNewId(priceCustomer) ? priceCustomer.slice(NEW_ID.length) : "Customer")) : "Walk-in";
   const startCard = asking && (
-    <StartChoices title="Start a sale" storeQuestion="Selling at which store?" locations={locations} storeId={storeKnown ? locationId : ""} onStore={(id) => void startStore(id)}
+    <StartChoices title="Start a sale" storeQuestion="Selling at which store?" locations={sellPlaces} storeId={storeKnown ? locationId : ""} onStore={(id) => void startStore(id)}
       whoQuestion="Who is buying?" whoDone={whoKnown} ready={storeKnown && whoKnown} goLabel="Tap the rice" onGo={() => { setStorePicked(true); setStartOpen(false); }} foldStore={storeKnown && locations.length > 1}>
       <div className="start-choices">
         <button type="button" className={`btn btn-lg start-choice walkin ${walkIn ? "btn-dark" : "btn-outline-dark"}`} aria-pressed={walkIn} onClick={() => startWho(WALK_IN)}>
@@ -1196,7 +1202,7 @@ export default function BentaPanel() {
   );
   // The store chips are locked during a sale, so the pay step does without them.
   const storeBar = step === "pick" && !newItem && (
-    <StoreBar inline size="md" label="Selling at" locations={locations} value={locationId} homeLocationId={homeLocationId} locked={cart.length > 0}
+    <StoreBar inline size="md" label="Selling at" locations={sellPlaces} value={locationId} homeLocationId={homeLocationId} locked={cart.length > 0}
       lockedNote="To switch store, hold or clear this sale first." onPick={(id) => { reset(); void loadCatalog(id); }} />
   );
   const errAlert = error && <div className="alert alert-danger py-2" role="alert">{error}</div>;
@@ -1204,7 +1210,14 @@ export default function BentaPanel() {
   const dayBar = !asking && step === "pick" && !newItem && !editing && !checking && !opening && (
     <DayBar locationId={locationId} storeName={storeName} heldCount={holds.length} onState={setDayState} compact={!wide} />
   );
-  const pickArea = startCard || (dayBlocked ? null : finder);
+  // A login whose store is the warehouse: say why there is nothing to sell, and where to go instead.
+  const noSellHere = saleStore?.type === "WAREHOUSE" && !startCard && (
+    <div className="alert alert-warning" role="alert">
+      <div className="fw-semibold"><i className="bi bi-box-seam me-1" aria-hidden="true"></i>{saleStore.name} is the warehouse: it does not sell.</div>
+      <div>To send rice to a store, use <strong>Move stock</strong>.{homeLocationId !== saleStore.id && " To sell, choose a store."}</div>
+    </div>
+  );
+  const pickArea = startCard || noSellHere || (dayBlocked ? null : finder);
   // "Cash in" / "Expense". Sideways they share the line with the store and the customer (not a row of their own),
   // so the sale below keeps that height for its lines.
   const drawerBtns = step === "pick" && !newItem && !editing && !checking && !opening && !!locationId && (!mustChoose || storeKnown) && !dayBlocked

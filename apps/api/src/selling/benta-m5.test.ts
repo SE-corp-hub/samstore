@@ -315,6 +315,8 @@ test("M5: the counter sells even when the count is short (it goes below zero); t
   const mv = await prisma.stockMovement.findFirstOrThrow({ where: { storeId: fx.storeId, productId: fx.sin25.id, warehouseId: fx.s1, delta: -11 } });
   assert.match(mv.note ?? "", /below zero/);
 
+  // 2026-12-01: a counter takes another store's rice only from the stores the owner listed for its store.
+  await prisma.warehouse.update({ where: { id: fx.staff1.homeLocationId! }, data: { sourceLocationIds: [fx.s2] } });
   const r = await svc.sell(fx.storeId, fx.staff1, { idempotencyKey: key(), lines: [{ productId: fx.sin25.id, quantity: 2, sourceLocationId: fx.s2 }], payment: { method: "cash" } });
   assert.equal(r.ok, true, msg(r));
   assert.deepEqual(r.ok ? r.value.releases : null, [], "no release step any more");
@@ -655,6 +657,8 @@ test("A kilo item stands right after its sack on the price list", async () => {
 
 test("Kilo rice is sold from this store's rack only: taking it from another store is refused (an offline sale is kept, from here)", async () => {
   const fx = await fixture();
+  // 2026-12-01: a counter takes another store's rice only from the stores the owner listed for its store.
+  await prisma.warehouse.update({ where: { id: fx.s1 }, data: { sourceLocationIds: [fx.s2] } });
   const sale = await svc.sell(fx.storeId, fx.staff1, { idempotencyKey: key(), locationId: fx.s1, lines: [{ productId: fx.loose.id, kilos: "2", sourceLocationId: fx.s2 }], payment: { method: "cash", tenderedMinor: 20_000 } });
   assert.equal(sale.ok, false);
   assert.match(msg(sale), /kilo rice/);

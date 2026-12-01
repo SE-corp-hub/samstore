@@ -149,6 +149,8 @@ test("Phase 3: the worked week — ₱2,000 share on arrival, ₱6,900 charged, 
 test("Phase 3: Store 1 selling off Store 2's shelf, moving rice back, a below-zero balance and Store 1 paying it", async () => {
   const fx = await fixture();
   // Store 1 sells 2 sacks straight from Store 2's shelf: Store 2 earns its ₱200 a sack.
+  // 2026-12-01: a counter takes another store's rice only from the stores the owner listed for its store.
+  await prisma.warehouse.update({ where: { id: fx.s1 }, data: { sourceLocationIds: [fx.s2] } });
   const sale = await benta.sell(fx.storeId, fx.staff1, { idempotencyKey: key(), locationId: fx.s1, lines: [{ productId: fx.jasmine.id, quantity: 2, sourceLocationId: fx.s2 }], payment: { method: "cash" } });
   assert.equal(sale.ok, true, msg(sale));
   assert.equal(await owes(fx, fx.s2), -40_000);
