@@ -182,12 +182,13 @@ export default function AdminDashboard() {
   useEffect(() => {
     if (!mobileNav) return;
     menuCloseRef.current?.focus({ preventScroll: true });
-    // The open screen's row is in view when the Menu opens (the list is longer than the screen).
-    document.querySelector<HTMLElement>(".menu-panel .nav-link.active")?.scrollIntoView({ block: "center" });
+    // The Menu opens at the top; it moves only when the open screen's row would be off the screen (2026-12-01).
+    document.querySelector<HTMLElement>(".menu-panel .nav-link.active")?.scrollIntoView({ block: "nearest" });
   }, [mobileNav]);
   // Whether we know which stores this account can reach. Without this the shell
   // renders while the answer is still "none", and every tab answers 403.
   const [storesStatus, setStoresStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [refused, setRefused] = useState<string | null>(null); // a link to a screen this login may not open
   const [waking, setWaking] = useState(false); // the sleeping beta server is starting up
   // Each time another screen opens, its title and content fade in once (two same-looking animations take turns,
   // so the fade plays again without re-making the screen).
@@ -294,7 +295,11 @@ export default function AdminDashboard() {
     const asked = new URLSearchParams(window.location.search).get("tab") ?? "";
     // A screen this login may not open (e.g. a report link kept from before) falls back to its start screen.
     if (asked && (asked === "home" || asked === "utang" || (navItemFor(asked) && allowedTabs(r).includes(asked)))) { userNavigated.current = true; setTab(asked, true); }
-    else setTab(defaultTabFor(r), true);
+    else {
+      setTab(defaultTabFor(r), true);
+      // A link to a screen this login may not open: say so, instead of quietly showing another screen.
+      if (asked && navItemFor(asked)) setRefused(navItemFor(asked)!.label);
+    }
     setAuthed(true);
     setActiveStore(getAdminStoreId());
     fetch(`${API_URL}/admin/me`, { headers: { Authorization: `Bearer ${token}` } })
@@ -680,6 +685,12 @@ export default function AdminDashboard() {
 
         <main className={`container-fluid py-4 flex-grow-1${BAR_ROLES.includes(role) ? " has-staff-bar" : ""}`} style={{ background: "var(--sam-bg)" }}>
           {/* 2026-11-22: a manager or counter login works at its own store only; without one the server lets it do nothing. */}
+          {refused && (
+            <div className="alert alert-warning py-2 d-flex align-items-center gap-2" role="alert">
+              <span className="flex-grow-1"><i className="bi bi-lock me-1" aria-hidden="true"></i>&ldquo;{refused}&rdquo; is not for your login, so this screen opened instead. Ask the owner if you need it.</span>
+              <button type="button" className="btn btn-outline-dark flex-shrink-0 text-nowrap" onClick={() => setRefused(null)}>OK</button>
+            </div>
+          )}
           {homeSeen !== null && hasNoStoreYet(role) && (
             <div className="alert alert-warning py-2" role="alert">
               <i className="bi bi-shop me-1" aria-hidden="true"></i>Your login has no store yet, so you cannot sell or change stock. Ask the owner to choose your store in Team.

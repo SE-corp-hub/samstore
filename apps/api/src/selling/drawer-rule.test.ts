@@ -36,6 +36,7 @@ after(async () => {
     await prisma.register.deleteMany({ where });
     await prisma.storeCounter.deleteMany({ where });
     await prisma.stockLevel.deleteMany({ where });
+  await prisma.cashHandover.deleteMany({ where });
     await prisma.product.deleteMany({ where });
     await prisma.userStore.deleteMany({ where });
     await prisma.storeSettings.deleteMany({ where });
@@ -77,6 +78,9 @@ test("drawer rule: cash only, and each store's own drawer", async () => {
   assert.match(why(cash), /cash drawer/);
   const split = await sell({ method: "split", tenders: [{ method: "cash", amountMinor: 30_000, tenderedMinor: 30_000 }, { method: "gcash", amountMinor: 100_000, reference: "G-2" }] });
   assert.equal(split.ok, false, "a split with cash needs the drawer too");
+  // 2026-12-01: cash the owner keeps never goes into the drawer, so it does not wait for one.
+  const kept = await counter.sell(storeId, owner, { idempotencyKey: key(), locationId: lipa.id, lines: [{ productId: rice.id, quantity: 1 }], payment: { method: "cash", tenderedMinor: 130_000 }, cashToOwner: true } as never);
+  assert.ok(kept.ok, `the owner keeps the cash, no drawer needed: ${why(kept)}`);
   assert.equal(await new RegisterService().currentSessionAt(storeId, lipa.id), null, "the POS drawer check agrees: Lipa shows Open the cash drawer");
 
   // Lipa opens the drawer: cash sells, and is tied to that drawer.
