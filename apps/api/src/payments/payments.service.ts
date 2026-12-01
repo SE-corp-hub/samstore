@@ -47,7 +47,7 @@ export class PaymentsService {
     }
     // N1: a cash payment taken while a drawer shift is open belongs to that shift;
     // without an open shift it still records (off-counter collection) with no session.
-    const registerSessionId = input.method === "cash" ? await this.registers.attachOpenSession(input.storeId) : null;
+    const registerSessionId = input.method === "cash" ? await this.registers.attachOpenSession(input.storeId, order.sellingLocationId) : null;
     const payment = await prisma.payment.create({
       data: {
         orderId: input.orderId,
@@ -433,7 +433,7 @@ export class PaymentsService {
         }
         await tx.order.update({ where: { id: orderId }, data: { status: "CANCELLED", paymentStatus: "CANCELLED_REFUND" } });
         await reverseSaleCharges(tx, storeId, orderId, actorId, reason?.trim() || "sale voided");
-        const registerSessionId = await this.registers.attachOpenSession(storeId);
+        const registerSessionId = await this.registers.attachOpenSession(storeId, order.sellingLocationId);
         await tx.payment.create({
           data: { orderId, storeId, method: "cash", amountMinor: 0, note: `VOID: ${reason?.trim() ?? "same-day void"}`.slice(0, 200), type: "void", createdBy: actorId, registerSessionId },
         });
@@ -498,7 +498,7 @@ export class PaymentsService {
         if (!locked || locked.status === "CANCELLED") throw new OrderChanged("Order is already cancelled (refunded)");
         // N1: the cash leaves the drawer NOW — attribute the refund to the open shift
         // so the X/Z report's expected cash accounts for it (null when off-counter).
-        const registerSessionId = await this.registers.attachOpenSession(storeId);
+        const registerSessionId = await this.registers.attachOpenSession(storeId, order.sellingLocationId);
         for (const [method, amount] of held) {
           if (amount <= 0) continue;
           await tx.payment.create({

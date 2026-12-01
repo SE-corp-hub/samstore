@@ -24,7 +24,9 @@ export interface DayFigures {
   openedAt: string; openedBy: string;
   closedAt: string | null; closedBy: string | null;
   sales: { count: number; grossMinor: number; takenBackCount: number; takenBackMinor: number; netMinor: number; cashMinor: number; gcashMinor: number; creditMinor: number; otherMinor: number; encodedLater: number };
-  receipts: { first: string | null; last: string | null };
+  receipts: { first: string | null; last: string | null; count?: number };
+  /** Sales at this store on this day before its first Open day: in the sales, but their cash is not in "cash should be". */
+  beforeOpen?: { count: number; totalMinor: number; cashMinor: number };
   creditCollectedMinor: number;
   /** Rice sold per kilo this day (already inside the sales). Missing on Z-reads made before sell per kilo. */
   perKilo?: { grams: number; totalMinor: number; lines: number };
@@ -99,6 +101,20 @@ export const handoverWaiting = (z: DayFigures) => Math.max(0, z.cash.handoverWai
 export const handedOnly = (z: DayFigures) => Math.max(0, z.cash.handedOverMinor - ownerKept(z));
 export const payWord = (m: string) => ({ cash: "Cash", gcash: "GCash", utang: "Credit", maya: "Maya", bank: "Bank", split: "Split" } as Record<string, string>)[m.toLowerCase()] ?? m;
 
+/** The day's receipts of THIS store. Numbers are shared by all stores, so first to last can have other stores' numbers in between. */
+export const receiptsText = (z: DayFigures): string => {
+  const { first, last, count } = z.receipts;
+  if (!first) return "";
+  if (first === last) return first;
+  return count ? `${count} of this store: first ${first}, last ${last}` : `${first} to ${last}`;
+};
+/** Why "cash should be" leaves that cash out. */
+export const BEFORE_OPEN_WHY = "Cash taken before Open day is not added here. It was already in the drawer when the change fund was counted at Open day.";
+/** How many sales were rung before the first Open day of the date (0 on older Z-reads). */
+export const soldBeforeOpen = (z: DayFigures): number => z.beforeOpen?.count ?? 0;
+/** Their cash: left out of "cash should be" (the change fund typed at Open day already counted it). */
+export const cashBeforeOpen = (z: DayFigures): number => z.beforeOpen?.cashMinor ?? 0;
+
 /** The Z-read (or X-read) on the receipt printer. */
 export function zSlip(z: DayFigures, storeName: string, kind: "Z" | "X"): Slip {
   const diff = (m: number | null) => (m === null ? "" : m === 0 ? "Correct" : m < 0 ? `Short ${peso(-m)}` : `Over ${peso(m)}`);
@@ -107,7 +123,7 @@ export function zSlip(z: DayFigures, storeName: string, kind: "Z" | "X"): Slip {
     { label: "Day", value: dayText(z.businessDate) },
     { label: "Opened", value: `${timeText(z.openedAt)} ${z.openedBy}` },
     ...(z.closedAt ? [{ label: "Closed", value: `${timeText(z.closedAt)} ${z.closedBy ?? ""}` }] : [{ label: "Printed", value: new Date().toLocaleString("en-PH", { timeZone: "Asia/Manila" }) }]),
-    ...(z.receipts.first ? [{ label: "Receipts", value: z.receipts.first === z.receipts.last ? z.receipts.first : `${z.receipts.first} to ${z.receipts.last}` }] : []),
+    ...(z.receipts.first ? [{ label: "Receipts", value: receiptsText(z) }] : []),
   ];
   const rows = [
     { name: `Sales (${z.sales.count})`, qty: peso(z.sales.grossMinor) },
@@ -119,9 +135,11 @@ export function zSlip(z: DayFigures, storeName: string, kind: "Z" | "X"): Slip {
     ...(z.sales.otherMinor ? [{ name: "  Other", qty: peso(z.sales.otherMinor) }] : []),
     { name: "Credit collected", qty: peso(z.creditCollectedMinor) },
     ...(z.perKilo && z.perKilo.grams > 0 ? [{ name: `Per kilo sold (${kg(z.perKilo.grams)})`, qty: peso(z.perKilo.totalMinor) }] : []),
+    ...(soldBeforeOpen(z) ? [{ name: `Of these, before Open day (${z.beforeOpen!.count})`, qty: peso(z.beforeOpen!.totalMinor) }] : []),
     { name: "— CASH DRAWER —", qty: "" },
     { name: "Change fund", qty: peso(z.cash.floatMinor) },
     { name: "Cash from customers", qty: peso(z.cash.inMinor) },
+    ...(cashBeforeOpen(z) ? [{ name: "Cash before Open day", qty: `-${peso(cashBeforeOpen(z))}` }] : []),
     ...(z.cash.addedMinor ? [{ name: "Cash in (added)", qty: peso(z.cash.addedMinor) }] : []),
     ...(z.cash.givenBackMinor ? [{ name: "Given back", qty: `-${peso(z.cash.givenBackMinor)}` }] : []),
     ...(z.cash.paidOutMinor ? [{ name: "Expenses", qty: `-${peso(z.cash.paidOutMinor)}` }] : []),

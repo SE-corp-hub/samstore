@@ -162,6 +162,9 @@ registerApprovalHandler("MANUAL_ITEM", async (tx, a) => {
 });
 
 const credit = new CreditService();
+const PAY_WORD: Record<string, string> = { cash: "cash", gcash: "GCash", utang: "credit", maya: "Maya", bank: "bank", split: "split" };
+/** "Dec 1, 2:05 PM" in Manila, for a sentence the owner reads. */
+const manilaClock = (d: Date) => d.toLocaleString("en-PH", { timeZone: "Asia/Manila", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 // Utang over the limit: the owner decides in Para sa iyo. Approve → the held rice leaves the
 // shelf, the utang is posted past the limit, the text goes out. Decline → the hold is dropped.
@@ -329,10 +332,10 @@ export class BentaService {
     };
   }
 
-  /** An open drawer shift at this location (or a location-less register); required only when the store says so. */
+  /** This store's own open drawer (2026-12-01: never another store's, never the old drawer with no store); required only when the store says so. */
   private async drawerFor(storeId: string, locationId: string, optional = false): Promise<string | null> {
     const sessions = await prisma.registerSession.findMany({
-      where: { storeId, status: "OPEN", register: { OR: [{ locationId }, { locationId: null }] } },
+      where: { storeId, status: "OPEN", register: { locationId } },
       select: { id: true, register: { select: { locationId: true } } },
       orderBy: { openedAt: "desc" },
     });
@@ -512,6 +515,11 @@ export class BentaService {
       // A sale that waited offline: its cash counts on the day it was taken, unless that day is already
       // closed here (then: now). A paper slip's cash counts the day it is typed in, as before.
       const cashAt = paper ? now : await cashTimeFor(prisma, storeId, loc.id, at, now);
+      // 2026-12-01: a sale dated earlier that arrives after its day was already closed here (its cash was
+      // moved to now, above). It is kept, because a sale that really waited offline must not be lost, but
+      // nothing proves it waited, so the owner sees it in For your approval, tagged "after close".
+      // Not for the owner's own sale.
+      const afterClose = !paper && !fromCount && at.getTime() < now.getTime() && cashAt === now && !ALL_LOCATION_ROLES.includes(actor.role as never);
       const releases: { id: string; docNumber: string }[] = [];
 
       try {
@@ -602,6 +610,14 @@ export class BentaService {
           await tx.auditLog.create({
             data: { storeId, actorType: "USER", actorId: actor.userId, action: paper ? "benta.paper_slip" : fromCount ? "benta.count_walk_in" : "benta.sell", entityType: "Order", entityId: orderId, after: { orderNumber, totalMinor: subtotal, method, locationId: loc.id, ...(paper ? { slipNo: paper.slipNo, occurredAt: paper.occurredAt.toISOString() } : at !== now ? { soldOfflineAt: at.toISOString() } : {}) } },
           });
+          if (afterClose && !waitOwner) {
+            await requestApproval(tx, {
+              storeId, kind: "AFTER_CLOSE", documentType: "SALE", documentId: orderId, locationId: loc.id,
+              summary: `After close: sale ${orderNumber}, ${pesoText(subtotal)} ${PAY_WORD[method] ?? method}, at ${loc.name}. Dated ${manilaClock(at)}, sent after the day was closed. Approve if it really waited offline. If not, decline and refund it in Orders.`,
+              detail: { orderNumber, totalMinor: subtotal, soldAt: at.toISOString(), sentAt: now.toISOString(), method, afterClose: true },
+              requestedById: actor.userId,
+            });
+          }
           // A sale that had already happened and passed a store rule: kept, and written down for the owner.
           if (passed.length) await tx.auditLog.create({ data: { storeId, actorType: "USER", actorId: actor.userId, action: "benta.rule_passed", entityType: "Order", entityId: orderId, after: { orderNumber, locationId: loc.id, rules: passed } } });
         }, txOptions());

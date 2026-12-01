@@ -84,7 +84,7 @@ test("drawer rule: cash only, and each store's own drawer", async () => {
   assert.equal(await new RegisterService().currentSessionAt(storeId, lipa.id), null, "the POS drawer check agrees: Lipa shows Open the cash drawer");
 
   // Lipa opens the drawer: cash sells, and is tied to that drawer.
-  const opened = await new RegisterService().openSession(storeId, u.id, { openingFloatMinor: 0 });
+  const opened = await new RegisterService().openSession(storeId, u.id, { openingFloatMinor: 0, locationId: lipa.id });
   assert.ok(opened.ok);
   const cash2 = await sell({ method: "cash", tenderedMinor: 130_000 });
   assert.ok(cash2.ok, why(cash2));

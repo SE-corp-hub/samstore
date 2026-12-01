@@ -47,7 +47,14 @@ export interface DayFigures {
   openedAt: string; openedBy: string;
   closedAt: string | null; closedBy: string | null;
   sales: { count: number; grossMinor: number; takenBackCount: number; takenBackMinor: number; netMinor: number; cashMinor: number; gcashMinor: number; creditMinor: number; otherMinor: number; encodedLater: number };
-  receipts: { first: string | null; last: string | null };
+  /** `count`: how many receipts of THIS store are in the day (numbers are shared by all stores, so first to last has gaps). Missing on older Z-reads. */
+  receipts: { first: string | null; last: string | null; count?: number };
+  /**
+   * Sales rung at this store on this date BEFORE its first Open day (Open day was turned on later in the
+   * day, or a sale waited offline). They stay in the day's sales, but their cash is NOT added to
+   * "cash should be": the change fund typed at Open day already counted that drawer. Missing on Z-reads made before 2026-12-01.
+   */
+  beforeOpen?: { count: number; totalMinor: number; cashMinor: number };
   creditCollectedMinor: number;
   cash: { floatMinor: number; inMinor: number; givenBackMinor: number; paidOutMinor: number; handedOverMinor: number; shouldBeMinor: number; countedMinor: number | null; differenceMinor: number | null;
     /** Of the handed over: cash of the owner's own sales that the owner kept (never in the drawer). Missing on Z-reads made before 2026-11-20. */
@@ -162,6 +169,9 @@ export class DayCloseService {
         await prisma.$transaction(async (tx) => {
           const register = (await tx.register.findFirst({ where: { storeId, locationId: loc.id, status: "ACTIVE" }, select: { id: true } }))
             ?? (await tx.register.create({ data: { storeId, locationId: loc.id, name: `${loc.name} drawer`.slice(0, 80) }, select: { id: true } }));
+          // A drawer opened on POS under the old rule (before Open day was turned on here) ends now:
+          // the change fund typed at Open day is the count of that drawer.
+          await tx.registerSession.updateMany({ where: { storeId, registerId: register.id, status: "OPEN", locationId: null }, data: { status: "CLOSED", closedBy: actor.userId, closedAt: new Date(), countedMinor: float as number, notes: "Closed by Open day" } });
           const s = await tx.registerSession.create({
             data: { storeId, registerId: register.id, locationId: loc.id, businessDate: today, openedBy: actor.userId, openingFloatMinor: float as number, notes: input.note?.trim().slice(0, 300) || null },
             select: { id: true },
@@ -214,6 +224,17 @@ export class DayCloseService {
     for (const h of handovers) if (h.orderId) keptBy.set(h.orderId, (keptBy.get(h.orderId) ?? 0) + h.amountMinor);
     const ownerOrders = dayOrders.filter((o) => keptBy.has(o.id) || bosses.has(o.statusHistory[0]?.actorId ?? ""));
     const names = await this.names([session.openedBy, ...ownerOrders.map((o) => o.statusHistory[0]?.actorId)]);
+    // Sales before the first Open day of this date (see DayFigures.beforeOpen).
+    const firstOpen = (await prisma.registerSession.findFirst({ where: { storeId, locationId: loc.id, businessDate: date }, orderBy: { openedAt: "asc" }, select: { openedAt: true } }))?.openedAt ?? session.openedAt;
+    const early = dayOrders.filter((o) => (o.occurredAt ?? firstOpen) < firstOpen);
+    let earlyCash = 0;
+    if (early.length) {
+      const ids = new Set(early.map((o) => o.id));
+      const paid = await prisma.payment.findMany({ where: { storeId, type: "payment", method: "cash", orderId: { in: [...ids] }, receivedAt: { gte: from, lt: firstOpen }, ...here }, select: { amountMinor: true } });
+      // Cash the owner kept never reached the drawer and is already taken off as handed over.
+      const kept = handovers.filter((h) => h.orderId && ids.has(h.orderId) && h.receivedById).reduce((a, h) => a + h.amountMinor, 0);
+      earlyCash = Math.max(0, paid.reduce((a, x) => a + x.amountMinor, 0) - kept);
+    }
     const gcashIn = gIn._sum.amountMinor ?? 0;
     const gcashBack = gBack.reduce((s, p) => s + Math.abs(p.amountMinor), 0);
     const float = session.openingFloatMinor;
@@ -224,12 +245,13 @@ export class DayCloseService {
         count: t.sales.count, grossMinor: t.sales.totalMinor + t.sales.takenBack.totalMinor, takenBackCount: t.sales.takenBack.count, takenBackMinor: t.sales.takenBack.totalMinor,
         netMinor: t.sales.totalMinor, cashMinor: t.sales.cashMinor, gcashMinor: t.sales.gcashMinor, creditMinor: t.sales.utangMinor, otherMinor: t.sales.otherMinor, encodedLater: t.sales.encodedLater,
       },
-      receipts: { first: firstSale?.orderNumber ?? null, last: lastSale?.orderNumber ?? null },
+      receipts: { first: firstSale?.orderNumber ?? null, last: lastSale?.orderNumber ?? null, count: dayOrders.length },
+      beforeOpen: { count: early.length, totalMinor: early.reduce((a, o) => a + o.totalMinor, 0), cashMinor: earlyCash },
       creditCollectedMinor: t.utang.collectedMinor,
       perKilo: { grams: kiloSum?._sum.quantity ?? 0, totalMinor: kiloSum?._sum.lineTotalMinor ?? 0, lines: kiloSum?._count._all ?? 0 },
       cash: {
         floatMinor: float, inMinor: t.cash.inMinor, givenBackMinor: t.cash.givenBackMinor, paidOutMinor: t.cash.paidOutMinor, handedOverMinor: t.cash.handedOverMinor,
-        shouldBeMinor: float + t.cash.expectedMinor, countedMinor: null, differenceMinor: null,
+        shouldBeMinor: float + t.cash.expectedMinor - earlyCash, countedMinor: null, differenceMinor: null,
         ownerKeptMinor: [...keptBy.values()].reduce((a, b) => a + b, 0),
         addedMinor: t.cash.addedMinor,
         handoverWaitingMinor: t.cash.handoverWaitingMinor,
@@ -331,7 +353,7 @@ export class DayCloseService {
           const row = await tx.dailyClose.create({
             data: {
               storeId, locationId: loc.id, businessDate: date, totals: { ...totals, zRead: { sessionId: session.id, zNumber } } as unknown as Prisma.InputJsonValue,
-              cashExpectedMinor: totals.cash.expectedMinor, cashCountedMinor: counted - fig.cash.floatMinor, cashVarianceMinor: cashDiff,
+              cashExpectedMinor: fig.cash.shouldBeMinor - fig.cash.floatMinor, cashCountedMinor: counted - fig.cash.floatMinor, cashVarianceMinor: cashDiff,
               note: [z.varianceReason, z.note].filter(Boolean).join(" · ").slice(0, 300) || null, closedById: actor.userId, closedAt: now,
             },
             select: { id: true },

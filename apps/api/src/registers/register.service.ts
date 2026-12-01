@@ -77,6 +77,16 @@ export class RegisterService {
     return { id: created.id, name: created.name };
   }
 
+  /** One store's own drawer (the same one its Open day uses), made on first use. */
+  async registerAt(storeId: string, locationId: string): Promise<{ id: string; name: string } | null> {
+    const loc = await prisma.warehouse.findFirst({ where: { id: locationId, storeId }, select: { name: true } });
+    if (!loc) return null;
+    const existing = await prisma.register.findFirst({ where: { storeId, status: "ACTIVE", locationId }, orderBy: { createdAt: "asc" } });
+    if (existing) return { id: existing.id, name: existing.name };
+    const created = await prisma.register.create({ data: { storeId, locationId, name: `${loc.name} drawer`.slice(0, 80) } });
+    return { id: created.id, name: created.name };
+  }
+
   /** Derived drawer totals for a session (works for OPEN and CLOSED sessions).
    *  Queries run SEQUENTIALLY on purpose: the managed pooler caps sessions and a
    *  parallel burst from one client can exceed it (EMAXCONNSESSION). */
@@ -182,12 +192,15 @@ export class RegisterService {
   }
 
   /** Open a shift. Fails with a conflict when one is already open (DB-enforced). */
-  async openSession(storeId: string, actorId: string, input: { openingFloatMinor?: number; notes?: string } = {}): Promise<RegisterResult<SessionSummary>> {
+  async openSession(storeId: string, actorId: string, input: { openingFloatMinor?: number; notes?: string; /** The store whose drawer this is: each store has its own. */ locationId?: string } = {}): Promise<RegisterResult<SessionSummary>> {
     const openingFloatMinor = input.openingFloatMinor ?? 0;
     if (!Number.isInteger(openingFloatMinor) || openingFloatMinor < 0) {
       return { ok: false, error: { type: "validation", message: "opening float must be a non-negative integer (minor units)" } };
     }
-    const register = await this.ensureRegister(storeId);
+    // 2026-12-01: each store opens ITS OWN drawer. No store given (old callers): the old drawer with no store,
+    // which a store's cash sale no longer uses.
+    const register = input.locationId ? await this.registerAt(storeId, input.locationId) : await this.ensureRegister(storeId);
+    if (!register) return { ok: false, error: { type: "validation", message: "Unknown store" } };
     try {
       const session = await prisma.$transaction(async (tx) => {
         const created = await tx.registerSession.create({
@@ -206,14 +219,14 @@ export class RegisterService {
     } catch (e) {
       // P2002 on the partial unique index (one open shift per store) — a race loser.
       if ((e as { code?: string }).code === "P2002") {
-        return { ok: false, error: { type: "conflict", message: "A shift is already open for this store" } };
+        return { ok: false, error: { type: "conflict", message: input.locationId ? "The cash drawer of this store is already open" : "A shift is already open for this store" } };
       }
       throw e;
     }
   }
 
   /** Cash in / cash out / mid-shift float top-up. Rejected once the shift is closed. */
-  async addMovement(storeId: string, actorId: string, input: { type: string; amountMinor: number; reason?: string }): Promise<RegisterResult<SessionSummary>> {
+  async addMovement(storeId: string, actorId: string, input: { type: string; amountMinor: number; reason?: string; locationId?: string }): Promise<RegisterResult<SessionSummary>> {
     const type = (input.type ?? "").toUpperCase();
     if (!CASH_MOVEMENT_TYPES.includes(type as CashMovementTypeName)) {
       return { ok: false, error: { type: "validation", message: `type must be one of: ${CASH_MOVEMENT_TYPES.join(", ")}` } };
@@ -221,14 +234,15 @@ export class RegisterService {
     if (!Number.isInteger(input.amountMinor) || input.amountMinor <= 0) {
       return { ok: false, error: { type: "validation", message: "amountMinor must be a positive integer" } };
     }
-    const session = await prisma.registerSession.findFirst({ where: { storeId, status: "OPEN" }, select: { id: true } });
+    // Never an open day (Z-read): its cash goes through Cash in and Expense on POS.
+    const session = await prisma.registerSession.findFirst({ where: { storeId, status: "OPEN", locationId: null, ...(input.locationId ? { register: { locationId: input.locationId } } : {}) }, select: { id: true } });
     if (!session) return { ok: false, error: { type: "conflict", message: "No open shift — open a shift before recording cash movements" } };
 
     await prisma.cashMovement.create({
       data: { storeId, sessionId: session.id, type: type as CashMovementTypeName, amountMinor: input.amountMinor, reason: input.reason?.trim() || null, createdBy: actorId },
     });
-    const summary = await this.currentSession(storeId);
-    return { ok: true, value: summary! };
+    const after = await prisma.registerSession.findFirstOrThrow({ where: { id: session.id, storeId }, include: { register: { select: { name: true } } } });
+    return { ok: true, value: await this.toSummary(after, storeId) };
   }
 
   /**
@@ -236,11 +250,12 @@ export class RegisterService {
    * variance. The close is a guarded single-statement write, so a concurrent close
    * loses cleanly instead of producing two Z-reports.
    */
-  async closeSession(storeId: string, actorId: string, input: { countedMinor: number; notes?: string }): Promise<RegisterResult<SessionSummary>> {
+  async closeSession(storeId: string, actorId: string, input: { countedMinor: number; notes?: string; locationId?: string }): Promise<RegisterResult<SessionSummary>> {
     if (!Number.isInteger(input.countedMinor) || input.countedMinor < 0) {
       return { ok: false, error: { type: "validation", message: "counted cash must be a non-negative integer (minor units)" } };
     }
-    const session = await prisma.registerSession.findFirst({ where: { storeId, status: "OPEN" }, include: { register: { select: { name: true } } } });
+    // Never an open day: that one closes only with Close day (its Z-read).
+    const session = await prisma.registerSession.findFirst({ where: { storeId, status: "OPEN", locationId: null, ...(input.locationId ? { register: { locationId: input.locationId } } : {}) }, include: { register: { select: { name: true } } } });
     if (!session) return { ok: false, error: { type: "conflict", message: "No open shift to close" } };
 
     const totals = await this.totalsFor(storeId, session.id);
@@ -292,21 +307,23 @@ export class RegisterService {
    * drawer's expected cash.
    */
   /**
-   * Rice Ops M5/M6: the open drawer shift at a location — a register placed at that
-   * location wins, else a location-less register (one drawer for the whole store).
+   * The open drawer shift at a location: the register placed at that location (its Open day
+   * when Z-read is on, else the drawer opened on POS).
    */
   async sessionAt(storeId: string, locationId: string | null): Promise<string | null> {
-    const sessions = await prisma.registerSession.findMany({
-      where: { storeId, status: "OPEN", register: locationId ? { OR: [{ locationId }, { locationId: null }] } : { locationId: null } },
-      select: { id: true, register: { select: { locationId: true } } },
+    // 2026-12-01: each store has its own drawer. A store's cash never goes into the old drawer
+    // with no store, or into another store's.
+    const session = await prisma.registerSession.findFirst({
+      where: { storeId, status: "OPEN", register: { locationId: locationId ?? null } },
+      select: { id: true },
       orderBy: { openedAt: "desc" },
     });
-    return (sessions.find((x) => x.register.locationId === locationId) ?? sessions[0])?.id ?? null;
+    return session?.id ?? null;
   }
 
-  async attachOpenSession(storeId: string): Promise<string | null> {
-    const session = await prisma.registerSession.findFirst({ where: { storeId, status: "OPEN" }, select: { id: true } });
-    return session?.id ?? null;
+  /** The open drawer money of a sale at `locationId` belongs to. No store (old orders): the old drawer with no store. */
+  async attachOpenSession(storeId: string, locationId?: string | null): Promise<string | null> {
+    return this.sessionAt(storeId, locationId ?? null);
   }
 
   /**

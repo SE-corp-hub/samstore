@@ -1364,7 +1364,7 @@ export default function BentaPanel() {
              {padSide && (
                <div className="col-md-6">
                  {pay === "cash" && drawerShut && (
-                   <OpenDrawer onOpened={() => { setDrawerOpen(true); setError(null); }} />
+                   <OpenDrawer locationId={locationId || undefined} onOpened={() => { setDrawerOpen(true); setError(null); }} />
                  )}
                  {/* One pad at a time: the cash pad shows once the drawer is open. */}
                  {pay === "cash" && !drawerShut && (
@@ -1462,7 +1462,7 @@ export default function BentaPanel() {
 }
 
 /** Cash needs an open cash drawer. Staff open it right here instead of going to POS. */
-export function OpenDrawer({ onOpened }: { onOpened: () => void }) {
+export function OpenDrawer({ onOpened, locationId }: { onOpened: () => void; /** The store whose drawer opens: each store has its own. */ locationId?: string }) {
   const [float, setFloat] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1471,7 +1471,7 @@ export function OpenDrawer({ onOpened }: { onOpened: () => void }) {
     setBusy(true); setError(null);
     const res = await fetch(`${API_URL}/admin/registers/open`, {
       method: "POST", headers: { "Content-Type": "application/json", ...adminHeaders() },
-      body: JSON.stringify({ openingFloatMinor: toMinor(float) }),
+      body: JSON.stringify({ openingFloatMinor: toMinor(float), ...(locationId ? { locationId } : {}) }),
     }).catch(() => null);
     const d = (await res?.json().catch(() => null)) as ApiBody | null;
     setBusy(false);

@@ -4,6 +4,7 @@ import type { ApiError } from "@sam-store/contracts";
 import { JwtAuthGuard, type AuthPrincipal } from "../auth/auth.guard.js";
 import { resolveTenant, TENANT_ROLES } from "../auth/tenant-context.js";
 import { prisma } from "../persistence/prisma-repositories.js";
+import { loadActor, locationRefusal } from "../people/people.service.js";
 import { REGISTER_SERVICE, RegisterService } from "./register.service.js";
 import { assertDto, CASH_MOVEMENT_DTO, CLOSE_SHIFT_DTO, OPEN_SHIFT_DTO } from "../security/validate.js";
 
@@ -31,6 +32,18 @@ export class RegisterController {
   private async guardStore(req: Request & { user?: AuthPrincipal }, headerStoreId: string | undefined, roles: readonly string[]) {
     const { storeId } = await resolveTenant(req.user, headerStoreId, roles as never);
     return storeId;
+  }
+
+  /** The store whose drawer this is. A login tied to one store works only its own store's drawer (and uses it when none is named). */
+  private async drawerStore(req: Request & { user?: AuthPrincipal }, headerStoreId: string | undefined, named: string | undefined): Promise<{ storeId: string; locationId: string | undefined }> {
+    const { storeId, role } = await resolveTenant(req.user, headerStoreId, TENANT_ROLES.ADMIN as never);
+    const actor = await loadActor(storeId, req.user!.sub, role);
+    const locationId = named || actor.homeLocationId || undefined;
+    if (locationId) {
+      const refusal = locationRefusal(actor, locationId);
+      if (refusal) throw new HttpException({ type: "forbidden", message: refusal }, HttpStatus.FORBIDDEN);
+    }
+    return { storeId, locationId };
   }
 
   /** GET /admin/registers — the store's registers (one today) + the open shift. */
@@ -63,9 +76,9 @@ export class RegisterController {
   ) {
     const user = req.user;
     if (!user) throw new HttpException({ type: "unauthorized", message: "Not authenticated" }, HttpStatus.UNAUTHORIZED);
-    const storeId = await this.guardStore(req, headerStoreId, TENANT_ROLES.ADMIN);
-    const dto = assertDto<{ openingFloatMinor?: number; notes?: string }>(body ?? {}, OPEN_SHIFT_DTO);
-    const result = await this.registers.openSession(storeId, user.sub, dto);
+    const dto = assertDto<{ openingFloatMinor?: number; notes?: string; locationId?: string }>(body ?? {}, OPEN_SHIFT_DTO);
+    const { storeId, locationId } = await this.drawerStore(req, headerStoreId, dto.locationId);
+    const result = await this.registers.openSession(storeId, user.sub, { ...dto, locationId });
     if (!result.ok) throw new HttpException(result.error, statusFor(result.error));
     return { storeId, session: result.value };
   }
@@ -79,9 +92,9 @@ export class RegisterController {
   ) {
     const user = req.user;
     if (!user) throw new HttpException({ type: "unauthorized", message: "Not authenticated" }, HttpStatus.UNAUTHORIZED);
-    const storeId = await this.guardStore(req, headerStoreId, TENANT_ROLES.ADMIN);
-    const dto = assertDto<{ type: string; amountMinor: number; reason?: string }>(body, CASH_MOVEMENT_DTO);
-    const result = await this.registers.addMovement(storeId, user.sub, dto);
+    const dto = assertDto<{ type: string; amountMinor: number; reason?: string; locationId?: string }>(body, CASH_MOVEMENT_DTO);
+    const { storeId, locationId } = await this.drawerStore(req, headerStoreId, dto.locationId);
+    const result = await this.registers.addMovement(storeId, user.sub, { ...dto, locationId });
     if (!result.ok) throw new HttpException(result.error, statusFor(result.error));
     return { storeId, session: result.value };
   }
@@ -95,9 +108,9 @@ export class RegisterController {
   ) {
     const user = req.user;
     if (!user) throw new HttpException({ type: "unauthorized", message: "Not authenticated" }, HttpStatus.UNAUTHORIZED);
-    const storeId = await this.guardStore(req, headerStoreId, TENANT_ROLES.ADMIN);
-    const dto = assertDto<{ countedMinor: number; notes?: string }>(body, CLOSE_SHIFT_DTO);
-    const result = await this.registers.closeSession(storeId, user.sub, dto);
+    const dto = assertDto<{ countedMinor: number; notes?: string; locationId?: string }>(body, CLOSE_SHIFT_DTO);
+    const { storeId, locationId } = await this.drawerStore(req, headerStoreId, dto.locationId);
+    const result = await this.registers.closeSession(storeId, user.sub, { ...dto, locationId });
     if (!result.ok) throw new HttpException(result.error, statusFor(result.error));
     return { storeId, session: result.value };
   }

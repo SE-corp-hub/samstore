@@ -248,10 +248,17 @@ test("drawer check per store: another store's open day is not this store's drawe
   assert.equal((await svc.currentSessionAt(storeId, bogs.id))?.sessionId, day.id);
   assert.equal(await svc.currentSessionAt(storeId, lipa.id), null, "Lipa still has to open its drawer (POS must show Open the cash drawer)");
   assert.equal(await svc.sessionAt(storeId, lipa.id), null, "the same answer a Lipa cash sale gets");
-  // The old one drawer for the whole store serves Lipa once it is open.
-  const opened = await svc.openSession(storeId, "owner", { openingFloatMinor: 0 });
+  // 2026-12-01: the old one drawer for the whole business no longer serves a store: each store opens its own.
+  const old = await svc.openSession(storeId, "owner", { openingFloatMinor: 0 });
+  assert.ok(old.ok);
+  assert.equal(await svc.currentSessionAt(storeId, lipa.id), null, "the old drawer with no store is not Lipa's");
+  const opened = await svc.openSession(storeId, "owner", { openingFloatMinor: 0, locationId: lipa.id });
   assert.ok(opened.ok);
   assert.equal((await svc.currentSessionAt(storeId, lipa.id))?.sessionId, opened.ok ? opened.value.sessionId : "");
+  assert.notEqual(opened.ok && opened.value.sessionId, old.ok && old.value.sessionId);
+  assert.equal((await svc.currentSessionAt(storeId, bogs.id))?.sessionId, day.id, "Bogs and Lucy keeps its own");
+  const again = await svc.openSession(storeId, "owner", { openingFloatMinor: 0, locationId: lipa.id });
+  assert.equal(again.ok, false, "one open drawer per store");
   await prisma.cashMovement.deleteMany({ where: { storeId } });
   await prisma.registerSession.deleteMany({ where: { storeId } });
   await prisma.register.deleteMany({ where: { storeId } });
