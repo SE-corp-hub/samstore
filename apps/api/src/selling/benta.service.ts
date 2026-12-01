@@ -508,8 +508,10 @@ export class BentaService {
         unitCostMinor: shelfCosts[idx],
       }));
       const taxCols = await taxColumnsFor(storeId, items.map((i) => ({ productId: i.productId, lineTotalMinor: i.lineTotalMinor })), { discountMinor: 0, deliveryFeeMinor: 0 });
-      const seq = await this.sequences.nextOrderSequence(storeId);
-      const orderNumber = formatOrderNumber(store.slug, seq, { prefix: await orderPrefixAt(prisma, storeId, loc.id, store.settings?.orderNumberPrefix) });
+      // The receipt number is taken inside the sale's transaction (below): a sale that is refused there,
+      // or sent twice, gives its number back, so receipt numbers have no gaps.
+      const numberPrefix = await orderPrefixAt(prisma, storeId, loc.id, store.settings?.orderNumberPrefix);
+      let orderNumber = "";
       const now = new Date();
       const at = paper?.occurredAt ?? offlineSoldAt(input.soldAt, now) ?? now;
       // A sale that waited offline: its cash counts on the day it was taken, unless that day is already
@@ -524,6 +526,7 @@ export class BentaService {
 
       try {
         await prisma.$transaction(async (tx) => {
+          orderNumber = formatOrderNumber(store.slug, await this.sequences.nextOrderSequence(storeId, tx), { prefix: numberPrefix });
           await tx.order.create({
             data: {
               id: orderId, orderNumber, storeId, status: waitOwner ? "ON_HOLD" : "COMPLETED", source: waitOwner ? "UTANG_PENDING" : "pos", currencyCode: store.currencyCode,

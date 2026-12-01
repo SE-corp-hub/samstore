@@ -155,10 +155,12 @@ export class AgentOrderService {
       const store = await prisma.store.findUnique({ where: { id: storeId }, include: { settings: true } });
       if (!store) throw new StepError(notFound("Store not found"));
       const taxCols = await taxColumnsFor(storeId, priced.map((l) => ({ productId: l.product.id, lineTotalMinor: l.lineTotalMinor })), { discountMinor: 0, deliveryFeeMinor: 0 });
-      const orderNumber = formatOrderNumber(store.slug, await this.sequences.nextOrderSequence(storeId), { prefix: await orderPrefixAt(prisma, storeId, loc.id, store.settings?.orderNumberPrefix) });
+      const numberPrefix = await orderPrefixAt(prisma, storeId, loc.id, store.settings?.orderNumberPrefix);
+      let orderNumber = ""; // taken inside the transaction: an order that is not saved leaves no gap in the numbers
       const id = randomId();
       try {
         await prisma.$transaction(async (tx) => {
+          orderNumber = formatOrderNumber(store.slug, await this.sequences.nextOrderSequence(storeId, tx), { prefix: numberPrefix });
           await tx.order.create({
             data: {
               id, orderNumber, storeId, status: "RECEIVED", source: "AGENT", currencyCode: store.currencyCode,
