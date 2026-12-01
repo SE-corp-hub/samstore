@@ -5,7 +5,7 @@
 // Everything is weighed in grams. The new rice carries the old rice's cost (split by
 // weight), so profit stays honest; what is lost is valued at the same cost.
 
-import { DEFAULT_LOSS_TOLERANCE_BP, lossBasisPoints } from "./weight.js";
+import { DEFAULT_LOSS_TOLERANCE_BP, formatKilos, lossBasisPoints } from "./weight.js";
 
 export class ResackError extends Error {
   constructor(message: string) {
@@ -99,7 +99,7 @@ export function planResack(p: ResackPlanInput): ResackPlan {
     return s + o.grams;
   }, 0);
   if (gramsOut > gramsIn) {
-    throw new ResackError(`What came out (${gramsOut} g) weighs more than what went in (${gramsIn} g). Weigh it again.`);
+    throw new ResackError(`What came out (${formatKilos(gramsOut)}) weighs more than what went in (${formatKilos(gramsIn)}). Weigh it again.`);
   }
   if (inputs.length === 1 && p.outputs.length === 1 && p.outputs[0]!.productId === p.input.productId) {
     throw new ResackError("What went in and what came out are the same — nothing was resacked");

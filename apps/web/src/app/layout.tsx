@@ -15,8 +15,10 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
+  // The text size (data-text-size) is set on <html> before the page starts, so it never flashes at the
+  // wrong size. React is told that this one difference is expected (it only covers <html>'s own attributes).
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         {/* Rice Ops M10: installable store app + the low-vision typeface for the store screens */}
