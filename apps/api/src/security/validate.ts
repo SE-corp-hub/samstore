@@ -354,6 +354,7 @@ export const OPEN_SHIFT_DTO: ObjectRule = {
   fields: {
     openingFloatMinor: { kind: "int", min: 0, max: 100_000_000 },
     notes: { kind: "string", max: 300 },
+    locationId: { kind: "string", max: 60 },
   },
 };
 
@@ -363,6 +364,7 @@ export const CASH_MOVEMENT_DTO: ObjectRule = {
     type: { kind: "string", required: true, values: ["FLOAT", "CASH_IN", "CASH_OUT", "REFUND"] },
     amountMinor: { kind: "int", required: true, min: 1, max: 100_000_000 },
     reason: { kind: "string", max: 300 },
+    locationId: { kind: "string", max: 60 },
   },
 };
 
@@ -371,6 +373,7 @@ export const CLOSE_SHIFT_DTO: ObjectRule = {
   fields: {
     countedMinor: { kind: "int", required: true, min: 0, max: 1_000_000_000 },
     notes: { kind: "string", max: 300 },
+    locationId: { kind: "string", max: 60 },
   },
 };
 

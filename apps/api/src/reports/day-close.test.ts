@@ -356,3 +356,64 @@ test("declining the money back is allowed after the Z-read; with the switch off 
   await prisma.storeSettings.update({ where: { storeId: fx.storeId }, data: { dayOpenClose: false } });
   must(await people.decideApproval(fx.storeId, b.approvalId, fx.owner, { decision: "APPROVE", pin: "2468" }));
 });
+
+// 2026-12-01 (test-fix plan, update 5): each store its own drawer; the first Z-read after Open day is
+// turned on lists the sales made before Open day and leaves their cash out of "cash should be";
+// a sale dated earlier that arrives after the close is kept and goes to For your approval.
+test("own drawer per store, sales before Open day, a back-dated sale after the close", async () => {
+  const counter = new BentaService();
+  const day = new DayCloseService();
+  const { RegisterService } = await import("../registers/register.service.js");
+  const drawers = new RegisterService();
+  const fx = await fixture(false);
+  await prisma.storeSettings.update({ where: { storeId: fx.storeId }, data: { requireOpenShift: true } });
+  const sell = (who: Actor, extra: Record<string, unknown> = {}) =>
+    counter.sell(fx.storeId, who, { idempotencyKey: key(), locationId: fx.main, lines: [{ productId: fx.rice, quantity: 1 }], payment: { method: "cash" }, ...extra } as never);
+
+  // Old drawer rule: Bahay Tindahan opening its drawer does not open Bogs and Lucy's.
+  must(await drawers.openSession(fx.storeId, fx.owner.userId, { openingFloatMinor: 50_000, locationId: fx.bt }));
+  const refused = await sell(fx.staff);
+  assert.equal(refused.ok, false, "another store's drawer is not this store's");
+  assert.match(why(refused), /cash drawer/);
+  const mine = must(await drawers.openSession(fx.storeId, fx.staff.userId, { openingFloatMinor: 0, locationId: fx.main }));
+  const a = must(await sell(fx.staff));
+  const orderA = await prisma.order.findFirstOrThrow({ where: { storeId: fx.storeId, orderNumber: a.orderNumber } });
+  assert.equal(orderA.registerSessionId, mine.sessionId, "the cash is in Bogs and Lucy's own drawer");
+  const bt = await drawers.currentSessionAt(fx.storeId, fx.bt);
+  assert.equal(bt?.live.cashSalesMinor, 0, "and not in Bahay Tindahan's");
+  assert.equal(bt?.live.expectedMinor, 50_000);
+
+  // Open day is turned on at Bogs and Lucy in the middle of the day, then the day is opened.
+  await prisma.warehouse.update({ where: { id: fx.main }, data: { dayOpenClose: true } });
+  await new Promise((r) => setTimeout(r, 20));
+  const st = must(await day.open(fx.storeId, fx.staff, { openingFloatMinor: 100_000 }));
+  assert.ok(st.open, "the day opened although the old drawer was still open");
+  const old = await prisma.registerSession.findUniqueOrThrow({ where: { id: mine.sessionId } });
+  assert.equal(old.status, "CLOSED", "Open day ends the drawer opened under the old rule");
+  must(await sell(fx.staff));
+  const x = must(await day.xread(fx.storeId, fx.staff, {}));
+  assert.equal(x.sales.count, 2, "the day's sales still hold both");
+  assert.deepEqual(x.beforeOpen, { count: 1, totalMinor: 130_000, cashMinor: 130_000 });
+  assert.equal(x.cash.shouldBeMinor, 230_000, "change fund + the cash taken since Open day");
+  assert.equal(x.receipts.count, 2);
+
+  const z = must(await day.close(fx.storeId, fx.staff, { cashCountedMinor: 230_000, gcashCountedMinor: 0, signatures: SIG }));
+  assert.equal(z.cash.differenceMinor, 0);
+
+  // After the close: a sale dated two minutes ago is kept, and the owner sees it in For your approval.
+  const soldAt = new Date(Date.now() - 120_000);
+  if (manilaDate(soldAt) === manilaDate(new Date())) {
+    const late = must(await sell(fx.staff, { soldAt: soldAt.toISOString() }));
+    const asks = await prisma.approvalRequest.findMany({ where: { storeId: fx.storeId, kind: "AFTER_CLOSE" } });
+    assert.equal(asks.length, 1);
+    assert.equal(asks[0]!.status, "PENDING");
+    assert.equal(asks[0]!.locationId, fx.main);
+    assert.match(asks[0]!.summary, new RegExp(`After close: sale ${late.orderNumber}`));
+    assert.deepEqual(asks[0]!.approverRoles, ["OWNER"]);
+    // The owner's own late sale needs no approval from the owner.
+    must(await sell(fx.owner, { soldAt: soldAt.toISOString() }));
+    assert.equal(await prisma.approvalRequest.count({ where: { storeId: fx.storeId, kind: "AFTER_CLOSE" } }), 1);
+    // A sale made now is still refused: the day is closed.
+    assert.equal((await sell(fx.staff)).ok, false);
+  }
+});

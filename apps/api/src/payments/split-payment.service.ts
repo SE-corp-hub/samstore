@@ -172,7 +172,7 @@ export class SplitPaymentService {
 
     const order = await prisma.order.findFirst({
       where: { id: orderId, storeId },
-      select: { id: true, orderNumber: true, totalMinor: true, status: true, storeCustomerId: true, customerName: true },
+      select: { id: true, orderNumber: true, totalMinor: true, status: true, storeCustomerId: true, customerName: true, sellingLocationId: true },
     });
     if (!order) return { ok: false, error: { type: "not_found", message: "Order not found" } };
     if (order.status === "CANCELLED") {
@@ -194,7 +194,7 @@ export class SplitPaymentService {
 
     // Every tender taken during an open shift belongs to that shift's report (cash
     // counts toward the drawer, the rest is listed as non-cash takings).
-    const registerSessionId = await this.registers.attachOpenSession(storeId);
+    const registerSessionId = await this.registers.attachOpenSession(storeId, order.sellingLocationId);
 
     try {
       await prisma.$transaction(async (tx) => {

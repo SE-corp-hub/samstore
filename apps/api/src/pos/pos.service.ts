@@ -286,7 +286,7 @@ export class PosService {
     }
     const at = await this.registers.sessionAt(storeId, locationId);
     if (at) return { ok: true, value: at };
-    if ((await switchesAt(prisma, storeId, locationId)).requireOpenShift) return { ok: false, error: { type: "conflict", message: "No cash drawer is open here — open the drawer before taking cash" } };
+    if ((await switchesAt(prisma, storeId, locationId)).requireOpenShift) return { ok: false, error: { type: "conflict", message: "No cash drawer is open at this store. Open it on POS first (choose Cash there), then take the cash." } };
     return { ok: true, value: null };
   }
 

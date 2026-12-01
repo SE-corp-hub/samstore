@@ -37,6 +37,7 @@ const KIND_LABEL: Record<string, string> = {
   REFUND: "Customer return",
   COUNT: "Count",
   EXPENSE: "Expense from the drawer",
+  AFTER_CLOSE: "Sale sent after closing",
 };
 // The same store colours as Orders (stores first, then the bodega), and the name is always written.
 const STORE_TONES = ["store-tone-1", "store-tone-2", "store-tone-3", "store-tone-4", "store-tone-5"];
