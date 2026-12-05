@@ -187,6 +187,8 @@ export function pickWriter(chars: CharInfo[]): number {
 export function btErrorText(e: unknown): string {
   const name = e instanceof Error ? e.name : "";
   const msg = e instanceof Error ? e.message : String(e);
+  if (name === "FirstPrint") return "This phone has not used the printer yet. Turn the printer on and keep it close, then tap Connect printer and choose it in the list. You only do this once on each phone.";
+  if (name === "NoBluetoothBrowser") return "This browser cannot print to a Bluetooth printer. Open the app in Chrome on an Android phone or tablet (not inside Facebook or Messenger, and not Samsung Internet, Huawei Browser or Firefox), then print again.";
   if (name === "NeedsTapError" || /gesture/i.test(msg)) return "The printer is not connected yet. Tap Connect printer.";
   if (name === "NotFoundError" && (/cancel/i.test(msg) || !msg)) return "No printer was chosen";
   // Chrome found the printer but none of its print channels is one this app may use.

@@ -98,3 +98,9 @@ test("the print modes reach the printer and are reset at the end", () => {
   assert.ok(modes.includes(0x38) && modes.includes(0x18) && modes.includes(0x08));
   assert.equal(modes[modes.length - 1], 0x00);
 });
+
+test("a new phone and a browser without Bluetooth get plain words", () => {
+  const err = (name: string) => Object.assign(new Error("x"), { name });
+  assert.match(btErrorText(err("FirstPrint")), /Connect printer/);
+  assert.match(btErrorText(err("NoBluetoothBrowser")), /Chrome/);
+});

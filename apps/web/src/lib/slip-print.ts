@@ -3,9 +3,9 @@
 // The HTML builder is pure so its escaping and layout are unit-tested.
 
 import { placeIdentity } from "./store-identity";
-import { getPrinterSettings, receiptName } from "./printer-settings";
+import { getPrinterSettings, hasPrinterSettings, receiptName, savePrinterSettings } from "./printer-settings";
 import { savedCopy } from "./offlineCache";
-import { printViaBluetooth } from "./bt-print";
+import { bluetoothSupported, printViaBluetooth } from "./bt-print";
 import { showPrinterPrompt } from "./print-prompt";
 
 /** `strong` = the one line read first (the TOTAL): printed in tall letters. */
@@ -112,7 +112,29 @@ export function printSlip(s: Slip): void {
     printViaBluetooth(slip, slip.widthMm ?? 58).catch((e) => { keepPending(slip); prompt(slip, e); });
     return;
   }
+  if (!s.a4 && firstPrintOnTouch()) { firstPrint(s); return; }
   browserPrint(s);
+}
+
+/**
+ * A phone or tablet where the printer was never set up. Printer settings live on each device, so a new phone
+ * starts with Bluetooth printing off and used to open Android's print window, which has no receipt printer in it.
+ */
+function firstPrintOnTouch(): boolean {
+  try { return !hasPrinterSettings() && window.matchMedia("(pointer: coarse)").matches; } catch { return false; }
+}
+
+/** First print on a new phone: offer Connect printer right there, and remember the answer on this phone. */
+function firstPrint(slip: Slip): void {
+  const cfg = getPrinterSettings();
+  const can = bluetoothSupported();
+  showPrinterPrompt(Object.assign(new Error("first print"), { name: can ? "FirstPrint" : "NoBluetoothBrowser" }), {
+    // It printed: from now on this phone prints straight to the printer, right after each sale, like the tablet.
+    print: async () => { await printViaBluetooth(slip, slip.widthMm ?? 58); savePrinterSettings({ ...cfg, bluetooth: true, autoPrint: true }); },
+    // Chosen on purpose: keep using the print window on this phone and do not ask again.
+    printWindow: () => { if (can) savePrinterSettings(cfg); browserPrint(slip); },
+    dismiss: () => {},
+  }, { title: can ? "Set up the printer on this phone" : "This browser cannot use the printer", connect: can });
 }
 
 /** The store's registered name from the copy of Settings kept on this tablet, so it prints offline too. */
