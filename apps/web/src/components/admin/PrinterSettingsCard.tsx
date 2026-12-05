@@ -5,7 +5,7 @@
 // Kept on the phone (each phone has its own printer). A test print shows exactly what a receipt looks like.
 
 import { useEffect, useState } from "react";
-import { cleanPrinterSettings, DEFAULT_PRINTER, getPrinterSettings, PLACEHOLDER_NAME, receiptName, savePrinterSettings, type PrinterSettings } from "../../lib/printer-settings";
+import { cleanPrinterSettings, DEFAULT_PRINTER, getPrinterSettings, markPrintWayChosen, PLACEHOLDER_NAME, receiptName, savePrinterSettings, type PrinterSettings } from "../../lib/printer-settings";
 import { printSlip, registeredStoreName } from "../../lib/slip-print";
 import { cachedGet } from "../../lib/offlineCache";
 import { toast } from "../../lib/toast";
@@ -54,14 +54,14 @@ export default function PrinterSettingsCard({ storeName }: { storeName?: string 
         </div>
         <div className="border rounded p-2 mb-3">
           <div className="form-check form-switch mb-2">
-            <input className="form-check-input" type="checkbox" id="pr-bt" checked={p.bluetooth} disabled={!btOk} onChange={(e) => set({ bluetooth: e.target.checked })} />
+            <input className="form-check-input" type="checkbox" id="pr-bt" checked={p.bluetooth} disabled={!btOk} onChange={(e) => { markPrintWayChosen(); set({ bluetooth: e.target.checked }); }} />
             <label className="form-check-label" htmlFor="pr-bt">Print straight to my Bluetooth printer (no print window)</label>
           </div>
           {!btOk && <div className="small text-danger">This browser cannot print straight to Bluetooth. Use Chrome.</div>}
           {btOk && (
             <div className="d-flex flex-wrap align-items-center gap-2">
               <button type="button" className="btn btn-outline-dark" onClick={async () => {
-                try { const name = await connectPrinter(); setBtName(name); toast(`Connected: ${name}`); set({ bluetooth: true }); }
+                try { const name = await connectPrinter(); setBtName(name); toast(`Connected: ${name}`); markPrintWayChosen(); set({ bluetooth: true }); }
                 catch (e) { toast(`Could not connect: ${btErrorText(e)}`, "danger"); }
               }}><i className="bi bi-bluetooth me-1"></i>Connect printer</button>
               <span className="small text-muted">{btName ? `Connected: ${btName}` : "Not connected yet. Turn the printer on and press Connect."}</span>

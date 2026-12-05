@@ -36,9 +36,16 @@ export function getPrinterSettings(): PrinterSettings {
   try { return cleanPrinterSettings(JSON.parse(window.localStorage.getItem(KEY) ?? "null")); } catch { return DEFAULT_PRINTER; }
 }
 
-/** false on a phone or tablet where the printer was never set up (a new device): nothing is saved yet. */
-export function hasPrinterSettings(): boolean {
-  try { return window.localStorage.getItem(KEY) !== null; } catch { return true; }
+// Changing the paper width or the receipt text also saves "bluetooth: false", so the saved settings cannot say
+// whether the person ever chose how this device prints. This mark can: it is set when they connect a printer,
+// flip the Bluetooth switch, or pick the print window in the first-print box.
+const CHOSEN = "samstore-printer-chosen";
+/** false on a phone or tablet where nobody has chosen Bluetooth or the print window yet (a new device). */
+export function printWayChosen(): boolean {
+  try { return window.localStorage.getItem(CHOSEN) !== null; } catch { return true; }
+}
+export function markPrintWayChosen(): void {
+  try { window.localStorage.setItem(CHOSEN, "1"); } catch { /* asked again next time */ }
 }
 
 export function savePrinterSettings(p: PrinterSettings): void {
