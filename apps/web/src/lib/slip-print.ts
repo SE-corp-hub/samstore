@@ -3,10 +3,10 @@
 // The HTML builder is pure so its escaping and layout are unit-tested.
 
 import { placeIdentity } from "./store-identity";
-import { getPrinterSettings, hasPrinterSettings, receiptName, savePrinterSettings } from "./printer-settings";
+import { getPrinterSettings, markPrintWayChosen, printWayChosen, receiptName, savePrinterSettings } from "./printer-settings";
 import { savedCopy } from "./offlineCache";
 import { bluetoothSupported, printViaBluetooth } from "./bt-print";
-import { showPrinterPrompt } from "./print-prompt";
+import { showPrinterPrompt, type PromptLook } from "./print-prompt";
 
 /** `strong` = the one line read first (the TOTAL): printed in tall letters. */
 export interface SlipLine { label: string; value: string; strong?: boolean }
@@ -106,35 +106,35 @@ export function printSlip(s: Slip): void {
     footer: place?.receiptFooter || cfg.footer || s.footer, copies: s.copies ?? cfg.copies,
   };
   if (cfg.bluetooth && !s.a4) {
-    // Straight to the Bluetooth printer. If that fails, fall back to the normal print window so a receipt is never lost.
+    // Straight to the Bluetooth printer. Whatever stops it (not connected, Bluetooth off, printer off),
+    // the receipt is kept and a box offers Connect printer, so a receipt is never lost.
     const slip = s;
-    // Whatever stops it (not connected, Bluetooth off, printer off), the receipt is kept and a box offers Connect printer.
-    printViaBluetooth(slip, slip.widthMm ?? 58).catch((e) => { keepPending(slip); prompt(slip, e); });
+    printViaBluetooth(slip, slip.widthMm ?? 58).catch((e) => { keepPending(slip); prompt(e); });
     return;
   }
-  if (!s.a4 && firstPrintOnTouch()) { firstPrint(s); return; }
+  if (!s.a4 && firstPrintOnTouch(cfg.bluetooth)) { firstPrint(s); return; }
   browserPrint(s);
 }
 
 /**
- * A phone or tablet where the printer was never set up. Printer settings live on each device, so a new phone
+ * A phone or tablet where nobody has chosen how to print yet. Printer settings live on each device, so a new phone
  * starts with Bluetooth printing off and used to open Android's print window, which has no receipt printer in it.
  */
-function firstPrintOnTouch(): boolean {
-  try { return !hasPrinterSettings() && window.matchMedia("(pointer: coarse)").matches; } catch { return false; }
+function firstPrintOnTouch(bluetooth: boolean): boolean {
+  try { return !bluetooth && !printWayChosen() && window.matchMedia("(pointer: coarse)").matches; } catch { return false; }
 }
 
 /** First print on a new phone: offer Connect printer right there, and remember the answer on this phone. */
 function firstPrint(slip: Slip): void {
-  const cfg = getPrinterSettings();
   const can = bluetoothSupported();
-  showPrinterPrompt(Object.assign(new Error("first print"), { name: can ? "FirstPrint" : "NoBluetoothBrowser" }), {
+  keepPending(slip);
+  prompt(Object.assign(new Error("first print"), { name: can ? "FirstPrint" : "NoBluetoothBrowser" }), {
+    look: { title: can ? "Set up the printer on this phone" : "This browser cannot use the printer", connect: can },
     // It printed: from now on this phone prints straight to the printer, right after each sale, like the tablet.
-    print: async () => { await printViaBluetooth(slip, slip.widthMm ?? 58); savePrinterSettings({ ...cfg, bluetooth: true, autoPrint: true }); },
+    printed: () => { savePrinterSettings({ ...getPrinterSettings(), bluetooth: true, autoPrint: true }); markPrintWayChosen(); },
     // Chosen on purpose: keep using the print window on this phone and do not ask again.
-    printWindow: () => { if (can) savePrinterSettings(cfg); browserPrint(slip); },
-    dismiss: () => {},
-  }, { title: can ? "Set up the printer on this phone" : "This browser cannot use the printer", connect: can });
+    windowChosen: () => { if (can) markPrintWayChosen(); },
+  });
 }
 
 /** The store's registered name from the copy of Settings kept on this tablet, so it prints offline too. */
@@ -142,31 +142,62 @@ export function registeredStoreName(): string | null {
   return savedCopy<{ name?: string }>("/admin/settings")?.name?.trim() || null;
 }
 
-// A receipt that could not reach the printer is kept on this device until it prints or the person closes
-// the box, so it survives closing the app (the fix for a dead Bluetooth link on the tablet).
+// Receipts that could not reach the printer are kept on this device until they print or the person closes
+// the box, so they survive closing the app (the fix for a dead Bluetooth link on the tablet). A list, oldest
+// first: a second receipt that fails while the first still waits must not push the first one out.
 const PENDING = "samstore-pending-receipt";
 const KEEP_MS = 12 * 60 * 60 * 1000;
+const KEEP_MAX = 5;
+interface Kept { at: number; slip: Slip }
+let memory: Kept[] | null = null; // used when this browser will not store anything
+
+/** What is still waiting, oldest first. Reads the old single-receipt form too; drops anything too old. */
+export function pendingFrom(raw: unknown, now: number): Kept[] {
+  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  return (list as Partial<Kept>[]).filter((k): k is Kept => !!k && !!k.slip && typeof k.at === "number" && now - k.at <= KEEP_MS).slice(-KEEP_MAX);
+}
+function readPending(): Kept[] {
+  if (memory) return memory;
+  try { return pendingFrom(JSON.parse(window.localStorage.getItem(PENDING) ?? "null"), Date.now()); } catch { return []; }
+}
+function writePending(list: Kept[]): void {
+  try {
+    if (list.length) window.localStorage.setItem(PENDING, JSON.stringify(list)); else window.localStorage.removeItem(PENDING);
+    memory = null;
+  } catch { memory = list.length ? list : null; }
+}
 function keepPending(slip: Slip): void {
-  try { window.localStorage.setItem(PENDING, JSON.stringify({ at: Date.now(), slip })); } catch { /* only kept for this session */ }
+  const list = readPending();
+  const same = JSON.stringify(slip);
+  // Tapping Print again on the same receipt while it waits must not print it twice later.
+  if (list.some((k) => JSON.stringify(k.slip) === same)) return;
+  writePending([...list, { at: Date.now(), slip }].slice(-KEEP_MAX));
 }
-function dropPending(): void {
-  try { window.localStorage.removeItem(PENDING); } catch { /* nothing kept */ }
-}
-function prompt(slip: Slip, e: unknown): void {
+function dropPending(): void { writePending([]); }
+
+interface PromptExtra { look?: PromptLook; printed?: () => void; windowChosen?: () => void }
+function prompt(e: unknown, extra: PromptExtra = {}): void {
+  const waiting = readPending().length;
   showPrinterPrompt(e, {
-    print: async () => { await printViaBluetooth(slip, slip.widthMm ?? 58); dropPending(); },
-    printWindow: () => { dropPending(); browserPrint(slip); },
+    // Every waiting receipt, oldest first; each one leaves the list only after it printed.
+    print: async () => {
+      for (let k = readPending()[0]; k; k = readPending()[0]) {
+        await printViaBluetooth(k.slip, k.slip.widthMm ?? 58);
+        writePending(readPending().slice(1));
+      }
+      extra.printed?.();
+    },
+    // The print window shows one receipt at a time: the newest one.
+    printWindow: () => { const last = readPending().at(-1); dropPending(); extra.windowChosen?.(); if (last) browserPrint(last.slip); },
     dismiss: dropPending,
-  });
+  }, { ...extra.look, ...(waiting > 1 ? { note: `${waiting} receipts are waiting. They print one after the other.` } : {}) });
 }
 
-/** When the app opens: offer the receipt that did not print before the app was closed. */
+/** When the app opens: offer the receipts that did not print before the app was closed. */
 export function resumePendingReceipt(): void {
   if (typeof window === "undefined") return;
-  let kept: { at?: number; slip?: Slip } | null = null;
-  try { kept = JSON.parse(window.localStorage.getItem(PENDING) ?? "null") as { at?: number; slip?: Slip } | null; } catch { kept = null; }
-  if (!kept?.slip || !kept.at || Date.now() - kept.at > KEEP_MS || !getPrinterSettings().bluetooth) { dropPending(); return; }
-  prompt(kept.slip, Object.assign(new Error("Receipt not printed yet"), { name: "PendingReceipt" }));
+  if (!readPending().length || !getPrinterSettings().bluetooth) { dropPending(); return; }
+  prompt(Object.assign(new Error("Receipt not printed yet"), { name: "PendingReceipt" }));
 }
 
 function browserPrint(s: Slip): void {

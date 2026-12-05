@@ -24,7 +24,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: s
 };
 
 /** `title`: other words on top (first time on a phone). `connect: false`: this browser has no Bluetooth, so no Connect button. */
-export interface PromptLook { title?: string; connect?: boolean }
+export interface PromptLook { title?: string; connect?: boolean; note?: string }
 
 export function showPrinterPrompt(error: unknown, act: PromptActions, look: PromptLook = {}): void {
   if (typeof window === "undefined") return;
@@ -63,7 +63,8 @@ export function showPrinterPrompt(error: unknown, act: PromptActions, look: Prom
   const canConnect = look.connect !== false;
   if (!canConnect) windowBtn.className = "btn btn-outline-dark btn-lg";
   buttons.append(...(canConnect ? [connect] : []), ...(canConnect && printerPickedBefore() ? [again] : []), windowBtn, cancel);
-  body.append(title, msg, buttons);
+  // More than one receipt is waiting: say so, so nobody thinks the earlier one is lost.
+  body.append(title, msg, ...(look.note ? [el("p", "mb-3 fw-semibold", look.note)] : []), buttons);
   content.append(body);
   dialog.append(content);
   modal.append(dialog);
