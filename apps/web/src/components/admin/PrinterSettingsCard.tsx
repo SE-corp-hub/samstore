@@ -103,7 +103,9 @@ export default function PrinterSettingsCard({ storeName }: { storeName?: string 
           totals: [{ label: "TOTAL", value: "₱1,650.00" }], footer: "Salamat po!",
         })}><i className="bi bi-printer me-1"></i>Test print</button>
         <div className="small text-muted mt-3">
-          <strong>How to connect:</strong> pair the Bluetooth (or plug in the USB) receipt printer in this phone's settings first. Press Test print, then choose the printer in the print window
+          <strong>How to connect a Bluetooth printer:</strong> open the app in Chrome, turn the printer on, tap Connect printer above and choose it in the list. You do this once on each phone or tablet.
+          If Chrome asks to use "Nearby devices" or "Location", tap Allow.{" "}
+          <strong>Other printers:</strong> pair the Bluetooth (or plug in the USB) receipt printer in this phone's settings first. Press Test print, then choose the printer in the print window
           (or "Save as PDF" if you have none). If the phone does not list your printer, install the printer's own print service app (many 58 mm printers come with one) and pick it there.
           These settings are saved on this phone only.
         </div>

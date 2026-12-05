@@ -36,6 +36,11 @@ export function getPrinterSettings(): PrinterSettings {
   try { return cleanPrinterSettings(JSON.parse(window.localStorage.getItem(KEY) ?? "null")); } catch { return DEFAULT_PRINTER; }
 }
 
+/** false on a phone or tablet where the printer was never set up (a new device): nothing is saved yet. */
+export function hasPrinterSettings(): boolean {
+  try { return window.localStorage.getItem(KEY) !== null; } catch { return true; }
+}
+
 export function savePrinterSettings(p: PrinterSettings): void {
   try { window.localStorage.setItem(KEY, JSON.stringify(cleanPrinterSettings(p))); } catch { /* the setting just will not be remembered */ }
 }

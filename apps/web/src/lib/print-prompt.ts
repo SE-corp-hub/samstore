@@ -23,7 +23,10 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: s
   return n;
 };
 
-export function showPrinterPrompt(error: unknown, act: PromptActions): void {
+/** `title`: other words on top (first time on a phone). `connect: false`: this browser has no Bluetooth, so no Connect button. */
+export interface PromptLook { title?: string; connect?: boolean }
+
+export function showPrinterPrompt(error: unknown, act: PromptActions, look: PromptLook = {}): void {
   if (typeof window === "undefined") return;
   open?.close(); // one box at a time; the newest receipt wins
 
@@ -35,14 +38,14 @@ export function showPrinterPrompt(error: unknown, act: PromptActions): void {
   const dialog = el("div", "modal-dialog modal-dialog-centered");
   const content = el("div", "modal-content");
   const body = el("div", "modal-body");
-  const title = el("h2", "h5 mb-2", "Printer not connected");
+  const title = el("h2", "h5 mb-2", look.title ?? "Printer not connected");
   title.id = "printer-prompt-title";
   const msg = el("p", "mb-3");
   msg.setAttribute("aria-live", "polite");
   const setMsg = (t: string, bad = true) => { msg.textContent = t; msg.className = `mb-3 ${bad ? "text-danger" : "text-success"}`; };
   // Chrome can tell when Bluetooth is switched off: say that plainly instead of the general reason.
   const explain = (e: unknown) => {
-    setMsg(btErrorText(e));
+    setMsg(btErrorText(e), !(e instanceof Error && e.name === "FirstPrint")); // first time on a phone is a step to do, not an error
     void bluetoothOn().then((on) => { if (on === false) setMsg("Bluetooth is off. Turn Bluetooth on, then tap Try again or Connect printer."); });
   };
   explain(error);
@@ -57,7 +60,9 @@ export function showPrinterPrompt(error: unknown, act: PromptActions): void {
   windowBtn.type = "button";
   const cancel = el("button", "btn btn-link", "Close (no receipt)");
   cancel.type = "button";
-  buttons.append(connect, ...(printerPickedBefore() ? [again] : []), windowBtn, cancel);
+  const canConnect = look.connect !== false;
+  if (!canConnect) windowBtn.className = "btn btn-outline-dark btn-lg";
+  buttons.append(...(canConnect ? [connect] : []), ...(canConnect && printerPickedBefore() ? [again] : []), windowBtn, cancel);
   body.append(title, msg, buttons);
   content.append(body);
   dialog.append(content);
@@ -90,5 +95,5 @@ export function showPrinterPrompt(error: unknown, act: PromptActions): void {
   again.addEventListener("click", () => { void run(async () => {}, "Connecting to the printer…"); });
   windowBtn.addEventListener("click", () => { close(); act.printWindow(); });
   cancel.addEventListener("click", () => { close(); act.dismiss(); });
-  connect.focus();
+  (canConnect ? connect : windowBtn).focus();
 }
