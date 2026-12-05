@@ -200,7 +200,7 @@ export function btErrorText(e: unknown): string {
   if (name === "PendingReceipt") return "This receipt was not printed yet. Tap Connect printer to print it now.";
   // On the tablet, after Bluetooth is turned off and on, Chrome keeps a dead link that only closing the app clears.
   if (name === "TimeoutError") return `The printer did not answer. Check that it is on and close by, then tap Connect printer and pick it again. If it still does not answer, close this app completely (swipe it away from recent apps) and open it again: this receipt is kept and offered again.${raw}`;
-  if (name === "NetworkError" || /gatt|connect/i.test(msg)) return `The printer did not answer. Check that Bluetooth is on, the printer is on and close by, and RawBT or another app is not using it.${raw}`;
+  if (name === "NetworkError" || /gatt|connect/i.test(msg)) return `The printer did not answer. Check that Bluetooth is on and the printer is on and close by. If another phone or tablet is printing on it, wait a few seconds, then tap Try again.${raw}`;
   return msg || "error";
 }
 
@@ -211,10 +211,14 @@ const timeout = <T>(p: Promise<T>, ms: number): Promise<T> => Promise.race([
   p, new Promise<never>((_, no) => setTimeout(() => no(Object.assign(new Error("No answer from the printer"), { name: "TimeoutError" })), ms)),
 ]);
 
-/** Android often fails the first Bluetooth connection, so try up to 3 times before giving up. */
+/**
+ * Android often fails the first Bluetooth connection, and a printer shared by two phones is busy for a few
+ * seconds while the other one prints. So try 4 times, waiting a little longer each time, before giving up.
+ */
+const RETRY_WAIT = [600, 1500, 3000];
 async function connectGatt(d: BtDevice): Promise<BtServer> {
   let last: unknown;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i <= RETRY_WAIT.length; i++) {
     // Clear any half-open link first: after Bluetooth is switched off and on, Chrome keeps a dead one
     // and a new connect on top of it never answers.
     if (!d.gatt!.connected) { try { d.gatt!.disconnect(); } catch { /* nothing to close */ } }
@@ -224,7 +228,7 @@ async function connectGatt(d: BtDevice): Promise<BtServer> {
       last = e;
       try { d.gatt!.disconnect(); } catch { /* already closed */ }
       if (e instanceof Error && e.name === "TimeoutError") break; // no answer at all: the link is dead, stop making staff wait
-      await sleep(600);
+      if (i < RETRY_WAIT.length) await sleep(RETRY_WAIT[i]!);
     }
   }
   throw last;
@@ -283,12 +287,13 @@ async function ready(): Promise<BtChar> {
   if (device) {
     try { writer = await findWriter(device); return writer; }
     catch (e) {
-      // This printer link is dead (for example Bluetooth was switched off and on while connected). Chrome keeps
-      // such a link until the app is closed, so ask Chrome to forget the printer: the next tap on Try again or
+      // No answer at all means the link is dead (for example Bluetooth was switched off and on while connected).
+      // Chrome keeps such a link until the app is closed, so ask Chrome to forget the printer: the next tap on
       // Connect printer then picks it fresh from Chrome's list with a clean, new link.
-      const dead = device;
-      device = null; writer = null;
-      if (e instanceof Error && e.name === "TimeoutError") await dead.forget?.().catch(() => {});
+      // A printer that is only switched off or busy is kept, so Try again (or the next sale) reaches it
+      // again without Chrome's list.
+      writer = null;
+      if (e instanceof Error && e.name === "TimeoutError") { const dead = device; device = null; await dead.forget?.().catch(() => {}); }
       throw e;
     }
   }
@@ -321,9 +326,21 @@ function idleLater(): void {
   idleTimer = setTimeout(() => { idleTimer = null; writer = null; try { device?.gatt?.disconnect(); } catch { /* already closed */ } }, 4000);
 }
 
-export async function printViaBluetooth(s: Slip, widthMm: 58 | 80): Promise<void> {
+// One receipt at a time. Two prints started together (a double tap, or a sale receipt right behind another slip)
+// used to send their pieces mixed together, which printed as garbage. Each one now waits for the one before it.
+let line: Promise<unknown> = Promise.resolve();
+export function printViaBluetooth(s: Slip, widthMm: 58 | 80): Promise<void> {
+  const run = line.then(() => sendSlip(s, widthMm));
+  line = run.catch(() => {});
+  return run;
+}
+
+async function sendSlip(s: Slip, widthMm: 58 | 80): Promise<void> {
   if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
   const ch = await ready();
+  // Picking the printer (the first print on a device) starts the "let go after 4 seconds" timer. Stop it here,
+  // or it lets go of the printer in the middle of a long receipt and the rest never prints.
+  if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
   const data = slipToEscPos(s, widthMm === 80 ? 48 : 32);
   try {
     for (let i = 0; i < data.length; i += 20) {

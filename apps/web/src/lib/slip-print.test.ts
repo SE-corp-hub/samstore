@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { safeImage, slipHtml } from "./slip-print.js";
+import { pendingFrom, safeImage, slipHtml } from "./slip-print.js";
 
 test("slip text is escaped and the paper width is applied", () => {
   const html = slipHtml({ storeName: "A & B <Rice>", title: "RESACK", rows: [{ name: "<img onerror=x>", qty: "25.000 kg" }], widthMm: 80 });
@@ -35,4 +35,15 @@ test("the HTML receipt shows the TOTAL large with a double line before cash and 
   const html = slipHtml({ storeName: "S", title: "SALES RECEIPT", rows: [{ name: "Dinorado", qty: "", detail: "1.785 kg x ₱52.00/kg", amount: "₱92.82" }], totals: [{ label: "TOTAL", value: "₱92.82", strong: true }, { label: "Change", value: "₱7.18" }] });
   assert.ok(html.includes('class="kv total"') && html.includes('hr class="double"'));
   assert.ok(html.includes("1.785 kg x ₱52.00/kg") && html.includes("1 item"));
+});
+
+test("receipts waiting for the printer: a list, the old single form still read, old ones dropped", () => {
+  const now = 1_000_000_000;
+  const slip = { storeName: "S", title: "T" };
+  assert.deepEqual(pendingFrom(null, now), []);
+  assert.equal(pendingFrom({ at: now - 1000, slip }, now).length, 1); // saved by the older app version
+  assert.equal(pendingFrom([{ at: now - 1000, slip }, { at: now - 500, slip }], now).length, 2);
+  assert.equal(pendingFrom([{ at: now - 13 * 60 * 60 * 1000, slip }, { at: now, slip }], now).length, 1);
+  assert.equal(pendingFrom(Array.from({ length: 9 }, () => ({ at: now, slip })), now).length, 5);
+  assert.deepEqual(pendingFrom([{ at: now }, "x", { slip }], now), []);
 });
