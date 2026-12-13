@@ -244,6 +244,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: "team", label: "Team", icon: "bi-people", hint: "Staff accounts, roles and PINs" },
       { id: "settings", label: "Settings", icon: "bi-gear", hint: "Store name, receipts, printer" },
       { id: "countersettings", label: "Counter & printer", icon: "bi-sliders", hint: "Cash drawer and printer here" },
+      // 2026-12-13: the inventory login's own PIN and this tablet's printer (no cash drawer, which is Counter & printer).
+      { id: "mypin", label: "My PIN and printer", icon: "bi-key", hint: "Your PIN, and the printer on this tablet" },
       { id: "storelock", label: "Store PIN lock", icon: "bi-shield-lock", hint: "Screens that ask for this store's PIN" },
       { id: "mystore", label: "This store", icon: "bi-shop", hint: "Open day and Z-read, drawer, receipt details" },
       { id: "whatican", label: "What I can do", icon: "bi-question-circle", hint: "What your login can change, and who to ask" },
@@ -325,7 +327,14 @@ export const TABS_BY_ROLE: Record<string, string[]> = {
   STAFF: ["pos", "preorders", "orders", "utang", "products", "inventory", "cash", "expenses", "customers", "countersettings", "moves", "returns", "resack", "drafts", "kargadors", "pasok", "utangrice", "bilangin", "whatican"],
   SALES_AGENT: ["agent", "overview", "orders", "customers", "reports"],
   DELIVERY: [],
+  // 2026-12-13 (owner's ask): the Inventory manager — stock work at ONE store, no selling, no money, no
+  // reports, no settings. Truck arrived, Adjust and Porters setup stay with the owner and managers. The
+  // server refuses the rest too (TENANT_ROLES.STOCK). Home is its own screen (InventoryHome).
+  INVENTORY: ["inventory", "pasok", "moves", "resack", "bilangin", "drafts", "mypin", "whatican"],
 };
+
+/** 2026-12-13: the stock-only login (one store, no money). */
+export const isInventoryLogin = (role: string) => role === "INVENTORY";
 
 /** A store owner is either the tenant role OWNER or the legacy global STORE_OWNER. */
 export const isOwnerRole = (role: string) => role === "OWNER" || role === "STORE_OWNER";
@@ -356,6 +365,7 @@ export function defaultTabFor(role: string): string {
   if (tabs.length === 0) return "orders";
   if (role === "SALES_AGENT") return "agent"; // Rice Ops M7: the agent's three-button screen
   if (role === "STAFF" && tabs.includes("pos")) return "pos"; // counter staff start where they sell
+  if (role === "INVENTORY") return "home"; // the inventory login starts on its stock Home
   if (tabs.includes("overview")) return "overview";
   return tabs[0] ?? "orders";
 }
@@ -400,7 +410,7 @@ export function isStoreLogin(role: string): boolean {
 
 /** A manager or counter login the owner has not given a store yet: the server lets it do no store work. */
 export function hasNoStoreYet(role: string): boolean {
-  return (role === "MANAGER" || role === "STAFF") && !homeLocation();
+  return (role === "MANAGER" || role === "STAFF" || role === "INVENTORY") && !homeLocation();
 }
 
 export function allowedTabs(role: string): string[] {
@@ -415,7 +425,7 @@ export function allowedTabs(role: string): string[] {
 
 /** Screens a login tied to one store can open (what a store's own PIN lock can lock). */
 export function storeLoginTabs(): string[] {
-  const all = new Set([...(TABS_BY_ROLE.STAFF ?? []), ...(TABS_BY_ROLE.MANAGER ?? []), ...(TABS_BY_ROLE.SALES_AGENT ?? []), "storeprices", "storelock", "mystore", "team"]);
+  const all = new Set([...(TABS_BY_ROLE.STAFF ?? []), ...(TABS_BY_ROLE.MANAGER ?? []), ...(TABS_BY_ROLE.SALES_AGENT ?? []), ...(TABS_BY_ROLE.INVENTORY ?? []), "storeprices", "storelock", "mystore", "team"]);
   return [...all].filter((t) => !WHOLE_BUSINESS_TABS.includes(t));
 }
 

@@ -113,7 +113,7 @@ export class TransferFlowController {
   /** POST /admin/moves — one-step move: { fromLocationId, toLocationId, productId, quantity, note? } */
   @Post("moves")
   async move(@Req() req: Req_, @Body() body: Record<string, unknown>, @Headers("x-store-id") h?: string) {
-    const { storeId, actor } = await this.ctx(req, h, TENANT_ROLES.ADMIN);
+    const { storeId, actor } = await this.ctx(req, h, TENANT_ROLES.STOCK);
     return unwrap(await this.flow.moveNow(storeId, actor, { fromLocationId: str(body?.fromLocationId), toLocationId: str(body?.toLocationId), productId: str(body?.productId), quantity: body?.quantity, note: str(body?.note) }));
   }
 
@@ -127,7 +127,7 @@ export class TransferFlowController {
   /** GET /admin/moves?locationId=&from=&to= — recent moves, or the moves between two times (ISO). */
   @Get("moves")
   async moves(@Req() req: Req_, @Query("locationId") locationId?: string, @Query("from") from?: string, @Query("to") to?: string, @Headers("x-store-id") h?: string) {
-    const { storeId, actor } = await this.ctx(req, h, TENANT_ROLES.ADMIN);
+    const { storeId, actor } = await this.ctx(req, h, TENANT_ROLES.STOCK);
     return { moves: await this.flow.recentMoves(storeId, actor, locationId, { from, to }) };
   }
 

@@ -16,10 +16,17 @@ export const TENANT_ROLES = {
   OWNER_MANAGER: ["OWNER", "MANAGER", "PLATFORM_ADMIN"],
   /** Delivery (courier) surface. */
   DELIVERY: ["DELIVERY", "PLATFORM_ADMIN"],
+  /**
+   * 2026-12-13: stock work — inventory, stock in, move stock, resack, counts, write-offs. The counter
+   * logins above plus the INVENTORY login (stock only, one store, no selling, no money).
+   */
+  STOCK: ["OWNER", "MANAGER", "STAFF", "INVENTORY", "PLATFORM_ADMIN"],
+  /** 2026-12-13: VIEW plus the inventory login — the login's own things (me, my PIN, locked screens) and stock history. */
+  VIEW_OR_STOCK: ["OWNER", "MANAGER", "STAFF", "SALES_AGENT", "INVENTORY", "PLATFORM_ADMIN"],
 } as const;
 
 /** Tenant (store) roles — the only legal `role` values in the matrix. PLATFORM_ADMIN is a bypass, never in rows. */
-export const TENANT_ROLES_FOR_MATRIX = Object.freeze(["OWNER", "MANAGER", "STAFF", "SALES_AGENT", "DELIVERY"] as const);
+export const TENANT_ROLES_FOR_MATRIX = Object.freeze(["OWNER", "MANAGER", "STAFF", "SALES_AGENT", "DELIVERY", "INVENTORY"] as const);
 
 /** Coarse capability-set keys — one per TENANT_ROLES entry. */
 export const PERMISSION_KEYS = Object.freeze(Object.keys(TENANT_ROLES)) as readonly (keyof typeof TENANT_ROLES)[];

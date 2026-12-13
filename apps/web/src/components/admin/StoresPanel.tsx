@@ -76,7 +76,7 @@ const STATUS_META: Record<StatusAction, { to: string; label: string; btn: string
   },
 };
 
-const MEMBER_ROLES = ["OWNER", "MANAGER", "STAFF", "SALES_AGENT", "DELIVERY"];
+const MEMBER_ROLES = ["OWNER", "MANAGER", "STAFF", "SALES_AGENT", "DELIVERY", "INVENTORY"];
 
 const memberBadge = (status: string) => (status === "ACTIVE" ? "text-bg-success" : "text-bg-secondary");
 

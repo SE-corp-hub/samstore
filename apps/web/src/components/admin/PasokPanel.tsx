@@ -235,7 +235,10 @@ export default function PasokPanel({ role }: { role?: string; onNavigate?: (tab:
           {!po && (
             <div className="d-flex flex-wrap gap-2 mb-3">
               <button type="button" className="btn btn-outline-secondary" onClick={() => setRows([...rows, { productId: "", amount: "", cost: "" }])}>+ One more</button>
-              <button type="button" className="btn btn-outline-success" onClick={() => setAdding(true)}>+ New item (not in the list)</button>
+              {/* 2026-12-13: a new item asks for its cost and selling price, so the stock-only login asks the owner or a manager to add it. */}
+              {role === "INVENTORY"
+                ? <p className="text-muted mb-0 align-self-center">Rice not in the list? Ask the owner or the store manager to add it first.</p>
+                : <button type="button" className="btn btn-outline-success" onClick={() => setAdding(true)}>+ New item (not in the list)</button>}
             </div>
           )}
           <div className="fw-semibold">Signature of the receiver</div>

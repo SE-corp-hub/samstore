@@ -25,8 +25,8 @@ export default function CountHome({ locationId, owner, onOpen, onChanged, onErro
   owner: boolean;
   /** The store being counted, for the "Close the store" card. */
   storeName: string;
-  /** Start (or continue) "Close the store": count everything, walk-in sales, cash. */
-  onCloseStore: () => void;
+  /** Start (or continue) "Close the store": count everything, walk-in sales, cash. Left out = no card (2026-12-13: the stock-only login). */
+  onCloseStore?: () => void;
   /** An unfinished "Close the store" count here. */
   closingOpen: { lines: number } | null;
   /** Open a count that was just started. */
@@ -80,13 +80,13 @@ export default function CountHome({ locationId, owner, onOpen, onChanged, onErro
   }
   return (
     <>
-      <section className="close-card" aria-labelledby="close-title" style={{ maxWidth: 640 }}>
+      {onCloseStore && <section className="close-card" aria-labelledby="close-title" style={{ maxWidth: 640 }}>
         <h2 id="close-title"><i className="bi bi-shop me-2" aria-hidden="true"></i>Close the store{storeName ? ` · ${storeName}` : ""}</h2>
         <p className="mb-2">{closingOpen ? "You started closing. Continue where you left off." : "At the end of the day: count all the rice, record what was sold to walk-ins, then count the cash."}</p>
         <button type="button" className="btn btn-primary btn-lg w-100" onClick={onCloseStore}>
           {closingOpen ? "Continue closing" : "Close the store"} <i className="bi bi-arrow-right ms-1" aria-hidden="true"></i>
         </button>
-      </section>
+      </section>}
       <div className="mb-3" style={{ maxWidth: 560 }}>
         <label className="form-label fw-semibold" htmlFor="count-search">Count one item</label>
         <input

@@ -43,10 +43,10 @@ export function registerRequiresPhone(): boolean {
   return process.env.IDENTITY_REQUIRE_PHONE === "true";
 }
 
-export const ALLOWED_ROLES = ["STORE_OWNER", "PLATFORM_ADMIN", "MANAGER", "STAFF", "SALES_AGENT"] as const;
+export const ALLOWED_ROLES = ["STORE_OWNER", "PLATFORM_ADMIN", "MANAGER", "STAFF", "SALES_AGENT", "INVENTORY"] as const;
 
 /** v6 B2 — roles a platform admin / owner may assign to a store member. */
-export const MANAGEABLE_STORE_ROLES = ["OWNER", "MANAGER", "STAFF", "SALES_AGENT", "DELIVERY"] as const;
+export const MANAGEABLE_STORE_ROLES = ["OWNER", "MANAGER", "STAFF", "SALES_AGENT", "DELIVERY", "INVENTORY"] as const;
 
 export type AuthUserSummary = { id: string; email: string | null; phone: string | null; name: string | null };
 

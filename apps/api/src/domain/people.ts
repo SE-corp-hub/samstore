@@ -35,7 +35,13 @@ export function pinLockSecondsLeft(lockedUntil: Date | null | undefined, now: Da
 export const ALL_LOCATION_ROLES = ["OWNER", "STORE_OWNER", "PLATFORM_ADMIN"] as const;
 
 /** Store logins that must have a home store to work at all (no home store = no store work). */
-export const STORE_BOUND_ROLES = ["MANAGER", "STAFF"] as const;
+export const STORE_BOUND_ROLES = ["MANAGER", "STAFF", "INVENTORY"] as const;
+
+/**
+ * 2026-12-13: the inventory login — stock work at its one store, and nothing about money: no selling,
+ * no cash, no prices or costs, no reports. The server answers it with no peso amounts at all.
+ */
+export const isInventoryRole = (role: string | null | undefined): boolean => role === "INVENTORY";
 
 /** Does this role see and work at every store? Only the owner (and the platform). */
 export const seesEveryStore = (role: string): boolean => (ALL_LOCATION_ROLES as readonly string[]).includes(role);

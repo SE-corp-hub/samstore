@@ -88,6 +88,7 @@ enum StoreRole {
   STAFF
   SALES_AGENT
   DELIVERY // P12: courier — sees OUT_FOR_DELIVERY orders only; no admin surfaces
+  INVENTORY // 2026-12-13: stock work at ONE store only (stock in, move, resack, count); no selling, no money
 }
 
 enum MembershipStatus {

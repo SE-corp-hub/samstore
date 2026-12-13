@@ -24,6 +24,9 @@ import { resumePendingReceipt } from "../../../lib/slip-print";
 import { useLang, LANG_WORDS } from "../../../lib/lang";
 import QueueBadge, { SyncBar } from "../../../components/admin/QueueBadge";
 import StaffHome from "../../../components/admin/StaffHome";
+import InventoryHome from "../../../components/admin/InventoryHome";
+import MyPin from "../../../components/admin/MyPin";
+import PrinterSettingsCard from "../../../components/admin/PrinterSettingsCard";
 import TextSizePicker from "../../../components/admin/TextSizePicker";
 import LockScreen from "../../../components/admin/LockScreen";
 import StoreLockSettings from "../../../components/admin/StoreLockSettings";
@@ -127,8 +130,19 @@ const STAFF_BAR: { id: string; label: string; icon: string; wideOnly?: boolean }
   { id: "moves", label: "Move", icon: "bi-arrow-left-right", wideOnly: true }, // on a narrow phone it stays in More
 ];
 
-/** Roles that get the bottom bar: the same six jobs for staff, manager and owner. */
-const BAR_ROLES = ["STAFF", "MANAGER", "OWNER", "STORE_OWNER"];
+/**
+ * 2026-12-13: the Inventory manager's bar — Home first, then its four stock jobs (five buttons in all, so
+ * each is wide and easy to hit at Extra large text). No selling, no credit, no orders.
+ */
+const INVENTORY_BAR: { id: string; label: string; icon: string; wideOnly?: boolean }[] = [
+  { id: "pasok", label: "Stock in", icon: "bi-box-arrow-in-down" },
+  { id: "moves", label: "Move", icon: "bi-arrow-left-right" },
+  { id: "resack", label: "Resack", icon: "bi-arrow-repeat" },
+  { id: "bilangin", label: "Count", icon: "bi-clipboard-check" },
+];
+
+/** Roles that get the bottom bar: the same six jobs for staff, manager and owner; the stock jobs for the inventory login. */
+const BAR_ROLES = ["STAFF", "MANAGER", "OWNER", "STORE_OWNER", "INVENTORY"];
 /** Menu ids that open the same screen as a bar button. */
 const BAR_ALIAS: Record<string, string> = { utangrice: "utang", agentorders: "orders" };
 
@@ -460,7 +474,17 @@ export default function AdminDashboard() {
 
   const renderTab = () => {
     switch (tab) {
-      case "home": return <StaffHome role={role} onNavigate={(id) => { userNavigated.current = true; setTab(id); }} labelFor={navLabel} isLocked={pinClosed} />;
+      case "home": return role === "INVENTORY"
+        ? <InventoryHome onNavigate={(id) => { userNavigated.current = true; setTab(id); }} isLocked={pinClosed} />
+        : <StaffHome role={role} onNavigate={(id) => { userNavigated.current = true; setTab(id); }} labelFor={navLabel} isLocked={pinClosed} />;
+      // 2026-12-13: the inventory login's PIN and this tablet's printer (Counter & printer also has the cash drawer).
+      case "mypin": return (
+        <div style={{ maxWidth: 640 }}>
+          <h1 className="h4 mb-3"><i className="bi bi-key me-2" aria-hidden="true"></i>My PIN and printer</h1>
+          <MyPin />
+          <div className="mt-3"><PrinterSettingsCard stockOnly /></div>
+        </div>
+      );
       case "overview": return <OverviewPanel onNavigate={setTab} storeName={active?.name} />;
       // One POS: the rice-ready counter screen.
       case "pos": return <PosPanel />;
@@ -651,7 +675,7 @@ export default function AdminDashboard() {
               const group = navGroupFor(id);
               const name = role === "DELIVERY" ? "Courier" : tab === "home" ? "Home" : n ? navLabel(n.id, n.label) : "Dashboard";
               const icon = role === "DELIVERY" ? "bi-truck" : tab === "home" ? "bi-grid-3x3-gap" : (n?.icon ?? "bi-speedometer2");
-              const hint = tab === "home" ? "Every screen, grouped by what it is for" : n?.hint;
+              const hint = tab === "home" ? (role === "INVENTORY" ? "Your stock work, one store" : "Every screen, grouped by what it is for") : n?.hint;
               return (
                 <div className={`screen-title ${enterClass} ${group ? `tone-${group.tone}` : "tone-setup"}`}>
                   <span className="screen-chip" aria-hidden="true"><i className={`bi ${icon}`}></i></span>
@@ -747,18 +771,34 @@ export default function AdminDashboard() {
         {BAR_ROLES.includes(role) && (() => {
           // The dark pill slides to the open button (motion.css). On a narrow phone the wide-only buttons
           // are hidden, so the pill gets its own count and place there.
-          const items = STAFF_BAR.filter((b) => allowed.includes(b.id));
+          const stockOnly = role === "INVENTORY";
+          const items = (stockOnly ? INVENTORY_BAR : STAFF_BAR).filter((b) => allowed.includes(b.id));
           const narrow = items.filter((b) => !b.wideOnly);
           const cur = BAR_ALIAS[tab] ?? tab;
           const at = items.findIndex((b) => b.id === cur);
           const atNarrow = narrow.findIndex((b) => b.id === cur);
           const more = at < 0;
+          // The inventory login's Home button comes first, so the pill counts one place further along.
+          const shift = stockOnly ? 1 : 0;
           const pill = {
-            "--bar-n": items.length + 1, "--bar-i": more ? items.length : at,
-            "--bar-n-narrow": narrow.length + 1, "--bar-i-narrow": atNarrow < 0 ? narrow.length : atNarrow,
+            "--bar-n": items.length + 1, "--bar-i": more ? (stockOnly ? 0 : items.length) : at + shift,
+            "--bar-n-narrow": narrow.length + 1, "--bar-i-narrow": atNarrow < 0 ? (stockOnly ? 0 : narrow.length) : atNarrow + shift,
           } as React.CSSProperties;
+          const homeButton = (
+            <button
+              key="home"
+              type="button"
+              className={`${more ? "active" : ""}${!more && atNarrow < 0 ? " active-narrow" : ""}`}
+              aria-current={more ? "page" : undefined}
+              onClick={() => { userNavigated.current = true; setTab("home"); setMobileNav(false); }}
+            >
+              <i className={`bi ${stockOnly ? "bi-house-door" : "bi-grid-3x3-gap"}`}></i>
+              <span>{stockOnly ? "Home" : "More"}</span>
+            </button>
+          );
           return (
           <nav className="staff-bar d-lg-none" aria-label="Main actions" style={pill}>
+            {stockOnly && homeButton}
             {items.map((b) => (
               <button
                 key={b.id}
@@ -771,15 +811,7 @@ export default function AdminDashboard() {
                 <span>{b.label}{pinClosed(b.id) && <i className="bi bi-lock-fill ms-1 bar-lock" role="img" aria-label="Needs the lock PIN"></i>}</span>
               </button>
             ))}
-            <button
-              type="button"
-              className={`${more ? "active" : ""}${!more && atNarrow < 0 ? " active-narrow" : ""}`}
-              aria-current={more ? "page" : undefined}
-              onClick={() => { userNavigated.current = true; setTab("home"); setMobileNav(false); }}
-            >
-              <i className="bi bi-grid-3x3-gap"></i>
-              <span>More</span>
-            </button>
+            {!stockOnly && homeButton}
           </nav>
           );
         })()}

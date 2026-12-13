@@ -23,9 +23,9 @@ interface Member {
 }
 interface StoreRow2 { id: string; name: string; slug: string }
 
-const INVITABLE = ["MANAGER", "STAFF", "SALES_AGENT", "DELIVERY"];
+const INVITABLE = ["MANAGER", "STAFF", "SALES_AGENT", "DELIVERY", "INVENTORY"];
 // Roles a platform admin can assign to any store user (POST /admin/users + role change).
-const ALL_MANAGEABLE = ["OWNER", "MANAGER", "STAFF", "SALES_AGENT", "DELIVERY"];
+const ALL_MANAGEABLE = ["OWNER", "MANAGER", "STAFF", "SALES_AGENT", "DELIVERY", "INVENTORY"];
 
 const apiError = (d: unknown, fb: string) =>
   (d && typeof d === "object" && (d as any).message) || (Array.isArray((d as any)?.errors) ? (d as any).errors.join(", ") : fb);
@@ -277,7 +277,7 @@ export default function UserAccessPanel() {
                   </tr>
                 </thead>
                 <tbody>
-                  {["OWNER", "MANAGER", "STAFF", "SALES_AGENT", "DELIVERY"].map((r) => (
+                  {ALL_MANAGEABLE.map((r) => (
                     <tr key={r}>
                       <td className="small">{r}</td>
                       {matrixKeys.map((k) => {

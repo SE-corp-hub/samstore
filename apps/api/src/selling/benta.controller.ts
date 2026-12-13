@@ -52,10 +52,11 @@ export class BentaController {
   private readonly customerPrices = new CustomerPriceService();
   private readonly trucks = new TruckService();
 
-  private async ctx(req: Req_, headerStoreId: string | undefined) {
+  /** `roles`: who may call it; ADMIN (the counter logins) unless the route is stock work (STOCK adds the inventory login). */
+  private async ctx(req: Req_, headerStoreId: string | undefined, roles: readonly string[] = TENANT_ROLES.ADMIN) {
     const user = req.user;
     requireUser(user);
-    const { storeId, role } = await resolveTenant(user, headerStoreId, TENANT_ROLES.ADMIN);
+    const { storeId, role } = await resolveTenant(user, headerStoreId, roles);
     return { storeId, actor: await loadActor(storeId, user.sub, role) };
   }
 
@@ -87,7 +88,7 @@ export class BentaController {
   /** GET /admin/benta/catalog?locationId= — products with this location's price and stock everywhere, most-sold first. */
   @Get("benta/catalog")
   async catalog(@Req() req: Req_, @Query("locationId") locationId?: string, @Headers("x-store-id") h?: string) {
-    const { storeId, actor } = await this.ctx(req, h);
+    const { storeId, actor } = await this.ctx(req, h, TENANT_ROLES.STOCK);
     return unwrap(await this.benta.catalog(storeId, actor, locationId));
   }
 
@@ -141,7 +142,7 @@ export class BentaController {
   /** POST /admin/stock-in — Manual na pasok: { locationId?, supplierName?, note?, purchaseOrderId? (cost then comes from the order), lines:[{productId, quantity, unitCostMinor?}], signatures } */
   @Post("stock-in")
   async stockIn(@Req() req: Req_, @Body() body: Record<string, unknown>, @Headers("x-store-id") h?: string) {
-    const { storeId, actor } = await this.ctx(req, h);
+    const { storeId, actor } = await this.ctx(req, h, TENANT_ROLES.STOCK);
     const raw: unknown = body?.lines;
     if (!Array.isArray(raw)) badRequest("lines must be a list");
     const lines = (raw as unknown[]).map((l) => { const x = obj(l) ?? {}; return { productId: str(x.productId), quantity: x.quantity, unitCostMinor: x.unitCostMinor }; });
@@ -179,7 +180,7 @@ export class BentaController {
   /** GET /admin/stock-in?locationId= — recent manual stock-ins at a location (for the receipt button). */
   @Get("stock-in")
   async stockInList(@Req() req: Req_, @Query("locationId") locationId?: string, @Headers("x-store-id") h?: string) {
-    const { storeId, actor } = await this.ctx(req, h);
+    const { storeId, actor } = await this.ctx(req, h, TENANT_ROLES.STOCK);
     return unwrap(await this.benta.stockInList(storeId, actor, locationId));
   }
 
