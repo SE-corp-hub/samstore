@@ -35,10 +35,11 @@ const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object"
 export class PurchaseOrderController {
   private readonly orders = new PurchaseOrderService();
 
+  /** The open-order list for Stock in: the counter logins and the inventory login (stock work), own store only, no costs. */
   private async counter(req: Req_, h: string | undefined) {
     const user = req.user;
     requireUser(user);
-    const { storeId, role } = await resolveTenant(user, h, TENANT_ROLES.ADMIN);
+    const { storeId, role } = await resolveTenant(user, h, TENANT_ROLES.STOCK);
     return { storeId, role, userId: user.sub };
   }
   private async owner(req: Req_, h: string | undefined) {

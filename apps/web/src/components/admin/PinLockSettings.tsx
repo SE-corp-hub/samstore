@@ -27,7 +27,7 @@ export function lockSummary(lock: FeatureLock | null): string {
 /** Screens each list can lock: what that kind of sign-in can open at all. */
 const SCREENS: Record<Who, Set<string>> = {
   owner: new Set(allowedTabs("OWNER")),
-  staff: new Set([...allowedTabs("MANAGER"), ...allowedTabs("STAFF"), ...allowedTabs("SALES_AGENT")]),
+  staff: new Set([...allowedTabs("MANAGER"), ...allowedTabs("STAFF"), ...allowedTabs("SALES_AGENT"), ...allowedTabs("INVENTORY")]),
 };
 
 const digits = (v: string) => v.replace(/\D/g, "").slice(0, 4);

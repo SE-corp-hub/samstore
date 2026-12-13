@@ -18,7 +18,7 @@ const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-
 
 interface Since { from: { docNumber: string; countedQty: number; countedAt: string } | null; buckets: Record<string, number>; ledgerShouldBe: number }
 interface RLine {
-  productId: string; name: string; loose: boolean; countedQty: number; expectedQty: number; firstCountedQty: number | null; varianceQty: number; varianceValueMinor: number; explainedQty: number;
+  productId: string; name: string; loose: boolean; countedQty: number; expectedQty: number; firstCountedQty: number | null; varianceQty: number; varianceValueMinor?: number; explainedQty: number;
   reason: string | null; reasonLabel: string | null; note: string | null; countedBy: string | null; since: Since | null; soldToWalkIns?: boolean;
 }
 interface Weight { variety: string; countedKg: number; systemKg: number; diffKg: number; complete: boolean; parts: { name: string; countedKg: number; systemKg: number }[] }
@@ -26,7 +26,7 @@ interface Resack { docNumber: string; at: string; status: string; from: string; 
 interface Charge { totalMinor: number; entries: { docNumber: string; product: string; quantity: number; amountMinor: number; undone: boolean }[] }
 interface Report {
   count: { id: string; docNumber: string; kind: string; status: string; location: string; postedAt: string | null; startedAt: string; countedBy: string | null };
-  summary: { counted: number; correct: number; short: number; over: number; explained: number; kulangValueMinor: number; sobraValueMinor: number };
+  summary: { counted: number; correct: number; short: number; over: number; explained: number; kulangValueMinor?: number; sobraValueMinor?: number };
   openedByCount: { variety: string; sacks: number; kg: number; unexplainedKg: number; automatic: boolean }[];
   lines: RLine[]; correct: { productId: string; name: string; loose: boolean; countedQty: number }[]; weight: Weight[]; resacks: Resack[]; charge: Charge | null; walkIn?: WalkInInfo | null;
 }
@@ -59,6 +59,10 @@ export default function CountReport({ countId, onBack, backLabel = "← Counts",
     );
   }
   const { count, summary, lines } = report;
+  // 2026-12-13: the inventory login gets no peso amounts; then this shows quantities only, and no walk-in sale or charge.
+  const money = typeof summary.kulangValueMinor === "number";
+  const covered = (l: RLine) => l.explainedQty !== 0 && (money ? l.varianceValueMinor === 0 : l.explainedQty === l.varianceQty);
+  const lineMoney = (l: RLine) => (covered(l) ? "covered by a resack" : `${l.varianceQty < 0 ? "short" : "over"}${money ? ` ${pesoText(l.varianceValueMinor ?? 0)}` : ""}`);
   const when = count.postedAt ? new Date(count.postedAt).toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" }) : "";
 
   const print = () => printSlip({
@@ -66,15 +70,15 @@ export default function CountReport({ countId, onBack, backLabel = "← Counts",
     lines: [{ label: "Store", value: count.location }, ...(count.countedBy ? [{ label: "Counted by", value: count.countedBy }] : [])],
     rows: lines.map((l) => ({
       name: l.name, qty: `${l.varianceQty > 0 ? "+" : "−"}${unit(l.loose, Math.abs(l.varianceQty))}`,
-      note: `${l.explainedQty !== 0 && l.varianceValueMinor === 0 ? "covered by a resack" : `${l.varianceQty < 0 ? "short" : "over"} ${pesoText(l.varianceValueMinor)}`}${l.reasonLabel ? ` - ${l.reasonLabel}` : ""}${l.note ? ` (${l.note})` : ""}`,
+      note: `${lineMoney(l)}${l.reasonLabel ? ` - ${l.reasonLabel}` : ""}${l.note ? ` (${l.note})` : ""}`,
     })),
-    totals: [{ label: "Short", value: pesoText(summary.kulangValueMinor) }, { label: "Over", value: pesoText(summary.sobraValueMinor) }, { label: "Correct", value: `${summary.correct} of ${summary.counted}` }],
+    totals: [...(money ? [{ label: "Short", value: pesoText(summary.kulangValueMinor ?? 0) }, { label: "Over", value: pesoText(summary.sobraValueMinor ?? 0) }] : [{ label: "Short", value: `${summary.short}` }, { label: "Over", value: `${summary.over}` }]), { label: "Correct", value: `${summary.correct} of ${summary.counted}` }],
     widthMm: getPrinterSettings().widthMm === 80 ? 80 : 58,
   });
   const excel = () => downloadCsv(`count-${count.docNumber}.csv`, [
-    ["Item", "Counted", "System had", "Difference", "Value (₱)", "Why", "Note", "Counted by"],
-    ...lines.map((l) => [l.name, l.loose ? l.countedQty / 1000 : l.countedQty, l.loose ? l.expectedQty / 1000 : l.expectedQty, l.loose ? l.varianceQty / 1000 : l.varianceQty, l.varianceValueMinor / 100, l.reasonLabel ?? (l.explainedQty !== 0 ? "Covered by a resack" : ""), l.note ?? "", l.countedBy ?? ""]),
-    ...report.correct.map((c) => [c.name, c.loose ? c.countedQty / 1000 : c.countedQty, c.loose ? c.countedQty / 1000 : c.countedQty, 0, 0, "Correct", "", ""]),
+    ["Item", "Counted", "System had", "Difference", ...(money ? ["Value (₱)"] : []), "Why", "Note", "Counted by"],
+    ...lines.map((l) => [l.name, l.loose ? l.countedQty / 1000 : l.countedQty, l.loose ? l.expectedQty / 1000 : l.expectedQty, l.loose ? l.varianceQty / 1000 : l.varianceQty, ...(money ? [(l.varianceValueMinor ?? 0) / 100] : []), l.reasonLabel ?? (l.explainedQty !== 0 ? "Covered by a resack" : ""), l.note ?? "", l.countedBy ?? ""]),
+    ...report.correct.map((c) => [c.name, c.loose ? c.countedQty / 1000 : c.countedQty, c.loose ? c.countedQty / 1000 : c.countedQty, 0, ...(money ? [0] : []), "Correct", "", ""]),
   ]);
 
   return (
@@ -94,11 +98,11 @@ export default function CountReport({ countId, onBack, backLabel = "← Counts",
       <div className="row g-2 mb-3 text-center">
         <div className="col-6 col-md-3"><div className="border rounded py-2"><div className="small text-muted">Counted</div><div className="fs-4">{summary.counted}</div></div></div>
         <div className="col-6 col-md-3"><div className="border rounded py-2"><div className="small text-muted">Correct</div><div className="fs-4 text-success">{summary.correct}</div></div></div>
-        <div className="col-6 col-md-3"><div className="border rounded py-2"><div className="small text-muted">Short ({summary.short})</div><div className="fs-5 text-danger">{pesoText(summary.kulangValueMinor)}</div></div></div>
-        <div className="col-6 col-md-3"><div className="border rounded py-2"><div className="small text-muted">Over ({summary.over})</div><div className="fs-5">{pesoText(summary.sobraValueMinor)}</div></div></div>
+        <div className="col-6 col-md-3"><div className="border rounded py-2">{money ? <><div className="small text-muted">Short ({summary.short})</div><div className="fs-5 text-danger">{pesoText(summary.kulangValueMinor ?? 0)}</div></> : <><div className="small text-muted">Short</div><div className="fs-4 text-danger">{summary.short}</div></>}</div></div>
+        <div className="col-6 col-md-3"><div className="border rounded py-2">{money ? <><div className="small text-muted">Over ({summary.over})</div><div className="fs-5">{pesoText(summary.sobraValueMinor ?? 0)}</div></> : <><div className="small text-muted">Over</div><div className="fs-4">{summary.over}</div></>}</div></div>
       </div>
 
-      {report.walkIn && <CountWalkIn countId={count.id} info={report.walkIn} onDone={() => setReload((n) => n + 1)} />}
+      {money && report.walkIn && <CountWalkIn countId={count.id} info={report.walkIn} onDone={() => setReload((n) => n + 1)} />}
 
       {summary.explained > 0 && <p className="small text-muted">{summary.explained} item{summary.explained === 1 ? " is" : "s are"} explained by an opened sack that was recorded as a resack, so nothing is lost there.</p>}
       {lines.length === 0 && <div className="alert alert-success">Everything counted matches the system.</div>}
@@ -112,7 +116,7 @@ export default function CountReport({ countId, onBack, backLabel = "← Counts",
               </div>
               <div className="text-end">
                 <span className={`badge ${l.varianceQty < 0 ? "text-bg-danger" : "text-bg-warning"}`}>{differenceText(l.loose, l.varianceQty)}</span>
-                <div className="small">{l.explainedQty !== 0 && l.varianceValueMinor === 0 ? "Covered by a resack" : pesoText(l.varianceValueMinor)}</div>
+                {covered(l) ? <div className="small">Covered by a resack</div> : money && <div className="small">{pesoText(l.varianceValueMinor ?? 0)}</div>}
               </div>
             </div>
             <div className="small mt-1"><span className="fw-semibold">Why:</span> {l.reasonLabel ?? "No reason given"}{l.note ? ` · ${l.note}` : ""}{l.countedBy ? <span className="text-muted"> · {l.countedBy}</span> : null}</div>
@@ -176,7 +180,7 @@ export default function CountReport({ countId, onBack, backLabel = "← Counts",
         </div>
       )}
 
-      {report.charge && (
+      {money && report.charge && (
         <div className="alert alert-light border">
           <strong>Charged to this store: {pesoText(report.charge.totalMinor)}</strong> for the rice that is short (at the main store&apos;s cost).
           <ul className="small mb-0 mt-1">

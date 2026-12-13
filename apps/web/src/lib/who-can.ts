@@ -117,6 +117,7 @@ export function roleWord(role: string, isHead: boolean): string {
   if (role === "PLATFORM_ADMIN") return "Platform admin";
   if (role === "SALES_AGENT") return "Sales agent";
   if (role === "DELIVERY") return "Delivery";
+  if (role === "INVENTORY") return "Inventory manager";
   const who = whoIs(role, isHead);
   return who ? WHO_LABEL[who] : role;
 }

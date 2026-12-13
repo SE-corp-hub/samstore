@@ -11,12 +11,12 @@ import CountReport from "./CountReport";
 
 type ApiBody = { message?: string; errors?: string[] } & Record<string, unknown>;
 interface Loc { id: string; name: string; code: string | null }
-interface Summary { id: string; docNumber: string; kind: string; location: string; postedAt: string | null; items: number; correct: number; short: number; over: number; kulangValueMinor: number; sobraValueMinor: number; countedBy: string | null }
-interface Diff { docNumber: string; postedAt: string | null; location: string; item: string; loose: boolean; countedQty: number | null; expectedQty: number | null; varianceQty: number; varianceValueMinor: number; reasonLabel: string | null; note: string | null; countedBy: string | null }
+interface Summary { id: string; docNumber: string; kind: string; location: string; postedAt: string | null; items: number; correct: number; short: number; over: number; kulangValueMinor?: number; sobraValueMinor?: number; countedBy: string | null }
+interface Diff { docNumber: string; postedAt: string | null; location: string; item: string; loose: boolean; countedQty: number | null; expectedQty: number | null; varianceQty: number; varianceValueMinor?: number; reasonLabel: string | null; note: string | null; countedBy: string | null }
 interface Data {
   from: string; to: string; locationId: string | null;
-  totals: { counts: number; items: number; correct: number; short: number; over: number; kulangValueMinor: number; sobraValueMinor: number };
-  byReason: { code: string; label: string; items: number; shortValueMinor: number; overValueMinor: number }[];
+  totals: { counts: number; items: number; correct: number; short: number; over: number; kulangValueMinor?: number; sobraValueMinor?: number };
+  byReason: { code: string; label: string; items: number; shortValueMinor?: number; overValueMinor?: number }[];
   counts: Summary[]; differences: Diff[];
 }
 const KIND: Record<string, string> = { FULL: "Full", PARTIAL: "List", CLOSING: "Closing", QUICK: "Quick" };
@@ -43,10 +43,12 @@ export default function CountReportList({ locations, locationId, owner }: { loca
 
   if (open) return <CountReport countId={open} onBack={() => setOpen(null)} backLabel="← Report" />;
 
+  // 2026-12-13: the inventory login gets no peso amounts from the server; then the report shows counts only.
+  const money = typeof data?.totals.kulangValueMinor === "number";
   const range = (days: number) => { setFrom(manila(days - 1)); setTo(manila(0)); };
   const excel = () => data && downloadCsv(`count-differences-${data.from}-to-${data.to}.csv`, [
-    ["Count", "Posted", "Store", "Item", "Counted", "System had", "Difference", "Value (₱)", "Why", "Note", "Counted by"],
-    ...data.differences.map((d) => [d.docNumber, d.postedAt ? new Date(d.postedAt).toLocaleString("en-PH") : "", d.location, d.item, d.countedQty === null ? "" : d.loose ? d.countedQty / 1000 : d.countedQty, d.expectedQty === null ? "" : d.loose ? d.expectedQty / 1000 : d.expectedQty, d.loose ? d.varianceQty / 1000 : d.varianceQty, d.varianceValueMinor / 100, d.reasonLabel ?? "No reason", d.note ?? "", d.countedBy ?? ""]),
+    ["Count", "Posted", "Store", "Item", "Counted", "System had", "Difference", ...(money ? ["Value (₱)"] : []), "Why", "Note", "Counted by"],
+    ...data.differences.map((d) => [d.docNumber, d.postedAt ? new Date(d.postedAt).toLocaleString("en-PH") : "", d.location, d.item, d.countedQty === null ? "" : d.loose ? d.countedQty / 1000 : d.countedQty, d.expectedQty === null ? "" : d.loose ? d.expectedQty / 1000 : d.expectedQty, d.loose ? d.varianceQty / 1000 : d.varianceQty, ...(money ? [(d.varianceValueMinor ?? 0) / 100] : []), d.reasonLabel ?? "No reason", d.note ?? "", d.countedBy ?? ""]),
   ]);
 
   return (
@@ -76,16 +78,16 @@ export default function CountReportList({ locations, locationId, owner }: { loca
           <div className="row g-2 mb-3 text-center">
             <div className="col-6 col-md-3"><div className="border rounded py-2"><div className="small text-muted">Counts</div><div className="fs-4">{data.totals.counts}</div><div className="small text-muted">{data.totals.items} items</div></div></div>
             <div className="col-6 col-md-3"><div className="border rounded py-2"><div className="small text-muted">Correct</div><div className="fs-4 text-success">{data.totals.correct}</div></div></div>
-            <div className="col-6 col-md-3"><div className="border rounded py-2"><div className="small text-muted">Short ({data.totals.short})</div><div className="fs-5 text-danger">{pesoText(data.totals.kulangValueMinor)}</div></div></div>
-            <div className="col-6 col-md-3"><div className="border rounded py-2"><div className="small text-muted">Over ({data.totals.over})</div><div className="fs-5">{pesoText(data.totals.sobraValueMinor)}</div></div></div>
+            <div className="col-6 col-md-3"><div className="border rounded py-2">{money ? <><div className="small text-muted">Short ({data.totals.short})</div><div className="fs-5 text-danger">{pesoText(data.totals.kulangValueMinor ?? 0)}</div></> : <><div className="small text-muted">Short</div><div className="fs-4 text-danger">{data.totals.short}</div></>}</div></div>
+            <div className="col-6 col-md-3"><div className="border rounded py-2">{money ? <><div className="small text-muted">Over ({data.totals.over})</div><div className="fs-5">{pesoText(data.totals.sobraValueMinor ?? 0)}</div></> : <><div className="small text-muted">Over</div><div className="fs-4">{data.totals.over}</div></>}</div></div>
           </div>
           {data.byReason.length > 0 && (
             <div className="card mb-3">
               <div className="card-header fw-semibold">Why things were short or over</div>
               <div className="table-responsive">
                 <table className="table table-sm mb-0" style={{ fontVariantNumeric: "tabular-nums" }}>
-                  <thead><tr><th>Reason</th><th className="text-end">Items</th><th className="text-end">Short</th><th className="text-end">Over</th></tr></thead>
-                  <tbody>{data.byReason.map((r) => <tr key={r.code}><td>{r.label}</td><td className="text-end">{r.items}</td><td className="text-end text-danger">{r.shortValueMinor ? pesoText(r.shortValueMinor) : ""}</td><td className="text-end">{r.overValueMinor ? pesoText(r.overValueMinor) : ""}</td></tr>)}</tbody>
+                  <thead><tr><th>Reason</th><th className="text-end">Items</th>{money && <><th className="text-end">Short</th><th className="text-end">Over</th></>}</tr></thead>
+                  <tbody>{data.byReason.map((r) => <tr key={r.code}><td>{r.label}</td><td className="text-end">{r.items}</td>{money && <><td className="text-end text-danger">{r.shortValueMinor ? pesoText(r.shortValueMinor) : ""}</td><td className="text-end">{r.overValueMinor ? pesoText(r.overValueMinor) : ""}</td></>}</tr>)}</tbody>
                 </table>
               </div>
             </div>
@@ -100,8 +102,8 @@ export default function CountReportList({ locations, locationId, owner }: { loca
                 </div>
                 <div className="small">
                   {c.items} items · <span className="text-success">{c.correct} correct</span>
-                  {c.short > 0 && <> · <span className="text-danger">{c.short} short ({pesoText(c.kulangValueMinor)})</span></>}
-                  {c.over > 0 && <> · {c.over} over ({pesoText(c.sobraValueMinor)})</>}
+                  {c.short > 0 && <> · <span className="text-danger">{c.short} short{money && ` (${pesoText(c.kulangValueMinor ?? 0)})`}</span></>}
+                  {c.over > 0 && <> · {c.over} over{money && ` (${pesoText(c.sobraValueMinor ?? 0)})`}</>}
                   {c.countedBy && <span className="text-muted"> · {c.countedBy}</span>}
                 </div>
               </button>

@@ -19,7 +19,7 @@ const hasPlaces = async (storeId: string) => (await prisma.warehouse.count({ whe
 export type TeamResult<T> = { ok: true; value: T } | { ok: false; error: ApiError };
 
 // Roles that can be invited to a store (OWNER is only assigned at store creation).
-export const INVITABLE_STORE_ROLES = ["MANAGER", "STAFF", "SALES_AGENT", "DELIVERY"] as const;
+export const INVITABLE_STORE_ROLES = ["MANAGER", "STAFF", "SALES_AGENT", "DELIVERY", "INVENTORY"] as const;
 
 export class TeamService {
   /**

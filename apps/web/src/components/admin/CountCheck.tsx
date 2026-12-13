@@ -25,7 +25,7 @@ async function call(method: "GET" | "POST", path: string, body?: unknown) {
 }
 
 interface DiffLine {
-  productId: string; name: string; loose: boolean; countedQty: number; expectedQty: number; varianceQty: number; varianceValueMinor: number;
+  productId: string; name: string; loose: boolean; countedQty: number; expectedQty: number; varianceQty: number; varianceValueMinor?: number;
   firstCountedQty: number | null; reason: string | null; note: string | null; reasons: { code: string; label: string }[]; asksRecount: boolean;
 }
 interface OpenedSack { variety: string; sacks: number; kg: number; sackName: string; looseName: string; unexplainedKg: number }
@@ -112,7 +112,7 @@ export default function CountCheck({ countId, docNumber, onBack, onSubmitted, cl
 
   if (!check) return <div style={{ maxWidth: 720 }}>{error ? <div className="alert alert-danger">{error}</div> : <p className="text-muted">Checking the count…</p>}<button type="button" className="btn btn-outline-secondary" onClick={onBack}>← Back to counting</button></div>;
   const noReason = check.lines.filter((l) => !l.reason).length;
-  const needPhoto = check.lines.some((l) => Math.abs(l.varianceValueMinor) >= check.lookLimitMinor && check.lookLimitMinor > 0);
+  const needPhoto = check.lines.some((l) => Math.abs(l.varianceValueMinor ?? 0) >= check.lookLimitMinor && check.lookLimitMinor > 0);
   const shortOpen = check.lines.filter((l) => l.varianceQty < 0 && !l.reason && l.reasons.some((r) => r.code === SOLD)).length;
   const shortAll = check.lines.filter((l) => l.varianceQty < 0).length;
   return (
@@ -150,7 +150,7 @@ export default function CountCheck({ countId, docNumber, onBack, onSubmitted, cl
               </div>
               <div className="text-end">
                 <span className={`badge ${l.varianceQty < 0 ? "text-bg-danger" : "text-bg-warning"}`}>{differenceText(l.loose, l.varianceQty)}</span>
-                <div className="small">{peso(l.varianceValueMinor)}</div>
+                {typeof l.varianceValueMinor === "number" && <div className="small">{peso(l.varianceValueMinor)}</div>}
               </div>
             </div>
             {again?.productId === l.productId ? (

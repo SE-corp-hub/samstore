@@ -11,7 +11,11 @@ import { cachedGet } from "../../lib/offlineCache";
 import { toast } from "../../lib/toast";
 import { bluetoothSupported, btErrorText, connectPrinter, connectedPrinterName, diagnosePrinter, printTestLine, slipLines } from "../../lib/bt-print";
 
-export default function PrinterSettingsCard({ storeName }: { storeName?: string }) {
+/**
+ * stockOnly (2026-12-13, Inventory manager login): only the paper, the Bluetooth printer and a test print.
+ * No sale options and no receipt text: that tablet may be the counter's, and its receipt words are not this login's to change.
+ */
+export default function PrinterSettingsCard({ storeName, stockOnly = false }: { storeName?: string; stockOnly?: boolean }) {
   const [p, setP] = useState<PrinterSettings>(DEFAULT_PRINTER);
   const [btOk, setBtOk] = useState(false);
   const [btName, setBtName] = useState<string | null>(null);
@@ -37,13 +41,14 @@ export default function PrinterSettingsCard({ storeName }: { storeName?: string 
   return (
     <div className="card mb-3">
       <div className="card-body">
-        <h2 className="h5"><i className="bi bi-printer me-2"></i>Printer (this phone)</h2>
+        <h2 className="h5"><i className="bi bi-printer me-2"></i>{stockOnly ? "Printer (this tablet)" : "Printer (this phone)"}</h2>
         <div className="fw-semibold mb-1">Paper width</div>
         <div className="btn-group mb-3" role="group" aria-label="Paper width">
           {([58, 80] as const).map((w) => (
             <button key={w} type="button" className={`btn btn-lg ${p.widthMm === w ? "btn-dark" : "btn-outline-dark"}`} onClick={() => set({ widthMm: w })}>{w} mm</button>
           ))}
         </div>
+        {!stockOnly && <>
         <div className="form-check form-switch mb-2">
           <input className="form-check-input" type="checkbox" id="pr-auto" checked={p.autoPrint} onChange={(e) => set({ autoPrint: e.target.checked })} />
           <label className="form-check-label" htmlFor="pr-auto">Print the receipt right after each sale</label>
@@ -52,6 +57,7 @@ export default function PrinterSettingsCard({ storeName }: { storeName?: string 
           <input className="form-check-input" type="checkbox" id="pr-copies" checked={p.copies === 2} onChange={(e) => set({ copies: e.target.checked ? 2 : 1 })} />
           <label className="form-check-label" htmlFor="pr-copies">Two copies (customer and store)</label>
         </div>
+        </>}
         <div className="border rounded p-2 mb-3">
           <div className="form-check form-switch mb-2">
             <input className="form-check-input" type="checkbox" id="pr-bt" checked={p.bluetooth} disabled={!btOk} onChange={(e) => { markPrintWayChosen(); set({ bluetooth: e.target.checked }); }} />
@@ -85,6 +91,7 @@ export default function PrinterSettingsCard({ storeName }: { storeName?: string 
           )}
           <div className="small text-muted mt-2">Works with printers that use Bluetooth Low Energy. If yours does not connect or print, switch this off and the normal print window is used.</div>
         </div>
+        {!stockOnly && <>
         <h3 className="h6 mt-2"><i className="bi bi-receipt me-1"></i>What the receipt says</h3>
         <label className="form-label mb-1" htmlFor="pr-name">Store name at the top</label>
         <input id="pr-name" className="form-control mb-1" maxLength={40} value={p.name} placeholder={registered ?? "Your store name"} onChange={(e) => set({ name: e.target.value })} />
@@ -97,7 +104,11 @@ export default function PrinterSettingsCard({ storeName }: { storeName?: string 
         <input id="pr-footer" className="form-control mb-2" maxLength={80} value={p.footer} placeholder="Salamat po! Balik po kayo." onChange={(e) => set({ footer: e.target.value })} />
         <div className="small text-muted mb-1">How the top and bottom will look:</div>
         <pre className="border rounded bg-light p-2 small mb-3" style={{ maxWidth: "26rem", whiteSpace: "pre", overflowX: "auto" }} aria-label="Receipt preview">{preview}</pre>
-        <button type="button" className="btn btn-dark btn-lg" onClick={() => printSlip({
+        </>}
+        <button type="button" className="btn btn-dark btn-lg" onClick={() => printSlip(stockOnly ? {
+          storeName: storeName || registered || PLACEHOLDER_NAME, title: "TEST SLIP", reference: "TEST-0001", when: new Date().toLocaleString("en-PH"),
+          rows: [{ name: "Sinandomeng 25 kg", qty: "2 sacks" }, { name: "Sinandomeng 5 kg", qty: "10 packs" }], footer: "Printer works.",
+        } : {
           storeName: storeName || registered || PLACEHOLDER_NAME, title: "TEST RECEIPT", reference: "TEST-0001", when: new Date().toLocaleString("en-PH"),
           rows: [{ name: "Sinandomeng 25 kg", qty: "1  ₱1,500.00" }, { name: "Jasmine", qty: "2.500 kg  ₱150.00" }],
           totals: [{ label: "TOTAL", value: "₱1,650.00" }], footer: "Salamat po!",

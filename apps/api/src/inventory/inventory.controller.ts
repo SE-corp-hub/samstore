@@ -42,7 +42,7 @@ export class InventoryController {
     @Headers("x-store-id") headerStoreId?: string,
   ) {
     const user = req.user;
-    const { storeId, role } = await resolveTenant(user, headerStoreId, TENANT_ROLES.ADMIN);
+    const { storeId, role } = await resolveTenant(user, headerStoreId, TENANT_ROLES.STOCK);
     const shownTo = <T,>(d: T): T => (seesCost(role) ? d : redactCost(d));
     // 2026-11-22: a store login sees its own store's stock only (no other store's numbers, no store list).
     const wall = currentWall();
@@ -130,7 +130,7 @@ export class InventoryController {
     @Headers("x-store-id") headerStoreId?: string,
   ) {
     const user = req.user;
-    const { storeId } = await resolveTenant(user, headerStoreId, TENANT_ROLES.VIEW);
+    const { storeId } = await resolveTenant(user, headerStoreId, TENANT_ROLES.VIEW_OR_STOCK);
     return this.inventorySvc.movements(storeId, {
       productId, type, from, to, warehouseId: currentWall()?.locationId,
       limit: limit ? Number.parseInt(limit, 10) : undefined,
@@ -148,7 +148,7 @@ export class InventoryController {
     @Headers("x-store-id") headerStoreId?: string,
   ) {
     const user = req.user;
-    const { storeId } = await resolveTenant(user, headerStoreId, TENANT_ROLES.VIEW);
+    const { storeId } = await resolveTenant(user, headerStoreId, TENANT_ROLES.VIEW_OR_STOCK);
     return this.inventorySvc.adjustments(storeId, {
       productId, from, to, warehouseId: currentWall()?.locationId,
       limit: limit ? Number.parseInt(limit, 10) : undefined,

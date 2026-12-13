@@ -48,7 +48,8 @@ export class ResackController {
   private async ctx(req: Req_, headerStoreId: string | undefined) {
     const user = req.user;
     requireUser(user);
-    const { storeId, role } = await resolveTenant(user, headerStoreId, TENANT_ROLES.ADMIN);
+    // 2026-12-13: STOCK = the counter logins plus the inventory login.
+    const { storeId, role } = await resolveTenant(user, headerStoreId, TENANT_ROLES.STOCK);
     return { storeId, actor: await loadActor(storeId, user.sub, role) };
   }
 

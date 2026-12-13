@@ -8,8 +8,18 @@ import { JwtAuthGuard, type AuthPrincipal } from "../auth/auth.guard.js";
 import { requireUser, resolveTenant, TENANT_ROLES } from "../auth/tenant-context.js";
 import { loadActor } from "../people/people.service.js";
 import { signaturesFrom } from "../people/signature-input.js";
-import { CountService, MAX_CASH_MINOR } from "./count.service.js";
+import { CLOSE_STORE_NOTE, CountService, MAX_CASH_MINOR } from "./count.service.js";
+import { isInventoryRole } from "../domain/people.js";
+import { redactCost, seesCost } from "../domain/cost-redact.js";
 import { RiceReportsService } from "../reports/rice-reports.service.js";
+
+/**
+ * 2026-12-13: the inventory login counts stock, but closing the store (walk-in sale + cash) belongs to
+ * the counter staff and the owner: it makes a sale and closes the day's cash.
+ */
+function notForInventory(actor: { role: string }, what: string): void {
+  if (isInventoryRole(actor.role)) throw new HttpException({ type: "forbidden", message: `${what} is for the counter staff or the owner. Your login does stock work only.` } satisfies ApiError, HttpStatus.FORBIDDEN);
+}
 
 function statusFor(error: ApiError): HttpStatus {
   switch (error.type) {
@@ -41,7 +51,8 @@ export class CountController {
   private async ctx(req: Req_, h: string | undefined) {
     const user = req.user;
     requireUser(user);
-    const { storeId, role } = await resolveTenant(user, h, TENANT_ROLES.ADMIN);
+    // 2026-12-13: STOCK = the counter logins plus the inventory login.
+    const { storeId, role } = await resolveTenant(user, h, TENANT_ROLES.STOCK);
     return { storeId, actor: await loadActor(storeId, user.sub, role) };
   }
 
@@ -59,6 +70,7 @@ export class CountController {
   @Post("counts")
   async start(@Req() req: Req_, @Body() body: Record<string, unknown>, @Headers("x-store-id") h?: string) {
     const { storeId, actor } = await this.ctx(req, h);
+    if (str(body?.note) === CLOSE_STORE_NOTE) notForInventory(actor, "Closing the store");
     const ids = Array.isArray(body?.productIds) ? (body.productIds as unknown[]).filter((x): x is string => typeof x === "string") : [];
     return unwrap(await this.counts.start(storeId, actor, {
       locationId: str(body?.locationId), productIds: ids, variety: str(body?.variety), staleDays: typeof body?.staleDays === "number" ? body.staleDays : undefined,
@@ -98,6 +110,7 @@ export class CountController {
   @Get("counts/:id/cash")
   async cash(@Req() req: Req_, @Param("id") id: string, @Headers("x-store-id") h?: string) {
     const { storeId, actor } = await this.ctx(req, h);
+    notForInventory(actor, "The cash check");
     return unwrap(await this.counts.cashCheck(storeId, actor, id));
   }
 
@@ -110,6 +123,7 @@ export class CountController {
   @Post("counts/:id/cash")
   async saveCash(@Req() req: Req_, @Param("id") id: string, @Body() body: Record<string, unknown>, @Headers("x-store-id") h?: string) {
     const { storeId, actor } = await this.ctx(req, h);
+    notForInventory(actor, "The cash check");
     const signatures = signaturesFrom(body?.signatures);
     if (signatures.length === 0) return unwrap(await this.counts.saveCashCheck(storeId, actor, id, { countedMinor: body?.countedMinor, note: body?.note }));
     // Checked here as well: the day must not close on a number the cash check would then refuse.
@@ -173,7 +187,9 @@ export class CountController {
   @Get("counts/balance")
   async balance(@Req() req: Req_, @Query("locationId") locationId?: string, @Query("productId") productId?: string, @Headers("x-store-id") h?: string) {
     const { storeId, actor } = await this.ctx(req, h);
-    return unwrap(await this.counts.balance(storeId, actor, { locationId, productId }));
+    // 2026-12-13: the stock value is at cost: only the owner and managers see it (counter staff got it before).
+    const out = unwrap(await this.counts.balance(storeId, actor, { locationId, productId }));
+    return seesCost(actor.role) ? out : redactCost(out);
   }
 
   @Get("counts/:id")
@@ -237,7 +253,9 @@ export class CountController {
   @Get("write-offs")
   async writeOffs(@Req() req: Req_, @Query("locationId") locationId?: string, @Headers("x-store-id") h?: string) {
     const { storeId, actor } = await this.ctx(req, h);
-    return { storeId, writeOffs: await this.counts.writeOffs(storeId, actor, { locationId }) };
+    const writeOffs = await this.counts.writeOffs(storeId, actor, { locationId });
+    // 2026-12-13: the value of a write-off is at cost: only the owner and managers see it.
+    return { storeId, writeOffs: seesCost(actor.role) ? writeOffs : redactCost(writeOffs) };
   }
 
   @Post("write-offs")

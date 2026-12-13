@@ -1121,3 +1121,45 @@ td.inv-sum.is-none .inv-big { color: var(--inv-red); }
   .inv-all .inv-act-word { display: inline; }
 }
 @media (prefers-reduced-motion: no-preference) { .inv-tile { transition: background-color 120ms ease, color 120ms ease; } }
+
+/* §25 Inventory manager Home (2026-12-13): the stock-only login's first screen at its one store.
+   Three tiles (Sold out / Low / Enough) say how the shelf stands, a short "Waiting for you" list names
+   unfinished work, then the four jobs as big buttons with Stock in as the one green main button.
+   No money anywhere. Word + icon on every tile and row, so colour is never the only cue. */
+.inv-home { display: flex; flex-direction: column; gap: 1.25rem; }
+.inv-home-hello { font-size: 1.6rem; font-weight: 800; line-height: 1.2; margin: 0; color: #1f1d1a; overflow-wrap: break-word; }
+.inv-home-title { font-size: 1.15rem; font-weight: 800; margin: 0 0 0.5rem; color: #2b2118; }
+.inv-home-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.inv-home-tiles .inv-tile { min-height: 5rem; flex-direction: column; align-items: flex-start; justify-content: center; gap: 0.1rem; }
+.inv-home-tiles .inv-tile-num { font-size: 2.4rem; line-height: 1; }
+.inv-home-tiles .inv-tile-word { font-size: 1.05rem; }
+.inv-home-wait ul { display: flex; flex-direction: column; gap: 0.5rem; }
+.inv-home-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 0.75rem;
+  padding: 0.6rem 0.75rem 0.6rem 0.9rem; border-radius: 12px; background: var(--inv-blue-bg); border-left: 6px solid var(--inv-blue); }
+.inv-home-row.is-careful { background: var(--inv-amber-bg); border-left-color: #c58a12; }
+.inv-home-row-text { flex: 1 1 14rem; font-size: 1.05rem; font-weight: 600; line-height: 1.3; color: #1f1d1a; overflow-wrap: break-word; }
+.inv-home-go { min-height: 48px; min-width: 6.5rem; font-weight: 700; background: #fff; }
+.inv-home-jobs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+.inv-home-job { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 0.15rem; min-height: 6.5rem;
+  padding: 0.75rem 1rem; border-radius: 16px; border: 2px solid var(--inv-blue); background: #fff; color: var(--inv-blue); text-align: left; line-height: 1.2; }
+.inv-home-job > .bi { font-size: 1.9rem; line-height: 1; }
+.inv-home-job-label { font-size: 1.3rem; font-weight: 800; }
+.inv-home-job-hint { font-size: 0.95rem; font-weight: 600; color: #3d3a35; }
+.inv-home-job.is-main { background: #1f6f3f; border-color: #1f6f3f; color: #fff; }
+.inv-home-job.is-main .inv-home-job-hint { color: #fff; }
+.inv-home-job:hover { background: var(--inv-blue-bg); }
+.inv-home-job.is-main:hover { background: #185a33; }
+.inv-home-job:active { transform: scale(0.98); }
+.inv-home-job:focus-visible { outline: 3px solid #1f6f3f; outline-offset: 3px; }
+.inv-home-job .tile-lock { position: absolute; top: 0.5rem; right: 0.6rem; font-size: 1.1rem; color: #6f4800; }
+.inv-home-job.is-main .tile-lock { color: #fff; }
+.inv-home-more { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; margin-top: 0.75rem; }
+.inv-home-more .btn { min-height: 52px; font-size: 1.05rem; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
+/* Sideways tablet / PC: four jobs in one row. */
+@media (min-width: 1100px) { .inv-home-jobs { grid-template-columns: repeat(4, minmax(0, 1fr)); } .inv-home-more { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+/* Narrow windows and Extra large text on a phone: tiles stack 1 + 2, jobs keep two per row. */
+@media (max-width: 479.98px) { .inv-home-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .inv-home-tiles .inv-tile:first-child { grid-column: 1 / -1; }
+  .inv-home-more { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .inv-home-job:active { transform: none; } }
+.wicd-plain > li { margin: 0; padding: 8px 0; border-bottom: 1px solid #eee9e1; font-size: 1.05rem; overflow-wrap: anywhere; }
+.wicd-plain > li:last-child { border-bottom: 0; }

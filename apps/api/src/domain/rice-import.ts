@@ -24,7 +24,7 @@ export type ProductRow = {
   category: string | null;
 };
 export type CustomerRow = { row: number; name: string; phone: string; limitMinor: number; utangMinor: number; utangSince: string | null; note: string | null };
-export type StaffRow = { row: number; name: string; phone: string; role: "MANAGER" | "STAFF" | "SALES_AGENT" | "DELIVERY"; home: string | null; pin: string | null };
+export type StaffRow = { row: number; name: string; phone: string; role: "MANAGER" | "STAFF" | "SALES_AGENT" | "DELIVERY" | "INVENTORY"; home: string | null; pin: string | null };
 export type KargadorRow = { row: number; name: string; phone: string | null; home: string | null; photoUrl: string | null };
 
 export type Parsed<T> = { rows: T[]; errors: ImportError[] };
@@ -200,7 +200,7 @@ export function parseCustomers(text: string, today: string): Parsed<CustomerRow>
   return p;
 }
 
-const STAFF_ROLES = ["MANAGER", "STAFF", "SALES_AGENT", "DELIVERY"] as const;
+const STAFF_ROLES = ["MANAGER", "STAFF", "SALES_AGENT", "DELIVERY", "INVENTORY"] as const;
 
 export function parseStaff(text: string, codes: string[]): Parsed<StaffRow> {
   const file = "staff.csv";
@@ -213,7 +213,7 @@ export function parseStaff(text: string, codes: string[]): Parsed<StaffRow> {
     if (!STAFF_ROLES.includes(role)) throw new Error(`role must be ${STAFF_ROLES.join(", ")} (the owner is not imported)`);
     const home = locationCode(r.get("home"), codes);
     // 2026-11-22: a manager works at one store too.
-    if ((role === "STAFF" || role === "SALES_AGENT" || role === "MANAGER") && !home) throw new Error("home: which location does this person work at? (e.g. S1)");
+    if ((role === "STAFF" || role === "SALES_AGENT" || role === "MANAGER" || role === "INVENTORY") && !home) throw new Error("home: which location does this person work at? (e.g. S1)");
     const pinRaw = r.get("pin");
     const pin = pinRaw ? pinRaw.padStart(4, "0") : null; // Excel drops leading zeros
     if (pin) {

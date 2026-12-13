@@ -4,6 +4,7 @@ import ProductPhoto from "./ProductPhoto";
 import { useCallback, useEffect, useState } from "react";
 import { API_URL } from "../../config";
 import { adminHeaders, isStoreLogin, roleCan } from "../../lib/admin";
+import { INVENTORY_FILTER_KEY } from "./InventoryHome";
 import { cachedGet } from "../../lib/offlineCache";
 import { kg, peso } from "../../lib/number-format";
 import { adjustUnits, isLooseItem, unitsText } from "../../lib/stock-units";
@@ -81,7 +82,14 @@ export default function InventoryPanel({ role = "" }: { role?: string }) {
     }).finally(() => setReady(true));
   }, []);
   // Filters on the board are done here (counts for every tile come from one list).
-  const [statusPick, setStatusPick] = useState<"" | "out" | "low" | "in">("");
+  // Home's Sold out / Low / Enough tiles open this screen with that filter on (read once).
+  const [statusPick, setStatusPick] = useState<"" | "out" | "low" | "in">(() => {
+    try {
+      const v = sessionStorage.getItem(INVENTORY_FILTER_KEY);
+      sessionStorage.removeItem(INVENTORY_FILTER_KEY);
+      return v === "out" || v === "low" || v === "in" ? v : "";
+    } catch { return ""; }
+  });
   const [sizePick, setSizePick] = useState("");
   const [sort, setSort] = useState<"group" | "name" | "fewest">("group");
 

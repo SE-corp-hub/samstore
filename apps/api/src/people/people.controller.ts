@@ -76,7 +76,7 @@ export class PeopleController {
   /** GET /admin/me/rice — the home screen's facts: role, home location, approvals waiting. */
   @Get("me/rice")
   async me(@Req() req: Req_, @Headers("x-store-id") h?: string) {
-    const { storeId, actor } = await this.ctx(req, h, TENANT_ROLES.VIEW);
+    const { storeId, actor } = await this.ctx(req, h, TENANT_ROLES.VIEW_OR_STOCK);
     // 2026-11-23: the owner's switch "Managers have full access to Products" (only a manager's screen needs it).
     const fullProducts = actor.role === "MANAGER"
       && !!(await prisma.storeSettings.findUnique({ where: { storeId }, select: { managersFullProducts: true } }))?.managersFullProducts;
@@ -86,7 +86,7 @@ export class PeopleController {
   /** POST /admin/me/pin — change your own PIN (prove the current PIN, or your password if none yet). */
   @Post("me/pin")
   async changePin(@Req() req: Req_, @Body() body: Record<string, unknown>, @Headers("x-store-id") h?: string) {
-    const { actor } = await this.ctx(req, h, TENANT_ROLES.VIEW);
+    const { actor } = await this.ctx(req, h, TENANT_ROLES.VIEW_OR_STOCK);
     return unwrap(await this.people.changeOwnPin(actor.userId, str(body?.current) ?? "", str(body?.newPin) ?? ""));
   }
 
@@ -149,7 +149,7 @@ export class PeopleController {
   /** GET /admin/kargadors — active kargadors (?all=1 includes inactive). Staff need it to pick who signs. */
   @Get("kargadors")
   async listKargadors(@Req() req: Req_, @Query("all") all?: string, @Headers("x-store-id") h?: string) {
-    const { storeId, actor } = await this.ctx(req, h, TENANT_ROLES.ADMIN);
+    const { storeId, actor } = await this.ctx(req, h, TENANT_ROLES.STOCK);
     return { storeId, kargadors: await this.people.listKargadors(storeId, all === "1", actor) };
   }
 
@@ -217,13 +217,13 @@ export class PeopleController {
 
   @Get("drafts")
   async listDrafts(@Req() req: Req_, @Headers("x-store-id") h?: string) {
-    const { storeId, actor } = await this.ctx(req, h, TENANT_ROLES.ADMIN);
+    const { storeId, actor } = await this.ctx(req, h, TENANT_ROLES.STOCK);
     return { storeId, drafts: await this.people.listDrafts(storeId, actor) };
   }
 
   @Post("drafts")
   async createDraft(@Req() req: Req_, @Body() body: Record<string, unknown>, @Headers("x-store-id") h?: string) {
-    const { storeId, actor } = await this.ctx(req, h, TENANT_ROLES.ADMIN);
+    const { storeId, actor } = await this.ctx(req, h, TENANT_ROLES.STOCK);
     return unwrap(await this.people.saveDraft(storeId, actor, null, {
       flow: str(body?.flow), locationId: optNullStr(body?.locationId), step: typeof body?.step === "number" ? body.step : undefined, data: body?.data,
     }));
@@ -231,7 +231,7 @@ export class PeopleController {
 
   @Patch("drafts/:id")
   async updateDraft(@Req() req: Req_, @Param("id") id: string, @Body() body: Record<string, unknown>, @Headers("x-store-id") h?: string) {
-    const { storeId, actor } = await this.ctx(req, h, TENANT_ROLES.ADMIN);
+    const { storeId, actor } = await this.ctx(req, h, TENANT_ROLES.STOCK);
     return unwrap(await this.people.saveDraft(storeId, actor, id, {
       step: typeof body?.step === "number" ? body.step : undefined, data: body?.data, version: typeof body?.version === "number" ? body.version : undefined,
     }));
@@ -239,7 +239,7 @@ export class PeopleController {
 
   @Post("drafts/:id/close")
   async closeDraft(@Req() req: Req_, @Param("id") id: string, @Body() body: Record<string, unknown>, @Headers("x-store-id") h?: string) {
-    const { storeId, actor } = await this.ctx(req, h, TENANT_ROLES.ADMIN);
+    const { storeId, actor } = await this.ctx(req, h, TENANT_ROLES.STOCK);
     return unwrap(await this.people.closeDraft(storeId, actor, id, str(body?.status) ?? ""));
   }
 }

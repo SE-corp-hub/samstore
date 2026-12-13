@@ -34,7 +34,7 @@ interface CountLine { productId: string; name: string; loose: boolean; variety?:
 export interface CountDetail { id: string; docNumber: string; kind: string; status: string; location: string; locationId: string; blindHidden: boolean; mine?: boolean; closing?: boolean; kulangValueMinor: number; sobraValueMinor: number; lines: CountLine[] }
 
 interface Product { id: string; name: string; stockBaseUnit: string | null; stockBaseQuantity: number | null; isActive?: boolean }
-interface BalanceItem { productId: string; name: string; loose: boolean; lastCount: { docNumber: string; countedQty: number; countedAt: string } | null; buckets: Record<string, number>; expected: number; onHand: number; reserved: number; matches: boolean; valueMinor: number }
+interface BalanceItem { productId: string; name: string; loose: boolean; lastCount: { docNumber: string; countedQty: number; countedAt: string } | null; buckets: Record<string, number>; expected: number; onHand: number; reserved: number; matches: boolean; valueMinor?: number }
 type ApiBody = { message?: string; errors?: string[] } & Record<string, unknown>;
 
 const errText = (d: ApiBody | null, f: string) => d?.errors?.join(", ") ?? d?.message ?? f;
@@ -164,7 +164,8 @@ export default function BilanginPanel({ role, onNavigate }: { role?: string; onN
 
       {chosen && tab === "counts" && !open && (
         <CountHome locationId={locationId} owner={owner} onOpen={openCount} onChanged={async () => { await loadCounts(); }} onError={setError} onClosing={() => void startClosing()}
-          storeName={here?.name ?? ""} onCloseStore={() => void closeStore()} closingOpen={openClosing ? { lines: openClosing.lines } : null}>
+          // 2026-12-13: closing the store makes the walk-in sale and counts the cash: not for the stock-only login.
+          storeName={here?.name ?? ""} onCloseStore={role === "INVENTORY" ? undefined : () => void closeStore()} closingOpen={openClosing ? { lines: openClosing.lines } : null}>
           <h2 className="h6">Counts here</h2>
           <div className="list-group">
             {counts.map((c) => (
@@ -217,7 +218,8 @@ export function CountSheet({ count, owner, onClose, onReload }: { count: CountDe
       qty: editable ? (values[l.productId] ? `${values[l.productId]} ${l.loose ? "kg" : ""}`.trim() : "______") : (l.countedQty !== null ? qty(l.loose, l.countedQty) : "—"),
       note: !editable && l.verdict ? `${VERDICT[l.verdict]?.label ?? ""}${l.varianceQty ? ` ${l.varianceQty > 0 ? "+" : ""}${qty(l.loose, l.varianceQty)}` : ""}${l.reasonLabel ? ` - ${l.reasonLabel}` : ""}${l.note ? ` (${l.note})` : ""}` : undefined,
     })),
-    totals: editable ? [] : [{ label: "Short", value: peso(count.kulangValueMinor) }, { label: "Over", value: peso(count.sobraValueMinor) }],
+    // 2026-12-13: the stock-only login gets no peso amounts from the server, so its slip has no money lines.
+    totals: editable || typeof count.kulangValueMinor !== "number" ? [] : [{ label: "Short", value: peso(count.kulangValueMinor) }, { label: "Over", value: peso(count.sobraValueMinor ?? 0) }],
     signatures: [{ role: "Counted by", name: "" }], widthMm: 58,
   });
 
@@ -300,7 +302,7 @@ export function CountSheet({ count, owner, onClose, onReload }: { count: CountDe
           </div>
         </>
       )}
-      {!editable && count.status !== "CANCELLED" && <p>Short <strong className="text-danger">{peso(count.kulangValueMinor)}</strong> · Over <strong>{peso(count.sobraValueMinor)}</strong></p>}
+      {!editable && count.status !== "CANCELLED" && typeof count.kulangValueMinor === "number" && <p>Short <strong className="text-danger">{peso(count.kulangValueMinor)}</strong> · Over <strong>{peso(count.sobraValueMinor)}</strong></p>}
       {error && <div className="alert alert-danger py-2" role="alert">{error}</div>}
       {shown.length === 0 && <p className="text-muted">{onlyLeft && !find.trim() ? "Everything is counted." : "No item matches."}</p>}
       {groups.map((g) => {
@@ -425,11 +427,13 @@ function BalanceView({ locationId }: { locationId: string }) {
     void fetch(`${API_URL}/admin/counts/balance?locationId=${encodeURIComponent(locationId)}`, { headers: adminHeaders() })
       .then(async (r) => { const d = await r.json().catch(() => null); if (!r.ok) setError(errText(d, "Could not load")); else setItems(d.items as BalanceItem[]); });
   }, [locationId]);
+  // Peso value only comes back for the owner and managers; staff and the inventory login get none.
+  const showValue = items.some((i) => typeof i.valueMinor === "number");
   return (
     <div className="table-responsive">
       {error && <div className="alert alert-danger py-2">{error}</div>}
       <table className="table table-sm align-middle" style={{ fontVariantNumeric: "tabular-nums" }}>
-        <thead><tr><th>Item</th><th>Last count</th><th>Moves since then</th><th className="text-end">Should have</th><th className="text-end">In the system</th><th className="text-end">Value</th></tr></thead>
+        <thead><tr><th>Item</th><th>Last count</th><th>Moves since then</th><th className="text-end">Should have</th><th className="text-end">In the system</th>{showValue && <th className="text-end">Value</th>}</tr></thead>
         <tbody>
           {items.map((i) => (
             <tr key={i.productId}>
@@ -438,7 +442,7 @@ function BalanceView({ locationId }: { locationId: string }) {
               <td className="small">{Object.entries(i.buckets).filter(([, v]) => v !== 0).map(([k, v]) => `${BUCKET_LABEL[k] ?? k} ${v > 0 ? "+" : ""}${qty(i.loose, v)}`).join(" · ") || "—"}</td>
               <td className="text-end">{qty(i.loose, i.expected)}</td>
               <td className="text-end">{qty(i.loose, i.onHand)}{i.reserved > 0 && <span className="d-block small text-muted">reserved {qty(i.loose, i.reserved)}</span>}</td>
-              <td className="text-end">{peso(i.valueMinor)}</td>
+              {showValue && <td className="text-end">{peso(i.valueMinor ?? 0)}</td>}
             </tr>
           ))}
         </tbody>

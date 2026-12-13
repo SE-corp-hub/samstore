@@ -689,7 +689,7 @@ export class AdminController {
   ) {
     const user = req.user;
     requireUser(user);
-        const { storeId, role } = await resolveTenant(user, headerStoreId, TENANT_ROLES.ADMIN);
+        const { storeId, role } = await resolveTenant(user, headerStoreId, TENANT_ROLES.STOCK);
         // 2026-11-30 Products → Deleted: the deleted rice (whoever may delete may see them, to bring them back).
         const deleted = deletedQ === "1" || deletedQ === "true";
         if (deleted) await refuseProductEdit(storeId, role, "owner-only");
@@ -1202,7 +1202,7 @@ export class AdminController {
   async getSettings(@Req() req: Request & { user?: AuthPrincipal }, @Headers("x-store-id") headerStoreId?: string) {
     const user = req.user;
     requireUser(user);
-        const { storeId, role } = await resolveTenant(user, headerStoreId, TENANT_ROLES.ADMIN);
+        const { storeId, role } = await resolveTenant(user, headerStoreId, TENANT_ROLES.STOCK);
         // 2026-12-01: the web shop link's secret code is the owner's; a counter login gets the settings without it.
         const counter = await isCounterLogin(storeId, user.sub, role);
         const forLogin = <T extends { publicLink?: { slug: string; status: string } | null }>(s: T) =>
@@ -1270,7 +1270,7 @@ export class AdminController {
   async getFeatureLock(@Req() req: Request & { user?: AuthPrincipal }, @Headers("x-store-id") headerStoreId?: string) {
     const user = req.user;
     requireUser(user);
-    const { storeId, role } = await resolveTenant(user, headerStoreId, TENANT_ROLES.VIEW);
+    const { storeId, role } = await resolveTenant(user, headerStoreId, TENANT_ROLES.VIEW_OR_STOCK);
     const row = await prisma.storeSettings.findUnique({ where: { storeId }, select: { featureLock: true } });
     const lock = readFeatureLock(row?.featureLock);
     const base = lock ? { storeId, on: true, ...lock } : { storeId, on: false, owner: [] as string[], staff: [] as string[] };
@@ -1806,7 +1806,7 @@ export class AdminController {
   async listWarehouses(@Req() req: Request & { user?: AuthPrincipal }, @Headers("x-store-id") headerStoreId?: string) {
     const user = req.user;
     requireUser(user);
-    const { storeId } = await resolveTenant(user, headerStoreId, TENANT_ROLES.ADMIN);
+    const { storeId } = await resolveTenant(user, headerStoreId, TENANT_ROLES.STOCK);
     return { warehouses: await this.warehouses.list(storeId), storeId };
   }
 

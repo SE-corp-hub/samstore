@@ -30,7 +30,9 @@ const day = (iso: string) => new Date(iso).toLocaleDateString("en-PH", { month: 
 
 interface Location { id: string; name: string; code: string | null; isActive: boolean }
 
-const ROLES = ["MANAGER", "STAFF", "SALES_AGENT", "DELIVERY"];
+const ROLES = ["MANAGER", "STAFF", "SALES_AGENT", "DELIVERY", "INVENTORY"];
+/** The words a role shows in Team (the old roles keep their names; 2026-12-13 the stock-only login reads plainly). */
+const roleText = (r: string) => (r === "INVENTORY" ? "Inventory manager" : r);
 const errText = (d: { errors?: string[]; message?: string } | null, fallback: string) => d?.errors?.join(", ") ?? d?.message ?? fallback;
 
 export default function TeamPanel() {
@@ -53,8 +55,8 @@ export default function TeamPanel() {
   const head = (role === "MANAGER" || (role === "STAFF" && isStoreHead())) && !!home;
   const canManage = owner || head;
   const mayEdit = (m: Member) => owner || (m.role === "STAFF" && !m.isLocationHead && !!m.homeLocationId && m.homeLocationId === home);
-  /** A manager or counter login must have a store (2026-11-22). */
-  const needsStore = (r: string) => r === "MANAGER" || r === "STAFF";
+  /** A manager, counter or inventory login must have a store (2026-11-22; inventory 2026-12-13). */
+  const needsStore = (r: string) => r === "MANAGER" || r === "STAFF" || r === "INVENTORY";
   // Step 8: logins made ahead and handed over later.
   const [ready, setReady] = useState({ label: "", homeLocationId: "", head: false });
   const [readyError, setReadyError] = useState<string | null>(null);
@@ -264,7 +266,7 @@ export default function TeamPanel() {
                 <div className="col-md-2">
                   <label className="form-label small mb-1" htmlFor="tm-role">Role</label>
                   <select id="tm-role" className="form-select" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-                    {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+                    {ROLES.map((r) => <option key={r} value={r}>{roleText(r)}</option>)}
                   </select>
                 </div>
               ) : null}
@@ -283,8 +285,8 @@ export default function TeamPanel() {
             </button>
             {!owner && <p className="text-muted small mt-2 mb-0">You add counter (STAFF) logins{head ? " for your store" : ""}. Only the owner gives other roles or makes someone the head of a store.</p>}
             {owner && <p className="text-muted small mt-2 mb-0">
-              <strong>MANAGER</strong> runs the store · <strong>STAFF</strong> sells, releases and receives at their location · <strong>SALES_AGENT</strong> takes orders · <strong>DELIVERY</strong> courier app only.
-              Only the owner works at every store. A manager or staff login works at the one store you choose.
+              <strong>MANAGER</strong> runs the store · <strong>STAFF</strong> sells, releases and receives at their location · <strong>SALES_AGENT</strong> takes orders · <strong>DELIVERY</strong> courier app only · <strong>Inventory manager</strong> looks after stock at one store: no selling, no money.
+              Only the owner works at every store. A manager, staff or inventory login works at the one store you choose.
             </p>}
           </div>
         </form>
@@ -444,11 +446,11 @@ export default function TeamPanel() {
                   <td className="small col-wide tm-contact">{m.phone ?? ""}{m.phone && m.email ? <br /> : null}{m.email ?? ""}</td>
                   <td className="tm-role" data-label="Role">
                     <select
-                      className="form-select form-select-sm" style={{ width: 140 }} aria-label={`Role of ${m.name ?? m.userId}`}
+                      className="form-select form-select-sm" style={{ width: 180 }} aria-label={`Role of ${m.name ?? m.userId}`}
                       value={m.role} disabled={!owner || m.role === "OWNER"}
                       onChange={(e) => changeRole(m.userId, e.target.value)}
                     >
-                      {(m.role === "OWNER" ? ["OWNER"] : ROLES).map((r) => <option key={r} value={r}>{r}</option>)}
+                      {(m.role === "OWNER" ? ["OWNER"] : ROLES).map((r) => <option key={r} value={r}>{roleText(r)}</option>)}
                     </select>
                   </td>
                   <td className="tm-loc" data-label="Location">
