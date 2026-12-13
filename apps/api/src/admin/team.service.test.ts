@@ -4,8 +4,9 @@ import { TeamService, INVITABLE_STORE_ROLES } from "./team.service.js";
 
 const svc = new TeamService();
 
-test("invitable roles are manager/staff/sales-agent/delivery", () => {
-  assert.deepEqual([...INVITABLE_STORE_ROLES], ["MANAGER", "STAFF", "SALES_AGENT", "DELIVERY"]);
+test("invitable roles are manager/staff/sales-agent/delivery/inventory", () => {
+  // 2026-12-13: INVENTORY = the stock-only Inventory manager login (owner gives it; teamRefusal keeps managers/heads to STAFF).
+  assert.deepEqual([...INVITABLE_STORE_ROLES], ["MANAGER", "STAFF", "SALES_AGENT", "DELIVERY", "INVENTORY"]);
 });
 
 test("invite rejects invalid email", async () => {
