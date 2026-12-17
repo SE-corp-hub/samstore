@@ -14,6 +14,7 @@ import { assertTransition, paymentEffectFor, type OrderState } from "../domain/o
 import { computeOrderTotals } from "../domain/pricing.js";
 import { taxColumnsFor } from "../domain/tax-store.js";
 import { LoyaltyService } from "../loyalty/loyalty.service.js";
+import { earnsOnHandOver } from "../domain/loyalty.js";
 import type { NotificationsService } from "../notifications/notifications.service.js";
 import { settleHandedOverOrder } from "../selling/settle-sale.js";
 import { priceAt } from "../domain/selling.js";
@@ -95,8 +96,9 @@ export class OrderAdminService {
       await settleForStatus(tx, { id: orderId, storeId }, toStatus);
     }, txOptions());
 
-    // Loyalty: award points when the order is delivered (and linked to a customer).
-    if (toStatus === "DELIVERED") {
+    // Loyalty: points when the rice is handed over (and the order has a customer): delivered, or an online or
+    // Facebook order picked up at the store.
+    if (earnsOnHandOver(toStatus, order.source)) {
       await this.awardLoyalty(orderId);
     }
 
@@ -116,10 +118,10 @@ export class OrderAdminService {
     return { ok: true, value: { id: orderId, status: toStatus } };
   }
 
-  /** Award loyalty points for a delivered order (idempotent via LoyaltyEntry). */
+  /** Award loyalty points for a handed-over order (idempotent via LoyaltyEntry). */
   private async awardLoyalty(orderId: string): Promise<void> {
     const loyalty = new LoyaltyService();
-    await loyalty.earnForDeliveredOrder(orderId);
+    await loyalty.earnForHandedOverOrder(orderId);
   }
 
   /** Order detail with items + history (for the admin). */
@@ -370,6 +372,8 @@ export class OrderAdminService {
       // Handed over at the counter: the checkout reservation is now consumed.
       await settleForStatus(tx, { id: orderId, storeId }, "COMPLETED");
     }, txOptions());
+    // An online or Facebook order picked up here earns its points, as a delivered one does.
+    if (earnsOnHandOver("COMPLETED", order.source)) await this.awardLoyalty(orderId);
     await cacheBust(cacheKey("orders", storeId));
     return { ok: true, value: { id: orderId, status: "COMPLETED" } };
   }

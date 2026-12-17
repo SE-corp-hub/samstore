@@ -268,6 +268,43 @@ test("a Facebook pick-up order paid by GCash still to be checked: a sale when pi
   assert.deepEqual([r.day(fx.bt).sales.count, r.day(fx.bt).sales.gcashMinor, r.day(fx.bt).sales.cashMinor, r.day(fx.bt).cash.expectedMinor], [1, 135_000, 0, 0]);
 });
 
+test("points: a Facebook or online pick-up earns its points when picked up, once, like a delivered order", async () => {
+  const fx = await fixture();
+  const sc = async () => {
+    const c = await prisma.customer.create({ data: { name: "Ana Cruz", phone: `+63${(await freshPhone()).slice(1)}` } });
+    return prisma.storeCustomer.create({ data: { storeId: fx.storeId, customerId: c.id } });
+  };
+  const points = async (id: string) => (await prisma.storeCustomer.findUniqueOrThrow({ where: { id } })).loyaltyBalancePoints;
+  const earned = (orderId: string) => prisma.loyaltyEntry.findMany({ where: { orderId, type: "EARN" } });
+
+  // Picked up with Complete now (Orders), on a Facebook order from the hub.
+  const ana = await sc();
+  const a = await place(fx, 1, { locationCode: "S2", deliveryType: "pickup", address: undefined, deliveryFeeMinor: 0 });
+  await prisma.order.update({ where: { id: a.orderId }, data: { storeCustomerId: ana.id } });
+  const done = await admin.completeNow(fx.storeId, a.orderId, fx.owner.userId);
+  assert.equal(done.ok, true, msg(done));
+  assert.equal(await points(ana.id), 1_350, "1 point per peso of ₱1,350");
+  assert.deepEqual((await earned(a.orderId)).map((e) => e.points), [1_350]);
+
+  // Picked up through the steps (Confirmed, Ready, Completed), on an online-shop order.
+  const ben = await sc();
+  const b = await place(fx, 2, { deliveryType: "pickup", address: undefined, deliveryFeeMinor: 0 });
+  await prisma.order.update({ where: { id: b.orderId }, data: { storeCustomerId: ben.id, source: "online" } });
+  for (const to of ["CONFIRMED", "READY", "COMPLETED"] as const) {
+    const r = await admin.transition(fx.storeId, b.orderId, to, undefined, { type: "OWNER", id: fx.owner.userId });
+    assert.equal(r.ok, true, msg(r));
+  }
+  assert.equal(await points(ben.id), 2_600, "no points before it is handed over, ₱2,600 once it is");
+  assert.equal((await earned(b.orderId)).length, 1);
+
+  // A pick-up with no customer on it earns nothing, and nothing breaks.
+  const c = await place(fx, 1, { deliveryType: "pickup", address: undefined, deliveryFeeMinor: 0 });
+  await prisma.order.update({ where: { id: c.orderId }, data: { storeCustomerId: null } });
+  const cDone = await admin.completeNow(fx.storeId, c.orderId, fx.owner.userId);
+  assert.equal(cDone.ok, true, msg(cDone));
+  assert.equal((await earned(c.orderId)).length, 0);
+});
+
 test("an order that names no store is the main store's; rice it held on Bahay Tindahan's shelf books Bahay Tindahan's profit share", async () => {
   const fx = await fixture();
   // 12 sacks, 10 on the main shelf: the main shelf first, the last 2 from another store's.

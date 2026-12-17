@@ -11,6 +11,16 @@ export function pointsEarnedFor(totalMinor: number, pointsPerPeso: number = POIN
   return Math.floor((totalMinor / MINOR_PER_PESO) * pointsPerPeso);
 }
 
+/**
+ * Does handing this order over earn points? A delivered order does. A picked-up order does when the customer
+ * ordered it themselves, online or on Facebook through SE Corp Hub; counter sales, pre-orders and agent orders
+ * don't earn here.
+ */
+export function earnsOnHandOver(status: string, source: string): boolean {
+  if (status === "DELIVERED") return true;
+  return status === "COMPLETED" && (source === "online" || source === "hub");
+}
+
 /** Points earned for an order total at the default rate (backward compatible). */
 export function pointsEarned(totalMinor: number): number {
   return pointsEarnedFor(totalMinor, POINTS_PER_PESO);
