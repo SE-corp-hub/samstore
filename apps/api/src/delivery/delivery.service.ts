@@ -119,7 +119,7 @@ export class DeliveryService {
     }
     // Award loyalty points when a delivery is completed (same rule as admin transition).
     if (toStatus === "DELIVERED") {
-      await new LoyaltyService().earnForDeliveredOrder(orderId);
+      await new LoyaltyService().earnForHandedOverOrder(orderId);
     }
     return { ok: true, value: { id: orderId, status: toStatus, paymentStatus } };
   }

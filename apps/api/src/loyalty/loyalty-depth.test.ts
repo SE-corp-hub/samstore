@@ -109,7 +109,7 @@ test("earn uses the store's configured rate", async () => {
   const store = await makeStore({ rate: 2 });
   const p = await makeCustomer(store.id);
   const order = await makeOrder(store.id, p.storeCustomerId, 10000); // ₱100
-  await svc.earnForDeliveredOrder(order.id);
+  await svc.earnForHandedOverOrder(order.id);
   const sc = await prisma.storeCustomer.findUnique({ where: { id: p.storeCustomerId } });
   assert.equal(sc?.loyaltyBalancePoints, 200, "2 pts per ₱1 → 200 pts");
 });
@@ -118,7 +118,7 @@ test("reversal is idempotent and never drops the balance below zero", async () =
   const store = await makeStore();
   const p = await makeCustomer(store.id);
   const order = await makeOrder(store.id, p.storeCustomerId, 3000); // ₱30 → 30 pts
-  await svc.earnForDeliveredOrder(order.id);
+  await svc.earnForHandedOverOrder(order.id);
 
   await svc.reverseForOrder(order.id, "order voided");
   const after1 = await prisma.storeCustomer.findUnique({ where: { id: p.storeCustomerId } });

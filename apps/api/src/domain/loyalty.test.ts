@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pointsEarned, pointsEarnedFor, redeemDiscountMinor, isRedeemable, pointsForDiscountMinor, expirablePoints } from "./loyalty.js";
+import { pointsEarned, pointsEarnedFor, redeemDiscountMinor, isRedeemable, pointsForDiscountMinor, expirablePoints, earnsOnHandOver } from "./loyalty.js";
 
 test("points earned: 1 point per peso", () => {
   assert.equal(pointsEarned(18000), 180); // ₱180 → 180 pts
@@ -84,4 +84,12 @@ test("expirablePoints: never more than what is on the balance", () => {
     { type: "REDEEM", points: -100, createdAt: old(20) }, // 140 aged → 100 consumed → 40 left
   ];
   assert.equal(expirablePoints(entries, cutoff), 40);
+});
+test("points come when the rice is handed over: delivered, or an online / Facebook order picked up", () => {
+  for (const source of ["online", "hub", "pos", "PRE_ORDER", "AGENT"]) assert.equal(earnsOnHandOver("DELIVERED", source), true, source);
+  assert.equal(earnsOnHandOver("COMPLETED", "online"), true);
+  assert.equal(earnsOnHandOver("COMPLETED", "hub"), true);
+  // Counter sales, pre-orders and agent orders don't earn here.
+  for (const source of ["pos", "PRE_ORDER", "AGENT"]) assert.equal(earnsOnHandOver("COMPLETED", source), false, source);
+  for (const status of ["RECEIVED", "CONFIRMED", "READY", "OUT_FOR_DELIVERY", "CANCELLED", "FAILED_DELIVERY"]) assert.equal(earnsOnHandOver(status, "online"), false, status);
 });

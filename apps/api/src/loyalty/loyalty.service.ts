@@ -78,8 +78,11 @@ export class LoyaltyService implements LoyaltyGateway {
     });
   }
 
-  /** Earn points for a delivered order (idempotent: only when order.storeCustomerId set). */
-  async earnForDeliveredOrder(orderId: string): Promise<void> {
+  /**
+   * Earn points for an order handed over to its customer: delivered, or an online / Facebook order picked up
+   * (domain/loyalty earnsOnHandOver; the callers check it). Once per order, and only when it has a customer.
+   */
+  async earnForHandedOverOrder(orderId: string): Promise<void> {
     const order = await prisma.order.findUnique({
       where: { id: orderId },
       include: { storeCustomer: true },

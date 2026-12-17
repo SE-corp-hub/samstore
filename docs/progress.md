@@ -1511,3 +1511,13 @@ The owner's Sales numbers plan in the hub (step 3, "Steps 2 to 4 finish", 29 Nov
 - `rice`: each item's name with its sales and its cost (the cost frozen on the line, as in the day's cost). The hub adds the names up by kind of rice, so the names here are never changed.
 - No link version change: an older hub reads past `parts`. No database change. No screen change here.
 - Tests: `integrations/hub-extras.test.ts` (1 new: `hubChannel`), `integrations/hub-extras-db.test.ts` (selling days test extended with the split, against a real database).
+
+## 2026-12-18 — Pick-up orders earn points
+
+Owner, 17 Dec 2026, asked whether customer points work on online orders. A delivered online or Facebook order earned its points, but a picked-up one ended `COMPLETED` and earned nothing, because points were only given on `DELIVERED`. The owner chose to fix it.
+
+- `domain/loyalty.ts` `earnsOnHandOver(status, source)`: a `DELIVERED` order earns (as before); a `COMPLETED` order earns when the customer ordered it themselves, `online` (the shop) or `hub` (Facebook through SE Corp Hub). Counter sales, pre-orders and agent orders still don't earn here.
+- `OrderAdminService.transition` (Ready → Completed) and `completeNow` (Complete now) give the points after the order is handed over. Still once per order and only when the order has a customer. A void or refund still takes them back.
+- `LoyaltyService.earnForDeliveredOrder` is now `earnForHandedOverOrder`.
+- No database change. No screen change.
+- Tests: `domain/loyalty.test.ts` (1 new), `selling/order-store.test.ts` (1 new, against a real database: Complete now on a Facebook pick-up, the Ready → Completed steps on a shop pick-up, a pick-up with no customer). It fails on the code before this change.
