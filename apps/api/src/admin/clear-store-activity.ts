@@ -24,6 +24,7 @@ export const CLEAR_TABLES = [
 /**
  * Setup and history: kept. AuditLog and the other history tables stay so "who did what" is never
  * lost. StoreCounter stays so order and slip numbers keep counting up (no number is used twice).
+ * VoiceLog stays: it holds the owner's voice test score (no sales, money or stock) and removes itself after 30 days.
  */
 export const KEEP_TABLES = [
   "Account", "AuditLog", "Campaign", "CampaignRecipient", "CannedReply", "Category", "Conversation",
@@ -32,7 +33,7 @@ export const KEEP_TABLES = [
   "Product", "ProductAddon", "ProductAddonOption", "ProductImage", "ProductPhoto", "ProductRelation",
   "ProductVariant", "PublicStoreLink", "RackSack", "Register", "RolePermission", "SecurityIncident", "SmsMessage",
   "StoreCounter", "StoreCustomer", "StoreCustomerAddress", "StoreMembership", "StoreSettings",
-  "StoreStatusHistory", "Supplier", "UserStore", "Voucher", "Warehouse",
+  "StoreStatusHistory", "Supplier", "UserStore", "VoiceLog", "Voucher", "Warehouse",
 ] as const;
 
 type Model = (typeof Prisma.dmmf.datamodel.models)[number];
