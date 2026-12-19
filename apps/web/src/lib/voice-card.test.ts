@@ -39,7 +39,7 @@ test("an order: customer found, two rice, Is this the order?, Add to cart puts t
   assert.equal(card.title, "Is this the order?");
   assert.equal(card.main, "Add to cart");
   assert.equal(card.customer?.title, "Customer: Nena · Bauan");
-  assert.deepEqual(card.rows.map((r) => [r.tone, r.title]), [["sure", "Alsa 25kg × 2"], ["sure", "Sinandomeng · per kilo 3 kg"]]);
+  assert.deepEqual(card.rows.map((r) => [r.tone, r.title]), [["sure", "Alsa 25kg ×\u00a02"], ["sure", "Sinandomeng · per kilo 3 kg"]]);
   assert.equal(stillToChoose(card, emptyState()), null);
   const plan = planOf(card, emptyState(), c, newKey);
   assert.deepEqual(plan.lines.map((l) => [l.productId, l.mode, l.value, l.sourceLocationId]), [["alsa", "PIECE", "2", null], ["sin-kg", "KILO", "3", null]]);

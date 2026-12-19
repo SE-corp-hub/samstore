@@ -90,7 +90,7 @@ export function formCard(ans: PosAnswer, ctx: FormContext): VoiceCard {
       : no(a, `Not found: “${a.heard || "?"}”`, "Not on the list. Say again, or tap it."));
     return null;
   };
-  const qtyWords = (it: FItem | null, q: number | null) => (q === null ? "how many? (type it)" : it?.loose ? kgText(q) : `× ${q}`);
+  const qtyWords = (it: FItem | null, q: number | null) => (q === null ? "how many? (type it)" : it?.loose ? kgText(q) : `×\u00a0${q}`);
 
   for (const a0 of ans.actions) {
     // A bare "sampung sako Alsa" on Stock in is stock arriving; on Count it is the number counted; on Move it is the rice to move.
@@ -146,7 +146,7 @@ export function formCard(ans: PosAnswer, ctx: FormContext): VoiceCard {
         if (a.storeId && a.storeId !== ctx.here && a.storeId !== "ANY" && a.storeId !== ALL) { rows.push(no(a, `This ${screen} is for ${placeName(ctx.here)}`, `For ${placeName(a.storeId)}, choose that store at the top first.`)); break; }
         const q = a.qty !== null && a.qty >= 0 ? a.qty : null;
         const row: CardRow = { ...base(a), op, qty: q };
-        const it = riceOf(a, { ...row, sub: q === null ? undefined : `${q}` }, (h) => `“${h}”${q !== null ? ` × ${q}` : ""}: which rice?`);
+        const it = riceOf(a, { ...row, sub: q === null ? undefined : `${q}` }, (h) => `“${h}”${q !== null ? ` ×\u00a0${q}` : ""}: which rice?`);
         if (!it) break;
         if (op === "count" && ctx.only && !ctx.only.includes(it.id)) { rows.push(no(a, `${it.name} is not on this count`, "Only the rice on the count sheet.")); break; }
         if (op === "stock_in" && ctx.only && !ctx.only.includes(it.id)) { rows.push(no(a, `${it.name} is not on this order`, "Choose “No order” to receive other rice.")); break; }
@@ -163,7 +163,7 @@ export function formCard(ans: PosAnswer, ctx: FormContext): VoiceCard {
         if (to && ctx.moveTo && !ctx.moveTo.includes(to)) { rows.push(no(a, `You cannot move rice into ${placeName(to)}`, "Only out of, or into, your own store.")); break; }
         const q = a.qty !== null && a.qty > 0 ? a.qty : null;
         const row: CardRow = { ...base(a), op: "move", qty: q, saidSource: from, sourceId: to, sub: `From ${placeName(from)} → ${to ? placeName(to) : "choose where to"}` };
-        const it = riceOf(a, row, (h) => `“${h}”${q !== null ? ` × ${q}` : ""}: which rice?`);
+        const it = riceOf(a, row, (h) => `“${h}”${q !== null ? ` ×\u00a0${q}` : ""}: which rice?`);
         if (!it) break;
         if (it.loose) { rows.push(no(a, `${it.name}: kilo rice is not moved`, "Kilos stay at the store's rack.")); break; }
         if (q !== null && !Number.isInteger(q)) { rows.push(no(a, `${it.name}: ${q}?`, "Whole sacks or packs only.")); break; }

@@ -170,6 +170,8 @@
   .vk-btns .vk-btn { flex: 1 1 8rem; }
   .vk-btns .vk-btn.vk-main { flex: 1 0 100%; order: 9; }
   .vk-why { text-align: left; }
+  /* The name gives way first, so a line's ✕ stays on its own row beside the amount. */
+  .vk-name { flex-basis: 6rem; }
 }
 @media (max-height: 499.98px) and (min-width: 600px) {
   /* Short and wide (for example 150 % zoom sideways): buttons stay in one row beside the total. */
@@ -216,8 +218,9 @@
   .vk-heard.vk-clamp .vk-more-txt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .vk-heard .vk-more:focus-visible { border-color: var(--vk-blue); outline: none; }
   .vk-heard.vk-clamp::after { content: "\25BE"; position: absolute; right: .75rem; top: .6rem; font-size: 1.2rem; color: var(--vk-muted); pointer-events: none; }
-  .vk-heard:not(.vk-clamp) { position: relative; padding-bottom: 3.75rem; }
-  .vk-heard:not(.vk-clamp) .vk-more { inset: auto .5rem .5rem auto; width: auto; height: 3rem; padding: 0 1rem; background: #fff; border-color: #C9BFA6; }
+  /* All words open: room under the words for the "Less" button. A short "Heard" has no button and no extra room. */
+  .vk-heard.vk-open { position: relative; padding-bottom: 3.75rem; }
+  .vk-heard.vk-open .vk-more { inset: auto .5rem .5rem auto; width: auto; height: 3rem; padding: 0 1rem; background: #fff; border-color: #C9BFA6; }
 }
 
 /* Outside microphones: sound level while listening, meter on the test card, blue info bar. */

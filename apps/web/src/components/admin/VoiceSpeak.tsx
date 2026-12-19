@@ -228,7 +228,7 @@ export function VoiceCardView({ card, st, setSt, heard, place, totalMinor, pract
           <span className="vk-tag">{place}{practice ? " · Practice: nothing changes" : ""}</span>
         </div>
         {heard && (
-          <div className={`vk-heard${long && !allWords ? " vk-clamp" : ""}`}>
+          <div className={`vk-heard${long ? (allWords ? " vk-open" : " vk-clamp") : ""}`}>
             <b>Heard:</b>{long && !allWords ? <span className="vk-heard-text"> “{heard}”</span> : <> “{heard}”</>}
             {long && <button type="button" className="vk-btn vk-more" aria-expanded={allWords} onClick={() => setAllWords(!allWords)}><span className="vk-more-txt">{allWords ? "Less" : "All words"}</span></button>}
           </div>
@@ -284,7 +284,7 @@ export function VoiceCardView({ card, st, setSt, heard, place, totalMinor, pract
             return (
               <div key={r.id} id={`vk-row-${r.id}`} className={`vk-row${tone}`}>
                 <span className="vk-ok" aria-hidden="true">{mark}</span>
-                <div className="vk-name"><b>{pickedName ? `${pickedName}${r.qty !== null && r.op === "add" ? ` × ${r.qty}` : ""}` : r.title}</b>{r.sub && <small>{r.sub}</small>}</div>
+                <div className="vk-name"><b>{pickedName ? `${pickedName}${r.qty !== null && r.op === "add" ? ` ×\u00a0${r.qty}` : ""}` : r.title}</b>{r.sub && <small>{r.sub}</small>}</div>
                 {r.amountMinor !== undefined && !r.choices?.length && !card.hidePrices && <b className="vk-amt">{pesoText(r.amountMinor)}</b>}
                 {r.removable && r.tone !== "info" && <button type="button" className="vk-btn vk-x" aria-label={`Remove ${r.title}`} onClick={() => remove(r.id)}>✕</button>}
                 {r.choices?.length ? <Opts label={r.title} choices={r.choices} value={picked} onPick={(id) => pick(r.id, id)} /> : null}

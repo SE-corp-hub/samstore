@@ -82,7 +82,7 @@ test("Stock in: rice and count fill the form at once; the owner's cost goes on t
 test("Count is blind: a number fills the sheet, stock questions are off, rice not on the sheet refused", () => {
   const c = ctx({ kind: "count", here: "s1", only: ["alsa", "planters"] });
   const card = formCard(ans([act({ op: "count", heard: "bilang Planters labindalawa", productId: "planters", qty: 12 }), act({ op: "ask_stock", heard: "ilan pa alsa", productId: "alsa" }), act({ op: "count", heard: "dino lima", productId: "dino5", qty: 5 })], { intent: "count" }), c);
-  assert.deepEqual(card.rows.map((r) => [r.tone, r.title]), [["sure", "Planters 25kg × 12"], ["no", "Not while counting"], ["no", "Samrice Dinorado 5kg is not on this count"]]);
+  assert.deepEqual(card.rows.map((r) => [r.tone, r.title]), [["sure", "Planters 25kg ×\u00a012"], ["no", "Not while counting"], ["no", "Samrice Dinorado 5kg is not on this count"]]);
   assert.ok(!fillsAtOnce(card), "a refused row: the card shows first");
   assert.deepEqual(formPlan(card, emptyState()).fills, [{ productId: "planters", qty: 12 }]);
   const kilo = formCard(ans([act({ op: "count", heard: "sinandomeng dalawampu't isa't kalahating kilo", productId: "sin-kg", qty: 21.5 })]), ctx({ kind: "count", here: "s1" }));

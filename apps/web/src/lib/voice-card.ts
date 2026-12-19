@@ -270,11 +270,11 @@ export function buildCard(ans: PosAnswer, ctx: CardContext): VoiceCard {
         if (!item) {
           const choices = productChoices(a.options, ctx);
           if (!choices.length) { rows.push(no(a, `Not found: “${a.heard || "?"}”`, "Not on this store's list. Tap it on the price list, or say again.")); break; }
-          rows.push({ ...base(a), tone: "choose", title: `“${a.heard || "?"}”${a.qty !== null ? ` × ${a.qty}` : ""}: which one?`, sub: "Choose one, or ✕ to remove it", choices });
+          rows.push({ ...base(a), tone: "choose", title: `“${a.heard || "?"}”${a.qty !== null ? ` ×\u00a0${a.qty}` : ""}: which one?`, sub: "Choose one, or ✕ to remove it", choices });
           break;
         }
         if (item.loose && ctx.screen === "preorder") { rows.push(no(a, `${item.name}: kilo rice is not on Pre-order`, "Sell kilos on POS.")); break; }
-        if (!item.loose && a.qty !== null && !Number.isInteger(a.qty)) { rows.push(no(a, `${item.name} × ${a.qty}: half a sack?`, `Only kilo rice can be halves. Tap the count on the ${cartW}.`)); break; }
+        if (!item.loose && a.qty !== null && !Number.isInteger(a.qty)) { rows.push(no(a, `${item.name} ×\u00a0${a.qty}: half a sack?`, `Only kilo rice can be halves. Tap the count on the ${cartW}.`)); break; }
         const row = addRow(a, item);
         rows.push(item.loose ? placeRow(row, item, 0, a.sourceStoreId) : placeRow(row, item, (row.qty ?? 1) + inCart(item.id, a.sourceStoreId), a.sourceStoreId));
         break;
@@ -395,7 +395,7 @@ export function buildCard(ans: PosAnswer, ctx: CardContext): VoiceCard {
     const unit = minor ?? it.priceMinor;
     const amount = peso ? Math.round(a.pesoAmount! * 100) : it.loose ? lineTotal(it, { mode: "KILO", value: String(qty), price: unit }) : (qty ?? 1) * unit;
     const already = ctx.lines.find((l) => l.productId === it.id && l.mode === (it.loose ? "KILO" : "PIECE") && l.price === undefined && minor === null && !l.sourceLocationId && !(a.sourceStoreId && a.sourceStoreId !== ctx.here));
-    const amountWords = peso ? `${pesoText(amount)} worth` : it.loose ? kgText(qty!) : `× ${qty}`;
+    const amountWords = peso ? `${pesoText(amount)} worth` : it.loose ? kgText(qty!) : `×\u00a0${qty}`;
     const bits: string[] = [];
     if (already && !peso) bits.push(`${amountOf(already)} → ${it.loose ? kgText(round3((Number(already.value) || 0) + qty!)) : (Number(already.value) || 0) + qty!} in the ${cartW}`);
     if (minor !== null && minor !== it.priceMinor) bits.push(`${pesoText(minor)} ${it.loose ? "per kilo" : "each"} · usual ${pesoText(it.priceMinor)}`);
