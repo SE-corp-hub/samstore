@@ -27,6 +27,8 @@ import { askConfirm } from "../../lib/ask";
 import { printSlip } from "../../lib/slip-print";
 import { getPrinterSettings } from "../../lib/printer-settings";
 import { peso, kg } from "../../lib/number-format";
+import { useVoiceForm } from "./VoiceForm";
+import { usePosKeys } from "../../lib/pos-keys";
 
 interface Loc { id: string; name: string; code: string | null; isActive: boolean }
 export interface CountRow { id: string; docNumber: string; kind: string; status: string; location: string; locationId: string; lines: number; startedAt: string; kulangValueMinor: number; sobraValueMinor: number; mine?: boolean; closing?: boolean }
@@ -258,6 +260,28 @@ export function CountSheet({ count, owner, onClose, onReload }: { count: CountDe
     onClose();
   };
 
+  // Voice (2026-12-19): "bilang Planters labindalawa" types 12 on this sheet. The count stays blind (no stock
+  // answers while it is open); Check the count and the signature stay taps.
+  const posKeys = usePosKeys();
+  const voice = useVoiceForm<Record<string, string>>({
+    kind: "count", locationId: count.locationId, placeName: count.location, keys: posKeys.on,
+    hidden: !editable || checking || !!result,
+    getCtx: () => ({
+      kind: "count", here: count.locationId, only: count.lines.map((l) => l.productId),
+      locations: [{ id: count.locationId, name: count.location, code: null, type: "STORE" }],
+      items: count.lines.map((l) => ({ id: l.productId, name: l.name, loose: l.loose, priceMinor: 0, costMinor: null, stock: {}, tracked: false })),
+    }),
+    snapshot: () => values,
+    restore: (v) => setValues(v),
+    apply: async (plan) => {
+      const filled = plan.fills.filter((f) => f.qty !== null);
+      if (!filled.length) return null;
+      setValues((cur) => ({ ...cur, ...Object.fromEntries(filled.map((f) => [f.productId, String(f.qty)])) }));
+      const names = filled.map((f) => { const l = count.lines.find((x) => x.productId === f.productId); return `${l?.name ?? "Rice"} ${l?.loose ? kg(f.qty! * 1000) : f.qty}`; });
+      return `Counted: ${names.join(", ")}`;
+    },
+  });
+
   if (result && count.closing) return <CloseStoreAfter countId={count.id} onClose={onClose} />;
   if (result) {
     return (
@@ -298,8 +322,11 @@ export function CountSheet({ count, owner, onClose, onReload }: { count: CountDe
               <input className="form-check-input" type="checkbox" role="switch" id="ct-left" checked={onlyLeft} onChange={(e) => setOnlyLeft(e.target.checked)} />
               <label className="form-check-label" htmlFor="ct-left">Only not counted yet</label>
             </div>
+            {voice.speak("inline")}
             <button type="button" className="btn btn-outline-primary ms-auto" onClick={printSheet}><i className="bi bi-printer me-1" aria-hidden="true"></i>Print count sheet</button>
           </div>
+          {voice.overlays}
+          {voice.floating}
         </>
       )}
       {!editable && count.status !== "CANCELLED" && typeof count.kulangValueMinor === "number" && <p>Short <strong className="text-danger">{peso(count.kulangValueMinor)}</strong> · Over <strong>{peso(count.sobraValueMinor)}</strong></p>}

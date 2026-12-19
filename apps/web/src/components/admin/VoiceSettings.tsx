@@ -1,0 +1,218 @@
+"use client";
+
+// Settings › Voice ordering (owner), 2026-12-19: Speak on per store, who may speak, practice mode, Learning progress
+// with "Switch to Haiku", new words to approve, other names for rice and customers, and the voice log.
+// The voice test (microphone, real orders, test list) stays below this, in VoiceTest.
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { API_URL } from "../../config";
+import { adminHeaders } from "../../lib/admin";
+import { toast } from "../../lib/toast";
+
+interface Settings { who: "owner" | "managers" | "all"; practice: boolean; mode: "learning" | "haiku"; switchedAt: string | null; on: Record<string, boolean>; places: { id: string; name: string; code: string | null; type: string }[] }
+interface Goal { id: string; label: string; done: boolean; now: string; goal: string }
+interface Progress { mode: "learning" | "haiku"; goals: Goal[]; ready: boolean; slipping: boolean; haikuMatch: number | null; sonnetMatch: number | null; steps: number; days: number }
+interface Word { id: string; kind: "product" | "customer"; word: string; target: string; count: number; lastSaid: string | null }
+interface Named { id: string; name: string; words: string[] }
+interface LogRow { id: string; at: string; who: string; store: string; screen: string; heard: string | null; error: string | null; intent: string | null; rows: number; outcome: string | null; practice: boolean }
+
+async function call<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
+  const res = await fetch(`${API_URL}/admin/voice/${path}`, {
+    method: init?.method ?? "GET",
+    headers: { ...(init?.body !== undefined ? { "Content-Type": "application/json" } : {}), ...adminHeaders() },
+    ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(body?.message ?? body?.errors?.[0] ?? "Did not work. Try again.");
+  return body as T;
+}
+
+function Switch({ id, on, label, sub, onChange, busy }: { id: string; on: boolean; label: string; sub?: string; onChange: (v: boolean) => void; busy?: boolean }) {
+  return (
+    <div className="vk-switch">
+      <span className="vk-switch-hit">
+        <button id={id} type="button" role="switch" className="vk-toggle" aria-checked={on} aria-labelledby={`${id}-l`} disabled={busy} onClick={() => onChange(!on)}></button>
+      </span>
+      <label id={`${id}-l`} htmlFor={id}><span><b>{label}</b>{sub && <><br /><span className="vk-note">{sub}</span></>}</span></label>
+    </div>
+  );
+}
+
+const WHO: { id: Settings["who"]; label: string; sub: string }[] = [
+  { id: "owner", label: "Owner only", sub: "Start here (the plan's first weeks)." },
+  { id: "managers", label: "Owner and managers", sub: "Managers and store heads at their own store." },
+  { id: "all", label: "Everyone who sells", sub: "Every counter login at its own store." },
+];
+const SCREEN: Record<string, string> = { pos: "POS", preorder: "Pre-order", products: "Products", inventory: "Stock" };
+const OUTCOME: Record<string, string> = { ok: "OK as shown", changed: "OK after a fix", cancel: "Cancelled" };
+
+export default function VoiceSettings() {
+  const [s, setS] = useState<Settings | null>(null);
+  const [p, setP] = useState<Progress | null>(null);
+  const [words, setWords] = useState<Word[]>([]);
+  const [named, setNamed] = useState<{ products: Named[]; customers: Named[] } | null>(null);
+  const [log, setLog] = useState<LogRow[] | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [nameKind, setNameKind] = useState<"products" | "customers">("products");
+  const [nameQ, setNameQ] = useState("");
+  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  const [confirmSwitch, setConfirmSwitch] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const [a, b, c] = await Promise.all([call<Settings>("settings"), call<Progress>("progress"), call<{ words: Word[] }>("words")]);
+      setS(a); setP(b); setWords(c.words);
+    } catch (e) { setProblem(e instanceof Error ? e.message : "Could not load voice ordering."); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  const save = async (patch: Partial<Pick<Settings, "who" | "practice" | "on">>) => {
+    if (!s) return;
+    setBusy(true);
+    try { setS(await call<Settings>("settings", { method: "PATCH", body: patch })); toast("Saved"); }
+    catch (e) { toast(e instanceof Error ? e.message : "Not saved", "danger"); }
+    finally { setBusy(false); }
+  };
+  const switchTo = async (to: "haiku" | "learning") => {
+    setBusy(true);
+    try { setP(await call<Progress>("mode", { method: "POST", body: { to } })); setS((x) => (x ? { ...x, mode: to } : x)); toast(to === "haiku" ? "Switched to Haiku" : "Back to Sonnet (learning)"); }
+    catch (e) { toast(e instanceof Error ? e.message : "Not switched", "danger"); }
+    finally { setBusy(false); setConfirmSwitch(false); }
+  };
+  const decide = async (w: Word, yes: boolean) => {
+    try { setWords((await call<{ words: Word[] }>(`words/${encodeURIComponent(w.id)}`, { method: "POST", body: { yes } })).words); toast(yes ? `“${w.word}” = ${w.target}` : "Not saved"); if (named) setNamed(null); }
+    catch (e) { toast(e instanceof Error ? e.message : "Did not work", "danger"); }
+  };
+  const openNames = async () => {
+    try { setNamed(await call<{ products: Named[]; customers: Named[] }>("also-called")); }
+    catch (e) { toast(e instanceof Error ? e.message : "Could not load", "danger"); }
+  };
+  const saveNames = async (kind: "product" | "customer", id: string, text: string) => {
+    try {
+      const r = await call<{ words: string[] }>(`also-called/${kind}/${encodeURIComponent(id)}`, { method: "PUT", body: { words: text.split(",").map((w) => w.trim()).filter(Boolean) } });
+      setNamed((n) => (n ? { ...n, [kind === "product" ? "products" : "customers"]: n[kind === "product" ? "products" : "customers"].map((x) => (x.id === id ? { ...x, words: r.words } : x)) } : n));
+      setEditing(null); toast("Saved");
+    } catch (e) { toast(e instanceof Error ? e.message : "Not saved", "danger"); }
+  };
+  const openLog = async () => {
+    try { setLog((await call<{ steps: LogRow[] }>("log?limit=60")).steps); }
+    catch (e) { toast(e instanceof Error ? e.message : "Could not load", "danger"); }
+  };
+  const shown = useMemo(() => {
+    const list = named ? named[nameKind] : [];
+    const q = nameQ.trim().toLowerCase();
+    return (q ? list.filter((x) => x.name.toLowerCase().includes(q) || x.words.some((w) => w.toLowerCase().includes(q))) : list).slice(0, 40);
+  }, [named, nameKind, nameQ]);
+
+  if (problem) return <div className="alert alert-danger" role="alert">{problem}</div>;
+  if (!s || !p) return <p className="text-muted" role="status">Loading voice ordering…</p>;
+  const stores = s.places.filter((x) => x.type !== "WAREHOUSE");
+  const stock = s.places.filter((x) => x.type === "WAREHOUSE");
+
+  return (
+    <div className="vk voice-settings d-flex flex-column gap-3 mb-3">
+      <section className="vk-box" aria-labelledby="vs-on">
+        <h2 id="vs-on">Speak on POS</h2>
+        <p className="vk-note">Starts off. Turn it on store by store (the plan: Bogs and Lucy first). The Speak button then shows on POS and Pre-order there.</p>
+        {stores.map((x) => <Switch key={x.id} id={`vs-on-${x.id}`} on={!!s.on[x.id]} busy={busy} label={x.name} sub={s.on[x.id] ? "Speak shows here" : "Off"} onChange={(v) => void save({ on: { [x.id]: v } })} />)}
+        {stock.map((x) => <Switch key={x.id} id={`vs-on-${x.id}`} on={!!s.on[x.id]} busy={busy} label={`${x.name} (stock only)`} sub="Speak on Stock in, Count and Move stock there" onChange={(v) => void save({ on: { [x.id]: v } })} />)}
+      </section>
+
+      <section className="vk-box" aria-labelledby="vs-who">
+        <h2 id="vs-who">Who may tap Speak</h2>
+        <div className="vk-opts" role="radiogroup" aria-labelledby="vs-who">
+          {WHO.map((w) => <button key={w.id} type="button" role="radio" className="vk-opt" aria-checked={s.who === w.id} aria-pressed={s.who === w.id} disabled={busy} onClick={() => void save({ who: w.id })}>{w.label}<small>{w.sub}</small></button>)}
+        </div>
+        <Switch id="vs-practice" on={s.practice} busy={busy} label="Practice mode" sub="Cards show, but nothing goes in the cart. Good for the first week." onChange={(v) => void save({ practice: v })} />
+      </section>
+
+      <section className="vk-box" aria-labelledby="vs-learn">
+        <h2 id="vs-learn">Learning progress</h2>
+        <p className="vk-note">{p.mode === "learning"
+          ? "Now learning: Sonnet reads every order; Haiku answers the same words quietly. Switch when every goal has a tick."
+          : "Now on Haiku (cheaper). Sonnet reads only when Haiku's answer fails the app's checks."}</p>
+        {p.slipping && <div className="vk-row vk-no"><span className="vk-ok" aria-hidden="true">!</span><div className="vk-name"><b>Haiku is slipping</b><small>Under 92% three days in a row.</small></div><button type="button" className="vk-btn" disabled={busy} onClick={() => void switchTo("learning")}>Go back to Sonnet</button></div>}
+        <table className="vk-table vk-stack">
+          <thead><tr><th>Goal</th><th>Now</th><th>Ready when</th></tr></thead>
+          <tbody>
+            {p.goals.map((g) => (
+              <tr key={g.id}>
+                <td data-label="Goal"><span aria-hidden="true">{g.done ? "✓ " : "○ "}</span><b>{g.label}</b><span className="visually-hidden">{g.done ? " (done)" : " (not yet)"}</span></td>
+                <td data-label="Now">{g.now}</td>
+                <td data-label="Ready when">{g.goal}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {p.mode === "learning" && (p.ready
+          ? (confirmSwitch
+            ? <div className="vk-row"><div className="vk-name"><b>Switch to Haiku?</b><small>About ₱115 to ₱155 a month at 100 orders a day. You can go back to Sonnet any time.</small></div><button type="button" className="vk-btn" onClick={() => setConfirmSwitch(false)}>Cancel</button><button type="button" className="vk-btn vk-main" disabled={busy} onClick={() => void switchTo("haiku")}>Switch to Haiku</button></div>
+            : <button type="button" className="vk-btn vk-main align-self-start" onClick={() => setConfirmSwitch(true)}>Ready to switch: Switch to Haiku</button>)
+          : <p className="vk-note mb-0">Not ready to switch yet.</p>)}
+        {p.mode === "haiku" && !p.slipping && <button type="button" className="vk-btn align-self-start" disabled={busy} onClick={() => void switchTo("learning")}>Go back to Sonnet</button>}
+      </section>
+
+      <section className="vk-box" aria-labelledby="vs-words">
+        <h2 id="vs-words">New words{words.length ? ` (${words.length})` : ""}</h2>
+        <p className="vk-note">Words sellers used for the rice or customer they picked on the card. Yes saves the word, so next time it needs no pick.</p>
+        {words.length === 0 && <p className="vk-note mb-0">None waiting.</p>}
+        {words.map((w) => (
+          <div key={w.id} className="vk-row vk-plain">
+            <div className="vk-name"><b>“{w.word}” = {w.target}</b><small>{w.kind === "product" ? "Rice" : "Customer"} · said {w.count} {w.count === 1 ? "time" : "times"}{w.lastSaid ? ` · “${w.lastSaid}”` : ""}</small></div>
+            <button type="button" className="vk-btn" onClick={() => void decide(w, false)}>No</button>
+            <button type="button" className="vk-btn vk-go" onClick={() => void decide(w, true)}>Yes</button>
+          </div>
+        ))}
+      </section>
+
+      <section className="vk-box" aria-labelledby="vs-names">
+        <h2 id="vs-names">Other names (Also called)</h2>
+        <p className="vk-note">What sellers call a rice or a customer, for example Dino for Riz Dinorado. Separate names with commas.</p>
+        {!named ? <button type="button" className="vk-btn align-self-start" onClick={() => void openNames()}>Show the names</button> : (
+          <>
+            <div className="vk-seg" role="group" aria-label="Rice or customers">
+              <button type="button" className="vk-opt" aria-pressed={nameKind === "products"} onClick={() => setNameKind("products")}>Rice</button>
+              <button type="button" className="vk-opt" aria-pressed={nameKind === "customers"} onClick={() => setNameKind("customers")}>Customers</button>
+            </div>
+            <div className="vk-field"><label htmlFor="vs-q">Search</label><input id="vs-q" className="vk-input" value={nameQ} onChange={(e) => setNameQ(e.target.value)} /></div>
+            {shown.map((x) => (
+              <div key={x.id} className="vk-row vk-plain">
+                <div className="vk-name"><b>{x.name}</b><small>{x.words.length ? x.words.join(", ") : "No other names"}</small></div>
+                {editing?.id === x.id ? (
+                  <div className="vk-grid2" style={{ flex: "1 0 100%" }}>
+                    <div className="vk-field"><label htmlFor={`vs-n-${x.id}`}>Also called</label><input id={`vs-n-${x.id}`} className="vk-input" value={editing.text} onChange={(e) => setEditing({ id: x.id, text: e.target.value })} /></div>
+                    <div className="d-flex gap-2 align-items-end">
+                      <button type="button" className="vk-btn" onClick={() => setEditing(null)}>Cancel</button>
+                      <button type="button" className="vk-btn vk-main" onClick={() => void saveNames(nameKind === "products" ? "product" : "customer", x.id, editing.text)}>Save</button>
+                    </div>
+                  </div>
+                ) : <button type="button" className="vk-btn" onClick={() => setEditing({ id: x.id, text: x.words.join(", ") })}>Change</button>}
+              </div>
+            ))}
+          </>
+        )}
+      </section>
+
+      <section className="vk-box" aria-labelledby="vs-log">
+        <h2 id="vs-log">Voice log</h2>
+        <p className="vk-note">Who spoke, where, the words heard and what was kept. Words only, never the recording; kept 30 days.</p>
+        {!log ? <button type="button" className="vk-btn align-self-start" onClick={() => void openLog()}>Show the voice log</button> : log.length === 0 ? <p className="vk-note mb-0">Nothing yet.</p> : (
+          <table className="vk-table vk-stack">
+            <thead><tr><th>When</th><th>Who · where</th><th>Heard</th><th>Result</th></tr></thead>
+            <tbody>
+              {log.map((r) => (
+                <tr key={r.id}>
+                  <td data-label="When" className="text-nowrap">{new Date(r.at).toLocaleString("en-PH", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</td>
+                  <td data-label="Who">{r.who} · {r.store} · {SCREEN[r.screen] ?? r.screen}</td>
+                  <td data-label="Heard">{r.heard ? `“${r.heard}”` : "—"}</td>
+                  <td data-label="Result">{r.error ?? (r.outcome ? OUTCOME[r.outcome] ?? r.outcome : "Card shown")}{r.practice ? " (practice)" : ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+    </div>
+  );
+}

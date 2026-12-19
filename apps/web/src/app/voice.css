@@ -1,0 +1,247 @@
+/* Voice ordering (2026-12-19): Speak button, voice cards, Settings › Voice ordering and the speaking guide.
+   Ported from the plan's size-tested kit (14 sizes x 3 text sizes, 0 voice problems). Everything is in rem so the
+   app's Text size (16 / 18 / 20 px on <html>) applies. Scoped under .vk so nothing else on the page changes. */
+.vk, .vk * { box-sizing: border-box; }
+.vk {
+  --vk-ink: #1F2328; --vk-muted: #4A4F57; --vk-line: #D9D2C3; --vk-cream: #FBF7EE;
+  --vk-green: #1F6F3F; --vk-green-dark: #17562F; --vk-green-bg: #EAF5EE; --vk-green-line: #8CC49E;
+  --vk-red: #A3201B; --vk-red-bg: #FCECEA; --vk-red-line: #D98A85;
+  --vk-amber: #6F4800; --vk-amber-bg: #FFF3D6; --vk-amber-line: #B7791F;
+  --vk-blue: #0B4F8A; --vk-blue-bg: #E8F1FA; --vk-blue-line: #7FA9D3;
+  --vk-grey: #E6E1D9; --vk-heard: #EEF0F3;
+  --vk-tap: max(48px, 2.75rem);
+  font-family: inherit; color: var(--vk-ink); line-height: 1.4; font-size: 1rem;
+}
+.vk :focus-visible { outline: 3px solid #C0421F; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .vk * { animation: none !important; transition: none !important; } }
+
+/* ---------- Speak button row (POS, Pre-order, Products, Inventory) ---------- */
+.vk-speak-row { display: flex; gap: .5rem; align-items: stretch; margin: 0 0 .5rem; flex: none; }
+.vk-speak {
+  flex: 1 1 auto; min-width: 0; min-height: max(52px, 3rem); border: 0; border-radius: .85rem;
+  background: var(--vk-green); color: #fff; font: inherit; font-size: 1.2rem; font-weight: 800;
+  display: flex; align-items: center; justify-content: center; gap: .6rem; padding: .35rem .9rem; cursor: pointer;
+}
+.vk-speak .vk-mic { width: 1.5rem; height: 1.5rem; flex: none; }
+.vk-speak .vk-sub { font-size: 1rem; font-weight: 600; opacity: 1; overflow-wrap: anywhere; }
+.vk-speak[data-state^="listening"] { background: var(--vk-red); }
+.vk-speak[data-state="working"] { background: var(--vk-ink); }
+.vk-speak[data-state="waking"] { background: var(--vk-amber-bg); color: var(--vk-amber); border: 2px solid var(--vk-amber-line); }
+.vk-speak[data-state="offline"], .vk-speak[data-state="limit"], .vk-speak[data-state="closed"] { background: var(--vk-grey); color: var(--vk-muted); cursor: default; }
+.vk-dot { width: .8rem; height: .8rem; border-radius: 50%; background: #fff; flex: none; animation: vk-pulse 1s infinite; }
+@keyframes vk-pulse { 50% { opacity: .35; } }
+.vk-spin { width: 1.2rem; height: 1.2rem; border-radius: 50%; border: 3px solid rgba(255,255,255,.35); border-top-color: #fff; animation: vk-rot .8s linear infinite; flex: none; }
+@keyframes vk-rot { to { transform: rotate(360deg); } }
+.vk-side-btn {
+  flex: none; min-width: max(52px, 3rem); min-height: max(52px, 3rem); border-radius: .85rem; font: inherit; font-weight: 800;
+  font-size: 1.2rem; background: #fff; color: var(--vk-ink); border: 2px solid var(--vk-ink); cursor: pointer; padding: 0 .6rem;
+}
+.vk-side-btn.vk-stop { border-color: var(--vk-red); color: var(--vk-red); }
+.vk-heard-line { margin: -.25rem 0 .5rem; font-size: 1rem; color: var(--vk-muted); overflow-wrap: anywhere; }
+/* Compact form: Speak sits inside the finder bar instead of its own row. */
+.vk-speak-row.vk-inline { margin: 0; flex: 0 0 auto; }
+.vk-speak-row.vk-inline .vk-speak { font-size: 1.1rem; padding: .3rem .8rem; }
+
+/* ---------- Cards (dialogs) ---------- */
+.vk-overlay {
+  position: fixed; inset: 0; z-index: 3000; display: flex; align-items: center; justify-content: center;
+  padding: 1rem; background: rgba(31, 35, 40, .5);
+}
+.vk-card {
+  background: #fff; border-radius: 1.1rem; width: min(46rem, 100%); max-height: 100%;
+  display: flex; flex-direction: column; box-shadow: 0 .75rem 2.5rem rgba(0,0,0,.3); overflow: hidden;
+}
+.vk-card.vk-wide { width: min(58rem, 100%); }
+.vk-card.vk-narrow { width: min(34rem, 100%); }
+.vk-head { padding: 1rem 1.25rem .5rem; display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem; flex: none; }
+.vk-head h2 { margin: 0; font-size: 1.5rem; line-height: 1.2; flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+.vk-tag { font-size: 1rem; color: var(--vk-muted); font-weight: 600; }
+.vk-tag.vk-blue { color: var(--vk-blue); }
+.vk-heard {
+  margin: 0 1.25rem .5rem; padding: .5rem .75rem; border-radius: .7rem; background: var(--vk-heard);
+  font-size: 1rem; color: #2E333A; flex: none; overflow-wrap: anywhere;
+}
+.vk-heard.vk-clamp { display: flex; align-items: center; gap: .5rem; }
+.vk-heard.vk-clamp .vk-heard-text { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vk-heard .vk-more { flex: none; }
+.vk-body { padding: .25rem 1.25rem .75rem; overflow-y: auto; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: .5rem; overscroll-behavior: contain; }
+.vk-foot { flex: none; padding: .75rem 1.25rem 1rem; border-top: 1px solid var(--vk-line); display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; background: #fff; }
+.vk-total { flex: 1 1 12rem; font-size: 1.3rem; font-weight: 800; min-width: 0; }
+.vk-total small { display: block; font-size: 1rem; font-weight: 600; color: var(--vk-muted); }
+.vk-btns { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: flex-end; flex: 1 1 auto; }
+.vk-btn {
+  min-height: var(--vk-tap); min-width: var(--vk-tap); padding: .45rem 1.1rem; border-radius: .75rem; font: inherit; font-size: 1.05rem;
+  font-weight: 700; border: 2px solid var(--vk-ink); background: #fff; color: var(--vk-ink); cursor: pointer; line-height: 1.2;
+}
+.vk-btn.vk-main { background: var(--vk-green); border-color: var(--vk-green); color: #fff; font-size: 1.15rem; padding-inline: 1.4rem; }
+.vk-btn.vk-blue { border-color: var(--vk-blue); color: var(--vk-blue); }
+.vk-btn.vk-amber { border-color: var(--vk-amber-line); color: var(--vk-amber); background: var(--vk-amber-bg); }
+.vk-btn .vk-btn-sub { display: block; font-size: 1rem; font-weight: 600; }
+.vk-why { flex: 1 0 100%; text-align: right; font-size: 1rem; font-weight: 700; color: var(--vk-amber); }
+.vk-note { font-size: 1rem; color: var(--vk-muted); margin: 0; }
+.vk-p { margin: 0; font-size: 1.05rem; }
+
+/* Rows */
+.vk-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .75rem; padding: .5rem .75rem; border-radius: .75rem;
+  border: 2px solid var(--vk-green-line); background: var(--vk-green-bg);
+}
+.vk-row.vk-ask { border-color: var(--vk-amber-line); background: var(--vk-amber-bg); }
+.vk-row.vk-no { border-color: var(--vk-red-line); background: var(--vk-red-bg); }
+.vk-row.vk-info { border-color: var(--vk-blue-line); background: var(--vk-blue-bg); }
+.vk-row.vk-plain { border-color: var(--vk-line); background: #fff; }
+.vk-ok { width: 1.75rem; height: 1.75rem; border-radius: 50%; background: var(--vk-green); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 800; flex: none; font-size: 1rem; }
+.vk-ask .vk-ok { background: var(--vk-amber); }
+.vk-no .vk-ok { background: var(--vk-red); }
+.vk-info .vk-ok { background: var(--vk-blue); }
+.vk-name { flex: 1 1 11rem; min-width: 0; font-size: 1.1rem; overflow-wrap: anywhere; }
+.vk-name small { display: block; font-size: 1rem; color: var(--vk-muted); }
+.vk-ask .vk-name small { color: var(--vk-amber); }
+.vk-amt { margin-left: auto; font-size: 1.1rem; font-weight: 800; white-space: nowrap; }
+.vk-x { flex: none; }
+.vk-change { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .6rem; margin-left: auto; font-size: 1.1rem; }
+.vk-old { text-decoration: line-through; color: var(--vk-muted); }
+.vk-new { font-weight: 800; }
+.vk-arrow { color: var(--vk-muted); }
+
+/* Choices */
+.vk-opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr)); gap: .5rem; flex: none; }
+.vk-opt {
+  min-height: var(--vk-tap); text-align: left; padding: .4rem .75rem; border-radius: .7rem; border: 2px solid var(--vk-amber-line);
+  background: #fff; color: #4F3300; font: inherit; font-size: 1.05rem; font-weight: 700; cursor: pointer;
+}
+.vk-opt small { display: block; font-size: 1rem; font-weight: 600; color: var(--vk-muted); }
+.vk-opt[aria-pressed="true"] { background: var(--vk-green); border-color: var(--vk-green); color: #fff; }
+.vk-opt[aria-pressed="true"] small { color: #fff; }
+.vk-seg { display: flex; flex-wrap: wrap; gap: .5rem; flex: none; }
+.vk-seg .vk-opt { flex: 1 1 9rem; text-align: center; }
+.vk-label { font-weight: 700; font-size: 1.05rem; flex: none; }
+.vk-row > .vk-opts, .vk-row > .vk-seg, .vk-row > .vk-label { flex: 1 0 100%; }
+
+/* Forms */
+.vk-field { display: flex; flex-direction: column; gap: .25rem; flex: 1 1 14rem; min-width: 0; }
+.vk-field label { font-weight: 700; font-size: 1.05rem; }
+.vk-input { min-height: var(--vk-tap); border-radius: .6rem; border: 2px solid #8C8577; padding: .35rem .7rem; font: inherit; font-size: 1.1rem; width: 100%; background: #fff; color: var(--vk-ink); }
+.vk-input.vk-filled { border-color: var(--vk-green); background: var(--vk-green-bg); }
+.vk-sign { min-height: 6rem; border: 2px dashed #8C8577; border-radius: .7rem; display: flex; align-items: center; justify-content: center; color: var(--vk-muted); font-size: 1.05rem; flex: none; }
+.vk-grid2 { display: flex; flex-wrap: wrap; gap: .75rem; }
+.vk-table { width: 100%; border-collapse: collapse; font-size: 1.05rem; }
+.vk-table th, .vk-table td { text-align: left; padding: .45rem .5rem; border-bottom: 1px solid var(--vk-line); vertical-align: top; overflow-wrap: anywhere; }
+.vk-table td.vk-num, .vk-table th.vk-num { text-align: right; white-space: nowrap; }
+
+/* Bars and toasts */
+.vk-undo {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; padding: .5rem .75rem; border-radius: .75rem;
+  background: var(--vk-ink); color: #fff; font-size: 1.05rem; font-weight: 700; margin: 0 0 .5rem;
+}
+.vk-undo span { flex: 1 1 10rem; }
+.vk-undo .vk-btn { background: #fff; border-color: #fff; }
+.vk-practice { padding: .4rem .75rem; border-radius: .6rem; background: var(--vk-blue-bg); color: var(--vk-blue); font-weight: 700; border: 2px solid var(--vk-blue-line); }
+
+/* Full pages (Settings, guide) */
+.vk-page { max-width: 60rem; margin: 0 auto; padding: 1rem; display: flex; flex-direction: column; gap: 1rem; }
+.vk-page h1 { font-size: 1.6rem; margin: 0; }
+.vk-box { background: #fff; border: 1px solid var(--vk-line); border-radius: 1rem; padding: 1rem 1.1rem; display: flex; flex-direction: column; gap: .6rem; }
+.vk-box h2 { font-size: 1.25rem; margin: 0; }
+.vk-switch { display: flex; align-items: center; gap: .75rem; min-height: var(--vk-tap); font-size: 1.05rem; flex-wrap: wrap; }
+.vk-switch .vk-toggle { width: 4.4rem; min-height: var(--vk-tap); background: transparent; position: relative; flex: none; border: 0; cursor: pointer; padding: 0; }
+.vk-switch .vk-toggle::before { content: ""; position: absolute; left: .5rem; top: 50%; width: 3.4rem; height: 2rem; margin-top: -1rem; border-radius: 1rem; background: var(--vk-green); }
+.vk-switch .vk-toggle::after { content: ""; position: absolute; top: 50%; margin-top: -.8rem; left: 2.1rem; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: #fff; }
+.vk-switch .vk-toggle[aria-checked="false"]::before { background: #6F6A60; }
+.vk-switch .vk-toggle[aria-checked="false"]::after { left: .7rem; }
+.vk-switch > span { flex: 1 1 12rem; min-width: 0; }
+.vk-switch label { flex: 1 1 12rem; min-width: 0; display: flex; align-items: center; gap: .75rem; cursor: pointer; padding: .25rem 0; }
+.vk-switch-hit { display: flex; align-items: center; min-height: var(--vk-tap); min-width: var(--vk-tap); justify-content: center; }
+.vk-guide-sec { display: flex; flex-direction: column; gap: .35rem; }
+.vk-guide-sec h3 { margin: 0; font-size: 1.15rem; }
+.vk-say { padding: .35rem .7rem; border-radius: .6rem; background: var(--vk-green-bg); border-left: .3rem solid var(--vk-green); font-size: 1.05rem; overflow-wrap: anywhere; }
+
+/* ---------- Phones and small screens: the card becomes a full screen sheet ---------- */
+@media (max-width: 599.98px), (max-height: 499.98px) {
+  .vk-overlay { padding: 0; align-items: stretch; }
+  .vk-card, .vk-card.vk-wide, .vk-card.vk-narrow { width: 100%; max-height: none; height: 100%; border-radius: 0; }
+  .vk-head h2 { font-size: 1.35rem; }
+  .vk-head { padding: .75rem 1rem .4rem; }
+  .vk-heard { margin: 0 1rem .4rem; }
+  .vk-body { padding: .25rem 1rem .75rem; }
+  .vk-foot { padding: .6rem 1rem calc(.75rem + env(safe-area-inset-bottom)); gap: .5rem; }
+  .vk-total { flex: 1 0 100%; }
+  .vk-btns { flex: 1 0 100%; gap: .5rem; }
+  .vk-btns .vk-btn { flex: 1 1 8rem; }
+  .vk-btns .vk-btn.vk-main { flex: 1 0 100%; order: 9; }
+  .vk-why { text-align: left; }
+  /* The name gives way first, so a line's ✕ stays on its own row beside the amount. */
+  .vk-name { flex-basis: 6rem; }
+}
+@media (max-height: 499.98px) and (min-width: 600px) {
+  /* Short and wide (for example 150 % zoom sideways): buttons stay in one row beside the total. */
+  .vk-total { flex: 1 1 10rem; }
+  .vk-btns { flex: 1 1 auto; }
+  .vk-btns .vk-btn.vk-main { flex: 0 1 auto; order: 0; }
+  .vk-btns .vk-btn { flex: 0 1 auto; }
+  .vk-heard:not(.vk-clamp) { max-height: 3.2em; overflow: auto; }
+}
+.vk .visually-hidden, .vk-sr { position: absolute !important; width: 1px !important; height: 1px !important; overflow: hidden !important; clip: rect(0 0 0 0) !important; white-space: nowrap !important; }
+.vk-btn.vk-go { border-color: var(--vk-green); color: var(--vk-green); }
+.vk-speak-row.vk-inline .vk-sub { display: none; }
+/* Phone, sale started: Speak sits in the cart's own sticky card, so it never scrolls away. */
+.vk-speak-row.vk-in-cart { margin: 0 0 .25rem; flex: none; width: 100%; }
+.vk-heard.vk-clamp > b { flex: none; }
+/* Stock forms: the screen's own Save stays in view above the bottom bar. */
+.vk-page .vk-actions { position: sticky; bottom: calc(var(--staff-bar-h, 0px) + .5rem); z-index: 2; background: #fff; border: 1px solid var(--vk-line); border-radius: .9rem; padding: .6rem .75rem; box-shadow: 0 -.25rem 1rem rgba(0,0,0,.08); }
+/* Undo after Add to cart: floats over the bottom of the price list, so nothing moves. */
+.vk-undo.vk-float { position: absolute; left: .75rem; right: .75rem; bottom: .75rem; z-index: 5; margin: 0; box-shadow: 0 .4rem 1.2rem rgba(0,0,0,.25); }
+@media (max-width: 599.98px) {
+  .vk-table.vk-stack thead { display: none; }
+  .vk-table.vk-stack tr { display: block; border-bottom: 1px solid var(--vk-line); padding: .35rem 0; }
+  .vk-table.vk-stack td { display: block; border: 0; padding: .1rem .25rem; }
+  .vk-table.vk-stack td::before { content: attr(data-label) ": "; font-weight: 700; }
+}
+/* Upright tablet: Speak on the cart's title row ("This sale · 3 items"). */
+.vk-speak-row.vk-in-title { margin: 0 0 0 auto; flex: 0 0 auto; }
+.vk-title-flex { display: flex !important; flex-wrap: wrap; align-items: center; gap: .5rem; }
+/* Upright tablet and phone, empty cart: the cart strip shows from the start, so Speak never moves. */
+.vk-cart-strip { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; padding: .5rem .75rem; border: 2px solid var(--vk-green-line); border-radius: 1rem; background: #fff; flex: none; }
+.vk-cart-strip > span { color: var(--vk-muted); }
+.vk-cart-strip.vk-stick { position: sticky; bottom: calc(var(--staff-bar-h, 0px) + .5rem); z-index: 4; box-shadow: 0 -.25rem 1rem rgba(0,0,0,.12); }
+.vk-speak-row.vk-in-title { gap: max(8px, .45rem); }
+.vk-speak-row.vk-in-title .vk-speak { min-height: 48px; font-size: 1.05rem; padding: .15rem .75rem; }
+.vk-speak-row.vk-in-title .vk-side-btn { min-height: 48px; min-width: 48px; font-size: 1.05rem; }
+.vk-title-flex { row-gap: .25rem; }
+/* Phones: "Heard" shows two lines, and the whole grey box is the tap to see all words. */
+@media (max-width: 599.98px) {
+  .vk-heard.vk-clamp { position: relative; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-height: 3rem; box-sizing: border-box; padding: 0 2.5rem 0 .75rem; border: .5rem solid var(--vk-heard); border-left: 0; border-right: 0; line-height: 1.4; }
+  .vk-heard.vk-clamp .vk-more { inset: -.5rem 0; height: auto; }
+  .vk-heard.vk-clamp > b { margin-right: .25rem; }
+  .vk-heard.vk-clamp .vk-heard-text { display: inline; white-space: normal; overflow: visible; }
+  .vk-heard .vk-more { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; background: transparent; border: 2px solid transparent; border-radius: .7rem; }
+  .vk-heard.vk-clamp .vk-more-txt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .vk-heard .vk-more:focus-visible { border-color: var(--vk-blue); outline: none; }
+  .vk-heard.vk-clamp::after { content: "\25BE"; position: absolute; right: .75rem; top: .6rem; font-size: 1.2rem; color: var(--vk-muted); pointer-events: none; }
+  /* All words open: room under the words for the "Less" button. A short "Heard" has no button and no extra room. */
+  .vk-heard.vk-open { position: relative; padding-bottom: 3.75rem; }
+  .vk-heard.vk-open .vk-more { inset: auto .5rem .5rem auto; width: auto; height: 3rem; padding: 0 1rem; background: #fff; border-color: #C9BFA6; }
+}
+
+/* Outside microphones: sound level while listening, meter on the test card, blue info bar. */
+.vk-speak { position: relative; }
+.vk-speak .vk-level { position: absolute; left: .75rem; right: .75rem; bottom: .3rem; height: .3rem; border-radius: .2rem; background: rgba(255,255,255,.35); overflow: hidden; }
+.vk-speak .vk-level i, .vk-meter i { display: block; height: 100%; background: #fff; border-radius: inherit; }
+.vk-meter { height: 1rem; border-radius: .5rem; background: #E6E1D9; overflow: hidden; flex: none; }
+.vk-meter i { background: var(--vk-green); }
+.vk-undo.vk-info { background: #1E3A8A; }
+@media (prefers-reduced-motion: reduce) { .vk-speak .vk-level i, .vk-meter i { transition: none; } }
+
+/* Sideways search row: Speak keeps one width in every look, so the row never re-wraps while you talk.
+   The timer is left out there (the 15 s stop still applies). */
+.vk-speak-row.vk-inline:not(.vk-in-title):not(.vk-in-cart) { width: 10.25rem; }
+.vk-speak-row.vk-inline:not(.vk-in-title):not(.vk-in-cart) .vk-speak { flex: 1 1 auto; min-width: 0; justify-content: center; white-space: nowrap; }
+.vk-speak-row.vk-inline:not(.vk-in-title):not(.vk-in-cart) .vk-timer { display: none; }
+.vk-speak-row.vk-inline:not(.vk-in-title):not(.vk-in-cart) .vk-speak[aria-disabled="true"] { white-space: normal; line-height: 1.1; font-size: 1rem; text-align: left; }
+
+/* In the app: Undo and short problems float at the top of the screen for a few seconds (nothing moves, Pay stays
+   in view on a phone), above the page but under the cards. */
+.vk-undo.vk-float.vk-top { position: fixed; top: calc(.5rem + env(safe-area-inset-top)); left: 50%; right: auto; bottom: auto; transform: translateX(-50%); width: min(40rem, calc(100vw - 1.5rem)); z-index: 2500; }
+.vk-speak-row.vk-start { margin: 0 0 .25rem; }
+.vk-cart-strip.vk-empty-strip { margin-top: .5rem; }
+.vk-cart-strip.vk-empty-strip > span { flex: 1 1 10rem; font-weight: 700; color: #1f6f3f; }
