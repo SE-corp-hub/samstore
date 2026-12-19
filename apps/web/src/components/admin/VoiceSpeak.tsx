@@ -289,7 +289,7 @@ export function VoiceCardView({ card, st, setSt, heard, place, totalMinor, pract
                 {r.removable && r.tone !== "info" && <button type="button" className="vk-btn vk-x" aria-label={`Remove ${r.title}`} onClick={() => remove(r.id)}>✕</button>}
                 {r.choices?.length ? <Opts label={r.title} choices={r.choices} value={picked} onPick={(id) => pick(r.id, id)} /> : null}
                 {r.sources?.length ? <Opts label="Where it comes from" choices={r.sources} value={st.sources[r.id]} onPick={(id) => source(r.id, id)} /> : null}
-                {r.priceMinor !== null && r.tone === "sure" && (
+                {r.priceMinor !== null && r.tone === "sure" && card.screen !== "form" && (
                   <div style={{ flex: "1 0 100%" }}><ReasonButtons value={st.reasons[r.id] ?? r.reason ?? lastReason()} onChange={(v) => setSt({ ...st, reasons: { ...st.reasons, [r.id]: v } })} /></div>
                 )}
               </div>
@@ -337,17 +337,49 @@ const GUIDE: { title: string; say: string[]; note?: string }[] = [
   { title: "Other", say: ["sa Lipa tayo magbebenta (empty cart)", "check na · ibalik mo (undo) · burahin lahat"] },
 ];
 
+/** What to say on Products and the stock screens (the ? beside their Speak). */
+const FORM_GUIDE: Record<"products" | "stockin" | "count" | "move", { title: string; intro: string; say: { title: string; say: string[]; note?: string }[]; tap: string }> = {
+  products: {
+    title: "How to change a price by voice", intro: "Say the rice and the new price or cost. A card “Is this right?” shows the change: nothing is saved until you tap OK save.",
+    say: [
+      { title: "Selling price", say: ["presyo ng Alsa 1200", "change price Alsa 1200 sa lahat ng tindahan", "presyo ng Alsa sa Lipa 1220"], note: "No store said: the owner changes the main price; a store's login changes its own store's price." },
+      { title: "Cost (owner only)", say: ["palitan puhunan Alsa 1100", "cost ng Planters 1050"] },
+      { title: "Questions", say: ["magkano ang Alsa?", "may Alsa pa ba sa Bodega?", "ano ang paubos?"] },
+    ],
+    tap: "New rice, names, pictures, hiding at a store, delete.",
+  },
+  stockin: {
+    title: "How to fill Stock in by voice", intro: "Say what arrived. The voice only fills the form: you still sign and tap Receive.",
+    say: [
+      { title: "What arrived", say: ["dumating sampung sako Alsa at limang Planters", "labing-dalawang five kilo Samrice", "dalawampung kilo Sinandomeng"] },
+      { title: "Cost of this delivery (owner only)", say: ["sampung Alsa, puhunan 1100"] },
+    ],
+    tap: "The signature and Receive, the supplier order, a new rice.",
+  },
+  count: {
+    title: "How to count by voice", intro: "Say the rice and what you counted on the shelf. The count stays blind: the app's own number is never said.",
+    say: [{ title: "What you counted", say: ["bilang Planters labindalawa", "Alsa walo", "Sinandomeng dalawampu't isa't kalahating kilo"] }],
+    tap: "Check the count, reasons, the signature and Submit.",
+  },
+  move: {
+    title: "How to fill Move stock by voice", intro: "Say the rice, how many and where to. The voice only fills the form: you still tap Move now.",
+    say: [{ title: "One move", say: ["ilipat limang sako Alsa sa Lipa", "mula Bodega, sampung Planters papuntang Bogs and Lucy"], note: "One rice per move: Move now, then say the next one." }],
+    tap: "Move now and the receipt.",
+  },
+};
+
 /** The speaking guide (the ? beside Speak). */
-export function VoiceGuide({ onClose, extra }: { onClose: () => void; extra?: ReactNode }) {
+export function VoiceGuide({ onClose, extra, kind }: { onClose: () => void; extra?: ReactNode; kind?: keyof typeof FORM_GUIDE }) {
+  const form = kind ? FORM_GUIDE[kind] : null;
   const head = useRef<HTMLHeadingElement | null>(null);
   useEffect(() => { head.current?.focus(); const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [onClose]);
   return (
     <div className="vk vk-overlay">
       <div className="vk-card vk-wide" role="dialog" aria-modal="true" aria-labelledby="vk-guide">
-        <div className="vk-head"><h2 id="vk-guide" ref={head} tabIndex={-1}>How to speak an order</h2><span className="vk-tag">Tagalog, English or Taglish</span></div>
+        <div className="vk-head"><h2 id="vk-guide" ref={head} tabIndex={-1}>{form?.title ?? "How to speak an order"}</h2><span className="vk-tag">Tagalog, English or Taglish</span></div>
         <div className="vk-body">
-          <p className="vk-p">Tap Speak, wait for the beep, speak close to the microphone, then tap again or stay quiet. A card shows what was heard: nothing changes until you tap its green button.</p>
-          {GUIDE.map((g) => (
+          <p className="vk-p">Tap Speak, wait for the beep, speak close to the microphone, then tap again or stay quiet. {form?.intro ?? "A card shows what was heard: nothing changes until you tap its green button."}</p>
+          {(form?.say ?? GUIDE).map((g) => (
             <section key={g.title} className="vk-guide-sec">
               <h3>{g.title}</h3>
               {g.say.map((s) => <div key={s} className="vk-say">“{s}”</div>)}
@@ -356,7 +388,7 @@ export function VoiceGuide({ onClose, extra }: { onClose: () => void; extra?: Re
           ))}
           <section className="vk-guide-sec">
             <h3>Not by voice (tap these)</h3>
-            <p className="vk-note">Pay, payment method, credit (utang), print, hold, cash in, expense, open sacks, open or close the day, void, refund, return.</p>
+            <p className="vk-note">{form?.tap ?? "Pay, payment method, credit (utang), print, hold, cash in, expense, open sacks, open or close the day, void, refund, return."}</p>
           </section>
           {extra}
         </div>

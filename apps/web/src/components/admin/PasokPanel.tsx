@@ -18,6 +18,8 @@ import { printSlip, type Slip } from "../../lib/slip-print";
 import { getPrinterSettings } from "../../lib/printer-settings";
 import { NewItemForm } from "./BentaPanel";
 import { peso, kg } from "../../lib/number-format";
+import { useVoiceData, useVoiceForm } from "./VoiceForm";
+import { usePosKeys } from "../../lib/pos-keys";
 
 interface Loc { id: string; name: string; code: string | null; isActive: boolean }
 interface Product { id: string; name: string; stockBaseUnit: string | null; stockBaseQuantity: number | null; isActive?: boolean; reviewStatus?: string; priceMinor?: number }
@@ -159,11 +161,44 @@ export default function PasokPanel({ role }: { role?: string; onNavigate?: (tab:
 
   const doneDoc = justDone ? docs.find((x) => x.docNumber === justDone) : undefined;
 
+  // Voice (2026-12-19): "dumating sampung sako Alsa at limang Planters" fills the lines below. The signature and
+  // Receive stay taps. The owner may say the delivery's cost too ("puhunan 1100").
+  const posKeys = usePosKeys();
+  const voice = useVoiceForm<Row[]>({
+    kind: "stockin", locationId, placeName: here?.name ?? "", keys: posKeys.on,
+    hidden: !chosen || adding || !locationId,
+    getCtx: () => ({
+      kind: "stockin", here: locationId, locations: vdata.locations, only: po ? po.lines.map((l) => l.productId) : null,
+      rights: { mainPrice: false, storePrices: [], cost: ownsCostRole(role) && !po, seesCost: seesCostRole(role) },
+      items: products.map((p) => ({ id: p.id, name: p.name, loose: isLoose(p), priceMinor: p.priceMinor ?? 0, costMinor: null, stock: vdata.stock.get(p.id) ?? {}, tracked: true })),
+    }),
+    snapshot: () => rows,
+    restore: (r) => setRows(r),
+    apply: async (plan) => {
+      if (!plan.fills.length) return null;
+      let next = rows.filter((r) => r.productId || r.amount || r.cost);
+      for (const f of plan.fills) {
+        const at = next.findIndex((r) => r.productId === f.productId);
+        const was = at >= 0 ? next[at]! : { productId: f.productId, amount: "", cost: "" };
+        const row: Row = { ...was, amount: f.qty !== null ? String(f.qty) : was.amount, cost: typeof f.costMinor === "number" && ownsCostRole(role) && !po ? String(f.costMinor / 100) : was.cost };
+        next = at >= 0 ? next.map((r, i) => (i === at ? row : r)) : [...next, row];
+      }
+      setRows(next.length ? next : [{ productId: "", amount: "", cost: "" }]);
+      setJustDone(null);
+      const names = plan.fills.map((f) => { const p = byId.get(f.productId); return `${p?.name ?? "Rice"}${f.qty !== null ? ` ${isLoose(p) ? kg(f.qty * 1000) : f.qty}` : ""}`; });
+      return `Filled: ${names.join(", ")}. Sign, then Receive.`;
+    },
+  });
+  const vdata = useVoiceData(voice.can);
+
   return (
     <div style={{ fontSize: 18 }}>
       <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
         <h1 className="h4 mb-0">Stock in</h1>
+        {!adding && voice.speak("inline")}
       </div>
+      {voice.overlays}
+      {voice.floating}
       <StoreBar includeBuffer locations={locations} value={locationId} homeLocationId={homeLocationId} locked={adding || rows.some((r) => r.productId || r.amount)}
         lockedNote="Receive or clear what you started to switch store." onPick={(id) => { setLocationId(id); setJustDone(null); setPoId(""); }} />
       {chosen && adding && <NewItemForm preorder via="STOCK_IN" onCancel={() => setAdding(false)} onDone={addCreated} locationId={locationId} />}

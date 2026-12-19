@@ -145,8 +145,8 @@ export interface VoiceCard {
   ignored: string[];
   /** Set the selling store (cart empty only). */
   sellAt?: { id: string; name: string } | null;
-  /** The screen it is for ("order" on Pre-order where POS says "cart"). */
-  screen?: "pos" | "preorder";
+  /** The screen it is for ("order" on Pre-order where POS says "cart"; "form" = Products and the stock screens). */
+  screen?: "pos" | "preorder" | "form";
   /** The store hides each rice's price on Pre-order: no prices on the card either (the total still shows). */
   hidePrices?: boolean;
 }
@@ -547,7 +547,7 @@ export interface VoicePlan {
   summary: string;
 }
 
-const NUMBER_WORDS = /\b(isa|isang|dalawa|dalawang|tatlo|tatlong|apat|apat na|lima|limang|anim|anim na|pito|pitong|walo|walong|siyam|siyam na|sampu|sampung|one|two|three|four|five|six|seven|eight|nine|ten|uno|dos|tres|kuwatro|singko|sais|kalahati|kalahating|pa|na|ng|nang|ang|yung|ung|kay|para|si|sa|at|tsaka|and|of|the|mga|po|lang|sako|sack|sacks|kilo|kilos|kilong|kg|bente|singko|twenty|maliit|malaki|pack|dagdag|padagdag|isa pa|tig)\b/giu;
+const NUMBER_WORDS = /\b(isa|isang|dalawa|dalawang|tatlo|tatlong|apat|apat na|lima|limang|anim|anim na|pito|pitong|walo|walong|siyam|siyam na|sampu|sampung|one|two|three|four|five|six|seven|eight|nine|ten|uno|dos|tres|kuwatro|singko|sais|kalahati|kalahating|pa|na|ng|nang|ang|yung|ung|kay|para|si|sa|at|tsaka|and|of|the|mga|po|lang|sako|sack|sacks|kilo|kilos|kilong|kg|bente|singko|twenty|maliit|malaki|pack|dagdag|padagdag|isa pa|tig|presyo|price|puhunan|cost|kapital|palitan|paltan|change|gawing|gawin|bilang|count|natira|dumating|stock|ilipat|lipat|move|mula|galing|papunta|papuntang|dito|here|ilan|magkano|benta|srp)\b/giu;
 
 /** The rice word in what was said: "dalawang Dino" → "Dino". Empty when nothing is left. */
 export function riceWord(heard: string): string {

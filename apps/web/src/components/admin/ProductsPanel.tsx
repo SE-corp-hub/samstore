@@ -18,6 +18,11 @@ import ProductPhoto from "./ProductPhoto";
 import { kg, peso, pesosToMinor } from "../../lib/number-format";
 import { toast } from "../../lib/toast";
 import { DeleteDialog, HideAtDialog, ShowsAt, hiddenWords, sendHideAt, sendRestore } from "./ProductStoreHide";
+import { saveSellingPrice, saveUnitCost } from "./BelowCostDialog";
+import { askConfirm } from "../../lib/ask";
+import { useVoiceData, useVoiceForm } from "./VoiceForm";
+import { usePosKeys } from "../../lib/pos-keys";
+import { ALL, MAIN, type FormPlan } from "../../lib/voice-form";
 
 /** A sack big enough to also sell per kilo (10 kg or more; the 5 kg packs stay packs). */
 const canSellPerKilo = (p: AdminProduct) => !p.soldByWeight && p.stockBaseUnit === "g" && (p.stockBaseQuantity ?? 0) >= 10_000;
@@ -397,7 +402,7 @@ export default function ProductsPanel({ role = "" }: { role?: string }) {
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
 
   // The stores (for "Opening stock goes to" on a new rice). The main store comes first.
-  const [places, setPlaces] = useState<{ id: string; name: string; isDefault: boolean }[]>([]);
+  const [places, setPlaces] = useState<{ id: string; name: string; isDefault: boolean; type?: string }[]>([]);
   const [stockAt, setStockAt] = useState("");
   const mainPlace = places.find((w) => w.isDefault) ?? null;
   // A login tied to one store (e.g. the Lipa manager): a new rice's opening stock goes there unless they pick another.
@@ -717,6 +722,62 @@ export default function ProductsPanel({ role = "" }: { role?: string }) {
   const hiddenAtCount = products.filter(hiddenAtSome).length;
   const deletedCount = deletedList.length;
   const sellingCount = products.length - hiddenCount;
+
+  // ───────────── voice (2026-12-19): "presyo ng Alsa 1200", "puhunan Alsa 1100" → "Is this right?" → OK save ─────────────
+  // The same rights as tapping: the owner the main price, any store's price and the cost; a store's login its own
+  // store's price (when the server lets it, as on the price box); nobody else changes prices.
+  const voiceRights = { mainPrice: canPrice, storePrices: canPrice ? places.filter((w) => w.type !== "WAREHOUSE").map((w) => w.id) : hereMode && hereCanPrice && homeId ? [homeId] : [], cost: canSetUp && hasCost, seesCost: hasCost };
+  const posKeys = usePosKeys();
+  const savePrices = async (plan: FormPlan): Promise<string | null> => {
+    const byId = new Map(products.map((p) => [p.id, p]));
+    const fails: string[] = [];
+    let saved = 0;
+    const put = async (loc: string, pid: string, priceMinor: number | null) => {
+      const r = await fetch(`${API_URL}/admin/warehouses/${encodeURIComponent(loc)}/prices/${encodeURIComponent(pid)}`, { method: "PUT", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify({ priceMinor }) }).catch(() => null);
+      if (r?.ok) return null;
+      const d = (await r?.json().catch(() => null)) as { message?: string; errors?: string[] } | null;
+      return d?.errors?.join(", ") ?? d?.message ?? (r ? "Not saved" : "No internet");
+    };
+    // The cost first, so a price said with it is checked against the new cost.
+    const costNow = new Map(products.map((p) => [p.id, p.costMinor]));
+    for (const c of plan.costs) {
+      const err = await saveUnitCost(c.productId, c.costMinor);
+      if (err) fails.push(`${byId.get(c.productId)?.name ?? "Rice"} cost: ${err}`); else { saved++; costNow.set(c.productId, c.costMinor); }
+    }
+    for (const p of plan.prices) {
+      const name = byId.get(p.productId)?.name ?? "Rice";
+      const cost = costNow.get(p.productId);
+      if (hasCost && typeof cost === "number" && cost > 0 && p.priceMinor < cost
+        && !(await askConfirm(`${peso(p.priceMinor)} is under the cost of ${name} (${peso(cost)}). Save it anyway?`, { ok: "Yes, save it", cancel: "No, go back" }))) continue;
+      let err: string | null;
+      if (p.target === MAIN) err = await saveSellingPrice(p.productId, p.priceMinor);
+      else if (p.target === ALL) {
+        // Every store at this price: the main price, and a store's own price back to the main one.
+        err = await saveSellingPrice(p.productId, p.priceMinor);
+        for (const [loc] of Object.entries(vdata.storePrices.get(p.productId) ?? {})) if (!err) err = await put(loc, p.productId, null);
+      } else err = await put(p.target, p.productId, p.priceMinor);
+      if (err) fails.push(`${name} price: ${err}`); else saved++;
+    }
+    if (saved) await Promise.all([load(), loadHere()]);
+    vdata.reload();
+    if (fails.length) setError(fails.join(" · "));
+    return saved ? `Saved ${saved} ${saved === 1 ? "change" : "changes"}${fails.length ? ` · ${fails.length} not saved` : ""}` : null;
+  };
+  const voice = useVoiceForm({
+    kind: "products", locationId: homeId ?? mainPlace?.id ?? places.find((w) => w.type !== "WAREHOUSE")?.id ?? "",
+    placeName: homeId ? homeName : "Products", keys: posKeys.on,
+    hidden: picking || modal.open,
+    getCtx: () => ({
+      kind: "products", locations: vdata.locations, here: homeId ?? "", rights: voiceRights,
+      items: products.filter((p) => p.isActive !== false).map((p) => ({
+        id: p.id, name: p.name, loose: p.soldByWeight || (p.stockBaseUnit === "g" && p.stockBaseQuantity === 1), priceMinor: p.priceMinor,
+        costMinor: hasCost && typeof p.costMinor === "number" ? p.costMinor : null, stock: vdata.stock.get(p.id) ?? {}, tracked: p.trackStock !== false,
+        storePrice: hereMode && homeId && typeof herePrices[p.id]?.locationPriceMinor === "number" ? { [homeId]: herePrices[p.id]!.locationPriceMinor! } : vdata.storePrices.get(p.id),
+      })),
+    }),
+    apply: savePrices,
+  });
+  const vdata = useVoiceData(voice.can, canPrice);
   // A tile whose count dropped to 0 (the last one was fixed) falls back to All.
   const viewNow = (view === "below" && belowCount === 0) || (view === "check" && checkCount === 0) || (view === "hidden" && hiddenCount === 0)
     || (view === "hiddenAt" && hiddenAtCount === 0) || (view === "deleted" && deletedCount === 0) ? "all" : view;
@@ -1083,6 +1144,7 @@ export default function ProductsPanel({ role = "" }: { role?: string }) {
             </>
           ) : (
             <>
+              {voice.speak("inline")}
               <button type="button" className="btn btn-outline-primary" onClick={() => setPicking(true)}><i className="bi bi-check2-square me-2" aria-hidden="true"></i>Select</button>
               {canSetUp && <button type="button" className="btn btn-outline-primary" onClick={() => setSeveral(true)}><i className="bi bi-table me-2" aria-hidden="true"></i>Add several</button>}
               {canAdd && <button type="button" className="btn btn-primary" onClick={openCreate}><i className="bi bi-plus-lg me-2" aria-hidden="true"></i>New rice</button>}
@@ -1090,6 +1152,8 @@ export default function ProductsPanel({ role = "" }: { role?: string }) {
           )}
         </div>
       </div>
+      {voice.overlays}
+      {voice.floating}
       <p className="prod-can" role="note"><i className="bi bi-info-circle-fill" aria-hidden="true"></i><span>{picking ? (viewNow === "deleted" ? "Tick the rice to bring back, then tap Bring back." : "Tick the rice, then choose what to do with them below.") : canLine}</span></p>
       {/* Select: what to do with the ticked rice. Sticks at the top while the list scrolls. */}
       {picking && (
