@@ -40,7 +40,7 @@ export function isRunning(storeId: string): boolean {
 }
 
 /** Starts a run in the background and returns at once. `only`: a few ids (tests, or re-running the misses). */
-export function startTestList(storeId: string, reader: ReaderKind, opts: { only?: string[]; concurrency?: number; model?: string } = {}): TestListRun {
+export function startTestList(storeId: string, reader: ReaderKind, opts: { only?: string[]; concurrency?: number; model?: string; /** Called once the run is over (to keep the result). */ onDone?: (run: TestListRun) => Promise<void> } = {}): TestListRun {
   const list: Scenario[] = opts.only?.length ? TEST_SCENARIOS.filter((s) => opts.only!.includes(s.id)) : TEST_SCENARIOS;
   const run: TestListRun = {
     reader, model: opts.model ?? "", startedAt: new Date().toISOString(), finishedAt: null,
@@ -71,6 +71,8 @@ export function startTestList(storeId: string, reader: ReaderKind, opts: { only?
     };
     await Promise.all(Array.from({ length: Math.max(1, opts.concurrency ?? 4) }, worker));
     run.finishedAt = new Date().toISOString();
+    // Only a whole run counts for "When to switch" (not a few ids re-run).
+    if (!opts.only?.length) await opts.onDone?.(run).catch(() => undefined);
   })();
   return run;
 }

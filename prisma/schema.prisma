@@ -260,6 +260,7 @@ model Store {
   accounts               Account[]
   journalEntries         JournalEntry[]
   voiceLogs              VoiceLog[] // 2026-12-19 voice ordering: what was heard and read (no recordings), 30 days
+  voiceWords             VoiceWord[] // 2026-12-19 voice ordering: words learned from sellers' fixes, waiting for the owner
 }
 
 model StoreSettings {
@@ -304,6 +305,11 @@ model StoreSettings {
   dailySalesTargetMinor     Int            @default(0) // Overview: daily sales target (0 = off)
   hidePricePreOrder         Boolean        @default(false) // Hide per-product prices in Pre Orders screen
   managersFullProducts      Boolean        @default(false) // 2026-11-23: owner's switch — managers change everything on Products, like the owner
+  // 2026-12-19 voice ordering (Settings > Voice ordering). Who may use Speak: "owner" | "managers" (owner + managers) | "all".
+  voiceWho                  String         @default("owner")
+  voicePractice             Boolean        @default(false) // practice mode: cards show but nothing goes in the cart
+  voiceMode                 String         @default("learning") // "learning" = Sonnet reads, Haiku in the background; "haiku" = Haiku reads, Sonnet as backup
+  voiceSwitchedAt           DateTime? // when the owner tapped Switch to Haiku (or Go back to Sonnet)
   // Quota promo (2026-11-09): with at least quotaPromoMinSacks sacks of the chosen groups (categories) in
   // one sale or pre-order, each of those sacks is quotaPromoOffMinor cheaper. The tablet applies it.
   quotaPromoEnabled         Boolean        @default(false)
@@ -403,6 +409,7 @@ model Product {
   // P3d: merchandising — featured flag + free-form display tags (store-scoped via the row).
   featured              Boolean   @default(false)
   tags                  String[]  @default([])
+  alsoCalled            String[]  @default([]) // 2026-12-19 voice ordering: other names sellers say (Dino, Princess)
   // The product's picture on POS / Pre-order / Products (ProductPhoto.id). A new picture gets a new key,
   // so its address never changes content and the tablet may keep it for good (works offline).
   photoKey              String?
@@ -882,6 +889,7 @@ model Warehouse {
   hidePricePreOrder     Boolean?
   // 2026-11-20 "Sell per kilo here": this store sells rice per kilo (loose) as well as per sack. Off = sacks only.
   sellPerKilo           Boolean   @default(false)
+  voiceOn               Boolean   @default(false) // 2026-12-19: Speak shows on this store's POS (owner's switch, starts off)
   expenses          Expense[]
   cashHandovers     CashHandover[]
   cashIns           CashIn[]
@@ -1702,6 +1710,7 @@ model StoreCustomer {
   creditApproved       Boolean                @default(false) // approved for utang (P3)
   creditLimitMinor     Int                    @default(0) // per-customer credit limit (0 = store default)
   creditUnlimited      Boolean                @default(false) // approved for credit with NO limit (the default for a customer created on credit)
+  nicknames            String[]               @default([]) // 2026-12-19 voice ordering: what sellers call this customer
   creditBalanceMinor   Int                    @default(0) // open balance (positive = owes)
   // P8: CRM tags (free-form, e.g. ["vip", "bday"]) + campaign recipients.
   tags                 String[]               @default([])
@@ -2575,4 +2584,25 @@ model VoiceLog {
   createdAt  DateTime @default(now())
 
   @@index([storeId, createdAt])
+}
+
+// 2026-12-19 voice ordering: a word a seller used that the app learned from their fix on the card, for
+// example "Dino" for Riz Dinorado 25kg. It waits for the owner's Yes (then it goes on the product's
+// "Also called" or the customer's nicknames) or No. One row per word and target; `count` = times seen.
+model VoiceWord {
+  id         String    @id @default(cuid())
+  storeId    String
+  store      Store     @relation(fields: [storeId], references: [id])
+  kind       String // "product" | "customer"
+  word       String
+  targetId   String // Product.id or StoreCustomer.id
+  status     String    @default("waiting") // "waiting" | "yes" | "no"
+  count      Int       @default(1)
+  lastSaid   String? // the last sentence it came from
+  createdAt  DateTime  @default(now())
+  decidedAt  DateTime?
+  decidedBy  String?
+
+  @@unique([storeId, kind, word, targetId])
+  @@index([storeId, status])
 }
