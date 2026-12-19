@@ -1163,3 +1163,80 @@ td.inv-sum.is-none .inv-big { color: var(--inv-red); }
 @media (prefers-reduced-motion: reduce) { .inv-home-job:active { transform: none; } }
 .wicd-plain > li { margin: 0; padding: 8px 0; border-bottom: 1px solid #eee9e1; font-size: 1.05rem; overflow-wrap: anywhere; }
 .wicd-plain > li:last-child { border-bottom: 0; }
+
+/* §26 Voice ordering test (2026-12-19, voice plan Phase 0, Settings › Voice ordering, owner only).
+   Cards stacked one per job: ready on the server, where and which microphone, Speak, what came back, the score,
+   the test list. Speak is the one green main button (red while listening, dark while working); choices are
+   amber until chosen, then green with a tick; stock-blue outline for "Run" and "Read" helpers. Everything in rem
+   so the Text size grows it; long words wrap, nothing is cut. */
+.voice-test { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
+.voice-test .vt-card { background: #fff; border: 1px solid #ddd3c4; border-radius: 14px; padding: 1rem; min-width: 0; }
+.voice-test .vt-title { font-size: 1.15rem; font-weight: 800; margin: 0 0 0.6rem; color: #2b2118; }
+.voice-test .vt-note { color: #3d3a35; }
+.voice-test code { color: #2b2118; background: #f3eee6; padding: 0 0.25rem; border-radius: 4px; overflow-wrap: anywhere; }
+.voice-test .vt-ready-list { list-style: none; padding: 0; margin: 0 0 0.6rem; display: flex; flex-direction: column; gap: 0.4rem; }
+.voice-test .vt-ready-list li { display: flex; gap: 0.5rem; align-items: flex-start; overflow-wrap: anywhere; line-height: 1.35; }
+.voice-test .vt-ready-list li > .bi { font-size: 1.2rem; line-height: 1.2; flex: none; }
+.voice-test .vt-ready-list .is-ok > .bi { color: #1f6f3f; }
+.voice-test .vt-ready-list .is-off > .bi { color: #6f4800; }
+.voice-test .vt-warn, .voice-test .vt-choose { margin: 0.6rem 0 0; padding: 0.55rem 0.75rem; border-radius: 10px; background: #fff3d6; border-left: 6px solid #b7791f; color: #4d3200; font-weight: 600; }
+.voice-test .vt-info { margin: 0.5rem 0 0; padding: 0.55rem 0.75rem; border-radius: 10px; background: #e8f1fa; border-left: 6px solid #0b4f8a; color: #0b3a66; font-weight: 600; }
+.voice-test .vt-places, .voice-test .vt-choice-row, .voice-test .vt-mics { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.voice-test .vt-sub { font-size: 1rem; font-weight: 700; margin: 0 0 0.4rem; color: #2b2118; }
+.voice-test .vt-place, .voice-test .vt-choice {
+  min-height: 48px; padding: 0.35rem 1rem; border-radius: 12px; font: inherit; font-weight: 700; line-height: 1.2;
+  background: #fff; color: #4d3200; border: 2px solid #b7791f; display: inline-flex; align-items: center; gap: 0.4rem; text-align: left; overflow-wrap: anywhere;
+}
+.voice-test .vt-place.is-on, .voice-test .vt-choice.is-on { background: #eaf5ee; color: #17562f; border-color: #1f6f3f; }
+.voice-test .vt-choice.is-no.is-on { background: #fcecea; color: #8a1b17; border-color: #a3201b; }
+.voice-test .vt-place:disabled { opacity: 0.6; }
+.voice-test .vt-place:focus-visible, .voice-test .vt-choice:focus-visible, .voice-test .vt-speak:focus-visible { outline: 3px solid #c0421f; outline-offset: 2px; }
+.voice-test .vt-example { margin: 0 0 0.6rem; color: #3d3a35; overflow-wrap: anywhere; }
+.voice-test .vt-example q { font-style: italic; font-weight: 600; color: #2b2118; }
+.voice-test .vt-speak {
+  position: relative; width: 100%; min-height: max(64px, 3.6rem); border: 0; border-radius: 16px; padding: 0.5rem 1rem 0.9rem;
+  background: #1f6f3f; color: #fff; font: inherit; font-size: 1.35rem; font-weight: 800; line-height: 1.2;
+  display: flex; align-items: center; justify-content: center; gap: 0.6rem; flex-wrap: wrap;
+}
+.voice-test .vt-speak .bi { font-size: 1.5rem; }
+.voice-test .vt-speak:hover:not(:disabled) { background: #185a33; }
+.voice-test .vt-speak[data-state="listening"] { background: #a3201b; }
+.voice-test .vt-speak[data-state="working"] { background: #1f2328; }
+.voice-test .vt-speak[data-state="off"] { background: #e6e1d9; color: #4a4f57; }
+.voice-test .vt-speak:disabled { cursor: default; }
+.voice-test .vt-timer { font-size: 1.1rem; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 3ch; }
+.voice-test .vt-level { position: absolute; left: 1rem; right: 1rem; bottom: 0.4rem; height: 0.35rem; border-radius: 0.2rem; background: rgba(255,255,255,0.35); overflow: hidden; }
+.voice-test .vt-level i, .voice-test .vt-progress i { display: block; height: 100%; border-radius: inherit; transition: width 100ms linear; }
+.voice-test .vt-level i { background: #fff; }
+.voice-test .vt-dot { width: 0.8rem; height: 0.8rem; border-radius: 50%; background: #fff; flex: none; animation: vt-pulse 1s infinite; }
+@keyframes vt-pulse { 50% { opacity: 0.35; } }
+.voice-test .vt-spin { width: 1.2rem; height: 1.2rem; border-radius: 50%; border: 3px solid rgba(255,255,255,0.35); border-top-color: #fff; animation: vt-rot 0.8s linear infinite; flex: none; }
+@keyframes vt-rot { to { transform: rotate(360deg); } }
+.voice-test .vt-btn { min-height: 48px; font-weight: 700; }
+.voice-test .vt-link { min-height: 48px; font-weight: 700; }
+.voice-test .vt-type-row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.voice-test .vt-type-row > .form-control { flex: 1 1 14rem; min-width: 0; }
+.voice-test .vt-type-row > .btn { flex: 0 0 auto; }
+/* The whole sentence shows: the box grows with it where Chrome can (field-sizing), else three lines. */
+.voice-test textarea.form-control { field-sizing: content; min-height: 3.4em; resize: vertical; }
+.voice-test .vt-heard { list-style: none; padding: 0; margin: 0 0 0.75rem; display: flex; flex-direction: column; gap: 0.5rem; }
+.voice-test .vt-heard li, .voice-test .vt-read, .voice-test .vt-run { padding: 0.6rem 0.75rem; border-radius: 12px; background: #eef0f3; }
+.voice-test .vt-heard li.is-main { background: #e8f1fa; box-shadow: inset 4px 0 0 #0b4f8a; }
+.voice-test .vt-read + .vt-read, .voice-test .vt-run { margin-top: 0.6rem; }
+.voice-test .vt-heard-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25rem 0.75rem; margin-bottom: 0.25rem; }
+.voice-test .vt-words { font-size: 1.1rem; font-weight: 600; color: #1f1d1a; overflow-wrap: anywhere; }
+.voice-test .vt-marks { border: 0; padding: 0; margin: 0; min-width: 0; }
+.voice-test .vt-ask { font-size: 1rem; font-weight: 700; margin-bottom: 0.4rem; float: none; }
+.voice-test .vt-order { margin-bottom: 0.5rem; overflow-wrap: anywhere; }
+.voice-test .vt-lines { margin: 0.25rem 0 0; padding-left: 1.25rem; }
+.voice-test .vt-lines li { font-weight: 600; }
+.voice-test .vt-refused { margin-top: 0.35rem; color: #8a1b17; font-weight: 600; }
+.voice-test .vt-ok { color: #17562f; font-weight: 700; margin-top: 0.25rem; }
+.voice-test .vt-progress { height: 0.75rem; border-radius: 0.4rem; background: #e6e1d9; overflow: hidden; }
+.voice-test .vt-progress i { background: #1f6f3f; }
+.voice-test .vt-progress.is-blue i { background: #0b4f8a; }
+.voice-test .vt-table td, .voice-test .vt-table th { overflow-wrap: break-word; }
+.voice-test .vt-table td:last-child, .voice-test .vt-table th:last-child { white-space: nowrap; }
+.voice-test .vt-wrong summary { min-height: 48px; display: flex; align-items: center; font-weight: 700; cursor: pointer; }
+.voice-test .vt-wrong ul { margin: 0; padding-left: 1.25rem; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .voice-test .vt-dot, .voice-test .vt-spin { animation: none; } .voice-test .vt-level i, .voice-test .vt-progress i { transition: none; } }

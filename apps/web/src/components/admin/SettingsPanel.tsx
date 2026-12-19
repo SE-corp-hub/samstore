@@ -18,6 +18,7 @@ import { LOCK_PATH, type FeatureLock } from "../../lib/feature-lock";
 import PinLockSettings, { lockSummary } from "./PinLockSettings";
 import StoreLockSettings from "./StoreLockSettings";
 import ThisStoreSettings from "./ThisStoreSettings";
+import VoiceTest from "./VoiceTest";
 import { getPrinterSettings } from "../../lib/printer-settings";
 import { peso } from "../../lib/number-format";
 import { useMediaQuery, WIDE } from "../../lib/use-media-query";
@@ -110,7 +111,7 @@ function formFrom(s: StoreSettings["settings"]): Form {
 }
 
 type ServerGroup = "counter" | "credit" | "receipt" | "shop" | "messenger";
-type Group = "business" | "managers" | "store" | "printer" | "keys" | ServerGroup | "lock" | "account";
+type Group = "business" | "managers" | "store" | "printer" | "keys" | ServerGroup | "lock" | "account" | "voice";
 
 /** What each group sends when saved. Also used to tell whether a group has unsaved changes. */
 const PAYLOAD: Record<ServerGroup, (f: Form) => Record<string, unknown>> = {
@@ -167,6 +168,8 @@ const GROUPS: { id: Group; icon: string; title: string; server: boolean; scope: 
   { id: "counter", icon: "bi-cash-coin", title: "Quota promo", server: true, scope: "business", rule: "quotaPromo" },
   { id: "shop", icon: "bi-globe", title: "Online shop", server: true, scope: "business", rule: "onlineShop" },
   { id: "messenger", icon: "bi-chat-dots", title: "Messenger, points and privacy", server: true, scope: "business", rule: "onlineShop" },
+  // 2026-12-19 voice plan, Phase 0: the owner's voice test (owner only, hidden from other logins).
+  { id: "voice", icon: "bi-mic", title: "Voice ordering", server: true, scope: "business" },
   { id: "store", icon: "bi-shop", title: "This store", server: true, scope: "store" },
   { id: "lock", icon: "bi-lock", title: "PIN lock", server: true, scope: "store" },
   { id: "printer", icon: "bi-printer", title: "Printer and receipt text", server: false, scope: "tablet" },
@@ -347,6 +350,7 @@ export default function SettingsPanel({ role = "", onNavigate }: { role?: string
       case "messenger": return `${saved.messengerConnected ? "Messenger connected" : "Messenger not connected"} · ${saved.loyaltyRate} point per ₱1`;
       case "lock": return lockSummary(savedCopy<FeatureLock>(LOCK_PATH));
       case "account": return getAuthItem("samstore.admin.email") ?? "Name, email and password";
+      case "voice": return "Test: say orders, see what is heard and read";
     }
   };
 
@@ -359,7 +363,7 @@ export default function SettingsPanel({ role = "", onNavigate }: { role?: string
         <p>{SCOPE_SAYS[sc]}</p>
       </div>
       <ul className="settings-menu">
-        {GROUPS.filter((g) => g.scope === sc).map((g) => (
+        {GROUPS.filter((g) => g.scope === sc && (g.id !== "voice" || isOwnerRole(role))).map((g) => (
           <li key={g.id}>
             <button type="button" className={`settings-row${shown === g.id ? " is-open" : ""}`} aria-current={shown === g.id ? "true" : undefined} onClick={() => void openGroup(g.id)}>
               <i className={`bi ${g.icon} settings-row-icon`} aria-hidden="true"></i>
@@ -655,6 +659,8 @@ export default function SettingsPanel({ role = "", onNavigate }: { role?: string
         );
       case "account":
         return <AccountSection />;
+      case "voice":
+        return isOwnerRole(role) ? <VoiceTest /> : null;
     }
   };
 
