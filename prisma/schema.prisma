@@ -259,6 +259,7 @@ model Store {
   campaigns              Campaign[]
   accounts               Account[]
   journalEntries         JournalEntry[]
+  voiceLogs              VoiceLog[] // 2026-12-19 voice ordering: what was heard and read (no recordings), 30 days
 }
 
 model StoreSettings {
@@ -2552,4 +2553,26 @@ model SupplierPayment {
 
   @@unique([storeId, docNumber])
   @@index([storeId, supplierId, createdAt])
+}
+
+// 2026-12-19 Voice ordering, Phase 0 (the voice test) and later every voice step: who spoke, at which store, the
+// words each listening service heard, what Claude read and the owner's check. The recording itself is NEVER kept.
+// Rows older than 30 days are removed when a new one is written (the plan's safety rule). Also the daily limit:
+// the number of rows today for the business.
+model VoiceLog {
+  id         String   @id @default(cuid())
+  storeId    String
+  store      Store    @relation(fields: [storeId], references: [id])
+  locationId String? // the store sold at (Warehouse.id)
+  userId     String
+  screen     String // "test" = Settings > Voice ordering test; later "pos", "products", "inventory"
+  seconds    Float? // length of the recording
+  mic        String? // which microphone (its name in the browser) and whether noise clean-up was on
+  typed      String? // a typed sentence instead of a recording (the reader alone)
+  heard      Json // [{ service, model, ms, text, error }]
+  read       Json // [{ reader, model, ms, readable, answer, error }]
+  check      Json? // the owner's marks: right service, what was really said, each reader right or wrong
+  createdAt  DateTime @default(now())
+
+  @@index([storeId, createdAt])
 }

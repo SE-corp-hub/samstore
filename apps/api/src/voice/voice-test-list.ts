@@ -1,0 +1,76 @@
+// Voice ordering: "Run the test list". The plan's 257 typed sentences go through the REAL Claude reader, the same
+// code that reads the store's sentences, and each answer is graded like the plan's grade.py. This is the
+// "Test list" goal in When to switch, and Phase 0's check of Claude on the real API.
+//
+// It runs in the background on the server (a few minutes); the screen asks how far it is. One run at a time per
+// business. Not counted in the daily voice limit (it is the owner's test, about US$0.05 with Haiku, about US$1 with
+// Sonnet, thanks to the cached rules).
+
+import { readSentence, type ReaderKind } from "./voice-read.js";
+import { gradeAnswer, type Scenario } from "./voice-grade.js";
+import { TEST_CATALOG } from "./test-list/catalog.js";
+import { TEST_SCENARIOS } from "./test-list/scenarios.js";
+
+export interface TestListRun {
+  reader: ReaderKind;
+  model: string;
+  startedAt: string;
+  finishedAt: string | null;
+  total: number;
+  done: number;
+  right: number;
+  /** Average time per sentence (ms), for the speed goal. */
+  avgMs: number;
+  groups: { group: string; right: number; total: number }[];
+  wrong: { id: string; group: string; sentence: string; why: string[] }[];
+  /** A problem that stopped the run (no key, the key refused). */
+  stopped: string | null;
+}
+
+const runs = new Map<string, TestListRun>(); // `${storeId}:${reader}` → last run
+
+export const testListSize = (): number => TEST_SCENARIOS.length;
+
+export function lastRuns(storeId: string): TestListRun[] {
+  return (["fast", "strong"] as const).map((r) => runs.get(`${storeId}:${r}`)).filter((r): r is TestListRun => !!r);
+}
+
+export function isRunning(storeId: string): boolean {
+  return lastRuns(storeId).some((r) => !r.finishedAt);
+}
+
+/** Starts a run in the background and returns at once. `only`: a few ids (tests, or re-running the misses). */
+export function startTestList(storeId: string, reader: ReaderKind, opts: { only?: string[]; concurrency?: number; model?: string } = {}): TestListRun {
+  const list: Scenario[] = opts.only?.length ? TEST_SCENARIOS.filter((s) => opts.only!.includes(s.id)) : TEST_SCENARIOS;
+  const run: TestListRun = {
+    reader, model: opts.model ?? "", startedAt: new Date().toISOString(), finishedAt: null,
+    total: list.length, done: 0, right: 0, avgMs: 0, groups: [], wrong: [], stopped: null,
+  };
+  runs.set(`${storeId}:${reader}`, run);
+  void (async () => {
+    const byGroup = new Map<string, { right: number; total: number }>();
+    let next = 0;
+    let msSum = 0;
+    const worker = async () => {
+      while (next < list.length && !run.stopped) {
+        const s = list[next++]!;
+        const res = await readSentence(reader, TEST_CATALOG, { screen: s.screen, store: s.store, cart: s.cart, previous: s.previous ?? "", transcript: s.transcript });
+        run.model = res.model;
+        // A key problem stops the whole run instead of failing 257 times.
+        if (res.error && /key|accept|model name|ran out/i.test(res.error)) { run.stopped = res.error; break; }
+        const why = res.error ? [res.error] : gradeAnswer(s.expected, res.answer);
+        const g = byGroup.get(s.group) ?? { right: 0, total: 0 };
+        g.total++;
+        if (!why.length) { g.right++; run.right++; } else run.wrong.push({ id: s.id, group: s.group, sentence: s.transcript, why });
+        byGroup.set(s.group, g);
+        msSum += res.ms;
+        run.done++;
+        run.avgMs = Math.round(msSum / run.done);
+        run.groups = [...byGroup].map(([group, v]) => ({ group, ...v }));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, opts.concurrency ?? 4) }, worker));
+    run.finishedAt = new Date().toISOString();
+  })();
+  return run;
+}
