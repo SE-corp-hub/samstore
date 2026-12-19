@@ -176,7 +176,7 @@ function Opts({ choices, value, onPick, label }: { choices: Choice[]; value: str
 const pesoText = (minor: number) => `₱${(minor / 100).toLocaleString("en-PH", { minimumFractionDigits: minor % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
 
 /** The card: rows to check, choices to tap, then the main button (never greyed: it points to what is left). */
-export function VoiceCardView({ card, st, setSt, heard, place, totalMinor, practice, customers, onOk, onCancel, onSayAgain }: {
+export function VoiceCardView({ card, st, setSt, heard, place, totalMinor, practice, customers, townHere, onOk, onCancel, onSayAgain }: {
   card: VoiceCard;
   st: CardState;
   setSt: (s: CardState) => void;
@@ -187,6 +187,8 @@ export function VoiceCardView({ card, st, setSt, heard, place, totalMinor, pract
   practice: boolean;
   /** For "Who is buying?": the customer list (A to Z, with town). */
   customers: { id: string; name: string | null; town: string | null }[];
+  /** The store's town: a new customer starts there. */
+  townHere: "Lipa" | "Bauan";
   onOk: () => void;
   onCancel: () => void;
   onSayAgain: () => void;
@@ -236,16 +238,17 @@ export function VoiceCardView({ card, st, setSt, heard, place, totalMinor, pract
           {c && (
             <div id="vk-row-customer" className={`vk-row${c.tone === "choose" && !cust ? " vk-ask" : ""}`}>
               <span className="vk-ok" aria-hidden="true">{c.tone === "choose" && !cust ? "?" : "✓"}</span>
-              <div className="vk-name"><b>{cust?.kind === "keep" ? "Customer: no change" : cust?.kind === "walkin" ? "Customer: Walk-in" : cust?.kind === "id" ? `Customer: ${customers.find((x) => x.id === (cust as { id: string }).id)?.name ?? "?"}` : c.title}</b>{c.sub && !cust && <small>{c.sub}</small>}</div>
+              <div className="vk-name"><b>{cust?.kind === "keep" ? "Customer: no change" : cust?.kind === "walkin" ? "Customer: Walk-in" : cust?.kind === "id" ? `Customer: ${customers.find((x) => x.id === (cust as { id: string }).id)?.name ?? "?"}` : cust?.kind === "new" && c.kind !== "new" ? "New customer" : c.title}</b>{c.sub && !cust && <small>{c.sub}</small>}</div>
               {c.tone === "sure" && c.kind !== "new" && cust?.kind !== "keep" && <button type="button" className="vk-btn vk-x" aria-label="Keep the customer as it was" onClick={() => setSt({ ...st, customer: { kind: "keep" } })}>✕</button>}
               {cust && c.tone === "choose" && <button type="button" className="vk-btn" onClick={() => setSt({ ...st, customer: null })}>Change</button>}
               {c.kind === "ask" && !cust && (
                 <div className="vk-opts">
-                  <button type="button" className="vk-opt" aria-pressed={false} onClick={() => { setSt({ ...st, customer: { kind: "walkin" } }); setWhy(null); }}>Walk-in<small>No name needed · store prices</small></button>
+                  {!c.noWalkIn && <button type="button" className="vk-opt" aria-pressed={false} onClick={() => { setSt({ ...st, customer: { kind: "walkin" } }); setWhy(null); }}>Walk-in<small>No name needed · store prices</small></button>}
                   <select className="vk-input" aria-label="A customer from the list" value="" onChange={(e) => { if (e.target.value) { setSt({ ...st, customer: { kind: "id", id: e.target.value } }); setWhy(null); } }}>
                     <option value="">Choose a customer…</option>
                     {customers.map((x) => <option key={x.id} value={x.id}>{x.name ?? "?"}{x.town ? ` · ${x.town}` : ""}</option>)}
                   </select>
+                  <button type="button" className="vk-btn vk-blue" onClick={() => { setSt({ ...st, customer: { kind: "new", name: "", phone: "", town: townHere } }); setWhy(null); }}>+ New customer</button>
                 </div>
               )}
               {c.kind === "choose" && !cust && (
@@ -254,13 +257,13 @@ export function VoiceCardView({ card, st, setSt, heard, place, totalMinor, pract
                   {c.newName && <button type="button" className="vk-btn vk-blue" onClick={() => setSt({ ...st, customer: { kind: "new", name: c.newName!, phone: c.phone ?? "", town: c.town ?? "Bauan" } })}>+ New customer “{c.newName}”</button>}
                 </>
               )}
-              {c.kind === "new" && (cust?.kind === "new" || !cust) && (() => {
+              {(c.kind === "new" || cust?.kind === "new") && (cust?.kind === "new" || !cust) && (() => {
                 const v = cust?.kind === "new" ? cust : { kind: "new" as const, name: c.newName ?? "", phone: c.phone ?? "", town: c.town ?? "Bauan" };
                 return (
                   <>
                     {(c.choices?.length ?? 0) > 0 && !cust && <Opts label="Close names on the list" choices={c.choices!} value={undefined} onPick={(id) => setSt({ ...st, customer: { kind: "id", id } })} />}
                     <div className="vk-grid2" style={{ flex: "1 0 100%" }}>
-                      <div className="vk-field"><label htmlFor="vk-nn">Name</label><input id="vk-nn" className="vk-input vk-filled" value={v.name} onChange={(e) => setSt({ ...st, customer: { ...v, name: e.target.value } })} /></div>
+                      <div className="vk-field"><label htmlFor="vk-nn">Name</label><input id="vk-nn" className={`vk-input${v.name ? " vk-filled" : ""}`} autoFocus={!v.name} value={v.name} onChange={(e) => setSt({ ...st, customer: { ...v, name: e.target.value } })} /></div>
                       <div className="vk-field"><label htmlFor="vk-np">Phone (optional)</label><input id="vk-np" className="vk-input" inputMode="tel" value={v.phone} onChange={(e) => setSt({ ...st, customer: { ...v, phone: e.target.value } })} /></div>
                     </div>
                     <div className="vk-label" id="vk-town">Town</div>
@@ -282,7 +285,7 @@ export function VoiceCardView({ card, st, setSt, heard, place, totalMinor, pract
               <div key={r.id} id={`vk-row-${r.id}`} className={`vk-row${tone}`}>
                 <span className="vk-ok" aria-hidden="true">{mark}</span>
                 <div className="vk-name"><b>{pickedName ? `${pickedName}${r.qty !== null && r.op === "add" ? ` × ${r.qty}` : ""}` : r.title}</b>{r.sub && <small>{r.sub}</small>}</div>
-                {r.amountMinor !== undefined && !r.choices?.length && <b className="vk-amt">{pesoText(r.amountMinor)}</b>}
+                {r.amountMinor !== undefined && !r.choices?.length && !card.hidePrices && <b className="vk-amt">{pesoText(r.amountMinor)}</b>}
                 {r.removable && r.tone !== "info" && <button type="button" className="vk-btn vk-x" aria-label={`Remove ${r.title}`} onClick={() => remove(r.id)}>✕</button>}
                 {r.choices?.length ? <Opts label={r.title} choices={r.choices} value={picked} onPick={(id) => pick(r.id, id)} /> : null}
                 {r.sources?.length ? <Opts label="Where it comes from" choices={r.sources} value={st.sources[r.id]} onPick={(id) => source(r.id, id)} /> : null}
@@ -294,7 +297,7 @@ export function VoiceCardView({ card, st, setSt, heard, place, totalMinor, pract
           })}
         </div>
         <div className="vk-foot">
-          {totalMinor !== null && (card.kind === "order" || card.kind === "changes") && <div className="vk-total">{card.kind === "order" ? "" : "Cart "}Total {pesoText(totalMinor)}</div>}
+          {totalMinor !== null && (card.kind === "order" || card.kind === "changes") && <div className="vk-total">{card.kind === "order" ? "" : card.screen === "preorder" ? "Order " : "Cart "}Total {pesoText(totalMinor)}</div>}
           {why && <div className="vk-why" role="status">{why}</div>}
           <div className="vk-btns">
             {card.main !== "OK" && <button type="button" className="vk-btn" onClick={onCancel}>Cancel</button>}

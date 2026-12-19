@@ -78,6 +78,10 @@ export interface CardContext {
   townHere: "Lipa" | "Bauan";
   /** How often each rice was sold here (most first on a choice). */
   soldCount?: (productId: string) => number;
+  /** A saved pre-order being changed: its customer stays (the name, for the card). */
+  whoFixed?: string;
+  /** The store hides each rice's price on Pre-order. */
+  hidePrices?: boolean;
 }
 
 // ─────────────────────────────── the card ───────────────────────────────
@@ -125,6 +129,8 @@ export interface CustomerRow {
   town?: "Lipa" | "Bauan";
   phone?: string;
   heard: string;
+  /** Pre-order: no Walk-in (a pre-order is always for someone). */
+  noWalkIn?: boolean;
 }
 
 export type CardKind = "order" | "changes" | "answer" | "refused" | "unclear" | "store" | "clear" | "undo" | "check";
@@ -139,6 +145,10 @@ export interface VoiceCard {
   ignored: string[];
   /** Set the selling store (cart empty only). */
   sellAt?: { id: string; name: string } | null;
+  /** The screen it is for ("order" on Pre-order where POS says "cart"). */
+  screen?: "pos" | "preorder";
+  /** The store hides each rice's price on Pre-order: no prices on the card either (the total still shows). */
+  hidePrices?: boolean;
 }
 
 const PRICE_REASON: Record<string, string> = { Discount: "Discount", "Regular customer": "Special price (regular customer)", "Quota promo": "Discount" };
@@ -179,7 +189,7 @@ function productChoices(ids: string[], ctx: CardContext): Choice[] {
     .map((id, i) => {
       const it = byId.get(id)!;
       const left = it.tracked ? it.stock[ctx.here] ?? 0 : null;
-      const bits = [`${pesoText(it.priceMinor)}${it.loose ? " / kg" : ""}`];
+      const bits = ctx.hidePrices ? [] : [`${pesoText(it.priceMinor)}${it.loose ? " / kg" : ""}`];
       if (left !== null) bits.push(left > 0 ? `${it.loose ? kgText(left / 1000) : left} left` : "none here");
       if (i === 0 && sold(id) > 0) bits.push("most sold here");
       return { id, label: it.name, sub: bits.join(" · ") };
@@ -194,7 +204,9 @@ function sourceChoices(item: VItem, need: number, ctx: CardContext): Choice[] {
     .filter((l) => (item.stock[l.id] ?? 0) >= need)
     .map((l) => ({ id: l.id, label: `From ${l.name}`, sub: `${item.stock[l.id] ?? 0} left` }));
   const hereLeft = item.stock[ctx.here] ?? 0;
-  return [...others, { id: ctx.here, label: "Sell all from here", sub: `${hereLeft} left here (the count goes below zero until the next count)` }];
+  return [...others, ctx.screen === "preorder"
+    ? { id: ctx.here, label: "Take all from here", sub: `${hereLeft} left here` }
+    : { id: ctx.here, label: "Sell all from here", sub: `${hereLeft} left here (the count goes below zero until the next count)` }];
 }
 
 /** The first store (big store first) with enough, for "kahit saan" / "any store". */
@@ -211,6 +223,9 @@ export function buildCard(ans: PosAnswer, ctx: CardContext): VoiceCard {
   const byId = new Map(ctx.items.map((i) => [i.id, i]));
   const lineBy = new Map(ctx.lines.map((l) => [l.key, l]));
   const cartEmpty = ctx.lines.length === 0;
+  // Pre-order says "order" where POS says "cart", and Save where POS says Pay.
+  const pre = ctx.screen === "preorder";
+  const cartW = pre ? "order" : "cart";
   const rows: CardRow[] = [];
   const base = (a: PosAction): Omit<CardRow, "tone" | "title"> => ({
     id: rowId(), op: a.op, productId: a.productId, lineKey: a.lineKey && a.lineKey !== "ALL" ? a.lineKey : null, qty: a.qty, pesoAmount: a.pesoAmount,
@@ -259,7 +274,7 @@ export function buildCard(ans: PosAnswer, ctx: CardContext): VoiceCard {
           break;
         }
         if (item.loose && ctx.screen === "preorder") { rows.push(no(a, `${item.name}: kilo rice is not on Pre-order`, "Sell kilos on POS.")); break; }
-        if (!item.loose && a.qty !== null && !Number.isInteger(a.qty)) { rows.push(no(a, `${item.name} × ${a.qty}: half a sack?`, "Only kilo rice can be halves. Tap the count on the cart.")); break; }
+        if (!item.loose && a.qty !== null && !Number.isInteger(a.qty)) { rows.push(no(a, `${item.name} × ${a.qty}: half a sack?`, `Only kilo rice can be halves. Tap the count on the ${cartW}.`)); break; }
         const row = addRow(a, item);
         rows.push(item.loose ? placeRow(row, item, 0, a.sourceStoreId) : placeRow(row, item, (row.qty ?? 1) + inCart(item.id, a.sourceStoreId), a.sourceStoreId));
         break;
@@ -297,9 +312,9 @@ export function buildCard(ans: PosAnswer, ctx: CardContext): VoiceCard {
         if (a.price === null) { rows.push(no(a, "Which price?", "Say the price, for example “presyo 1150”.")); break; }
         if (!line) {
           if (!item) { rows.push(no(a, `Price ${pesoText(Math.round(a.price * 100))}: which rice?`, "Say the rice name too.")); break; }
-          // A price for a rice not in the cart: add 1 at that price (this sale only).
+          // A price for a rice not in the cart: add 1 at that price (this sale or pre-order only).
           const row = addRow({ ...a, op: "add", qty: a.qty ?? 1 }, item);
-          rows.push(placeRow({ ...row, sub: [`Not in the cart yet: adds ${item.loose ? "1 kg" : "1"} at ${pesoText(row.priceMinor ?? 0)}`, row.sub].filter(Boolean).join(" · ") }, item, 1, null));
+          rows.push(placeRow({ ...row, sub: [`Not in the ${cartW} yet: adds ${item.loose ? "1 kg" : "1"} at ${pesoText(row.priceMinor ?? 0)}`, row.sub].filter(Boolean).join(" · ") }, item, 1, null));
           break;
         }
         const it = lineItem!;
@@ -323,21 +338,22 @@ export function buildCard(ans: PosAnswer, ctx: CardContext): VoiceCard {
       }
       case "set_selling_store": {
         const loc = a.storeId ? ctx.locations.find((l) => l.id === a.storeId) : undefined;
+        const at = pre ? "Pre-order at" : "Sell at";
         if (!loc) rows.push(no(a, "Which store?", "Say the store name."));
         else if (loc.type === "WAREHOUSE") rows.push(no(a, `${loc.name} does not sell`, "Choose a store."));
-        else if (loc.id === ctx.here) rows.push(info(a, `Already selling at ${loc.name}`));
-        else if (!cartEmpty) rows.push(no(a, `Sell at ${loc.name}?`, "To switch store, hold or clear this sale first."));
-        else rows.push({ ...base(a), tone: "sure", title: `Sell at ${loc.name}`, sub: "The price list changes to this store's.", removable: false });
+        else if (loc.id === ctx.here) rows.push(info(a, `Already ${pre ? "at" : "selling at"} ${loc.name}`));
+        else if (!cartEmpty) rows.push(no(a, `${at} ${loc.name}?`, pre ? "To change the store, clear the order first." : "To switch store, hold or clear this sale first."));
+        else rows.push({ ...base(a), tone: "sure", title: `${at} ${loc.name}`, sub: "The price list changes to this store's.", removable: false });
         break;
       }
       case "clear_cart":
-        rows.push(cartEmpty ? info(a, "The cart is already empty") : { ...base(a), tone: "sure", title: `Clear the cart (${ctx.lines.length} ${ctx.lines.length === 1 ? "line" : "lines"})`, removable: false });
+        rows.push(cartEmpty ? info(a, `The ${cartW} is already empty`) : { ...base(a), tone: "sure", title: `Clear the ${cartW} (${ctx.lines.length} ${ctx.lines.length === 1 ? "line" : "lines"})`, removable: false });
         break;
       case "undo":
         rows.push({ ...base(a), tone: "sure", title: "Undo the last voice change", removable: false });
         break;
       case "go_check":
-        rows.push(cartEmpty ? info(a, "The cart is empty") : { ...base(a), tone: "sure", title: "Go to Check", sub: "Check the order with the customer, then Pay.", removable: false });
+        rows.push(cartEmpty ? info(a, `The ${cartW} is empty`) : { ...base(a), tone: "sure", title: "Go to Check", sub: `Check the order with the customer, then ${pre ? "Save" : "Pay"}.`, removable: false });
         break;
       case "ask_total": {
         const total = ctx.lines.reduce((s, l) => s + lineTotal(byId.get(l.productId), l), 0);
@@ -353,6 +369,7 @@ export function buildCard(ans: PosAnswer, ctx: CardContext): VoiceCard {
       case "ask_price": {
         const list = item ? [item] : a.options.map((id) => byId.get(id)).filter((x): x is VItem => !!x);
         if (!list.length) { rows.push(no(a, `Not found: “${a.heard}”`)); break; }
+        if (ctx.hidePrices) { rows.push(no(a, "Prices are hidden on Pre-order at this store")); break; }
         for (const it of list.slice(0, 8)) rows.push(info(a, it.name, `${pesoText(it.priceMinor)} ${it.loose ? "per kilo" : "each"} here`));
         break;
       }
@@ -362,7 +379,7 @@ export function buildCard(ans: PosAnswer, ctx: CardContext): VoiceCard {
         break;
       }
       default:
-        rows.push(no(a, STOCK_SCREEN[a.op] ?? "Not by voice", undefined));
+        rows.push(no(a, (STOCK_SCREEN[a.op] ?? "Not by voice").replace("Not on POS", pre ? "Not on Pre-order" : "Not on POS"), undefined));
     }
   }
 
@@ -380,7 +397,7 @@ export function buildCard(ans: PosAnswer, ctx: CardContext): VoiceCard {
     const already = ctx.lines.find((l) => l.productId === it.id && l.mode === (it.loose ? "KILO" : "PIECE") && l.price === undefined && minor === null && !l.sourceLocationId && !(a.sourceStoreId && a.sourceStoreId !== ctx.here));
     const amountWords = peso ? `${pesoText(amount)} worth` : it.loose ? kgText(qty!) : `× ${qty}`;
     const bits: string[] = [];
-    if (already && !peso) bits.push(`${amountOf(already)} → ${it.loose ? kgText(round3((Number(already.value) || 0) + qty!)) : (Number(already.value) || 0) + qty!} in the cart`);
+    if (already && !peso) bits.push(`${amountOf(already)} → ${it.loose ? kgText(round3((Number(already.value) || 0) + qty!)) : (Number(already.value) || 0) + qty!} in the ${cartW}`);
     if (minor !== null && minor !== it.priceMinor) bits.push(`${pesoText(minor)} ${it.loose ? "per kilo" : "each"} · usual ${pesoText(it.priceMinor)}`);
     return {
       ...base(a), tone: "sure", op: "add", title: `${it.name} ${amountWords}`, sub: bits.join(" · ") || undefined,
@@ -409,9 +426,9 @@ export function buildCard(ans: PosAnswer, ctx: CardContext): VoiceCard {
     store: "Change store?", clear: "Are you sure?", undo: "Undo?", check: "Go to Check?",
   };
   const MAIN: Record<CardKind, string | null> = {
-    order: "Add to cart", changes: "OK change", answer: "OK", refused: "OK", unclear: null, store: "OK change", clear: "Clear the cart", undo: "Undo", check: "Go to Check",
+    order: pre ? "Add to order" : "Add to cart", changes: "OK change", answer: "OK", refused: "OK", unclear: null, store: "OK change", clear: `Clear the ${cartW}`, undo: "Undo", check: "Go to Check",
   };
-  return { kind, title: TITLE[kind], main: MAIN[kind], customer, rows, ignored: ans.ignored, sellAt };
+  return { kind, title: TITLE[kind], main: MAIN[kind], customer, rows, ignored: ans.ignored, sellAt, screen: ctx.screen, hidePrices: !!ctx.hidePrices };
 }
 
 function stockWords(it: VItem, storeId: string | null, ctx: CardContext): string {
@@ -427,14 +444,20 @@ function customerRow(ans: PosAnswer, ctx: CardContext, cartEmpty: boolean): Cust
   const c = ans.customer;
   const name = (id: string | null) => ctx.customers.find((x) => x.id === id);
   const withTown = (x: VCustomer | undefined) => (x ? `${x.name ?? "?"}${x.town ? ` · ${x.town}` : ""}` : "?");
+  const pre = ctx.screen === "preorder";
+  // A saved pre-order being changed keeps its customer: a name said is shown, not used.
+  if (ctx.whoFixed !== undefined) return c ? { tone: "info", kind: "found", title: `Customer stays: ${ctx.whoFixed || "—"}`, sub: "A saved pre-order keeps its customer.", customerId: null, heard: c.heard } : null;
+  const askPre: CustomerRow = { tone: "choose", kind: "ask", title: "Who is it for?", sub: "A pre-order needs the customer's name. Choose below, or say the name with the order.", customerId: null, choices: [], heard: "", noWalkIn: true };
+  if (pre && c?.match === "walk_in") return askPre;
   if (!c) {
+    if (pre && !ctx.who && cartEmpty && ans.actions.some((a) => a.op === "add")) return askPre;
     // The owner sells for someone: a sale without a name asks (never a silent Walk-in).
     if (ctx.mustChooseWho && !ctx.who && cartEmpty && ans.actions.some((a) => a.op === "add")) {
       return { tone: "choose", kind: "ask", title: "Who is buying?", sub: "Tap Walk-in, or say the name with the order.", customerId: null, choices: [], heard: "" };
     }
     return null;
   }
-  const from = ctx.who && ctx.who !== "walkin" ? withTown(name(ctx.who)) : ctx.who === "walkin" ? "Walk-in" : null;
+  const from = ctx.who && ctx.who !== "walkin" ? (name(ctx.who) ? withTown(name(ctx.who)) : null) : ctx.who === "walkin" ? "Walk-in" : null;
   const changing = (to: string) => (from && from !== to ? `${from} → ${to}` : to);
   if (c.match === "walk_in") return { tone: "sure", kind: "walk_in", title: `Customer: ${changing("Walk-in")}`, customerId: null, heard: c.heard };
   if (c.match === "found" && c.customerId && name(c.customerId)) {
@@ -495,7 +518,8 @@ export const emptyState = (): CardState => ({ picks: {}, sources: {}, removed: [
 
 /** The first thing still to choose, in words ("Choose the Dinorado first"), or null when OK may go. */
 export function stillToChoose(card: VoiceCard, st: CardState): { rowId: string | "customer"; words: string } | null {
-  if (card.customer?.tone === "choose" && !st.customer) return { rowId: "customer", words: card.customer.kind === "ask" ? "Choose who is buying first" : "Choose the customer first" };
+  if (st.customer?.kind === "new" && !st.customer.name.trim()) return { rowId: "customer", words: "Type the new customer's name first" };
+  if (card.customer?.tone === "choose" && !st.customer) return { rowId: "customer", words: card.customer.kind === "ask" ? (card.customer.noWalkIn ? "Choose who it is for first" : "Choose who is buying first") : "Choose the customer first" };
   for (const r of card.rows) {
     if (st.removed.includes(r.id) || r.tone !== "choose") continue;
     if (r.choices?.length && !st.picks[r.id]) return { rowId: r.id, words: `Choose the ${riceWord(r.heard) || (r.op === "change_size" ? "size" : "rice")} first` };
@@ -638,7 +662,7 @@ export function planOf(card: VoiceCard, st: CardState, ctx: CardContext, newKey:
     const asked = cr.kind === "ask"; // the reader heard no name: the owner's pick is not a fix of the reading
     if (st.customer?.kind === "id") { customer = st.customer; keptCustomer = asked ? null : { customerId: st.customer.id, newName: null }; if (cr.tone === "choose" && !asked) { changed = true; const w = cr.heard.replace(/^(kay|para kay|si|kina|for)\s+/i, "").trim(); if (w) learned.push({ kind: "customer", word: titleCase(w), targetId: st.customer.id }); } }
     else if (st.customer?.kind === "walkin") { customer = st.customer; keptCustomer = asked ? null : { customerId: null, newName: null, walkIn: true }; if (cr.kind !== "walk_in" && !asked) changed = true; }
-    else if (st.customer?.kind === "new") { customer = st.customer; keptCustomer = { customerId: null, newName: st.customer.name }; if (st.customer.name !== cr.newName) changed = true; }
+    else if (st.customer?.kind === "new") { customer = st.customer; keptCustomer = asked ? null : { customerId: null, newName: st.customer.name }; if (!asked && st.customer.name !== cr.newName) changed = true; }
     else if (cr.kind === "found" && cr.customerId) { customer = { kind: "id", id: cr.customerId }; keptCustomer = { customerId: cr.customerId, newName: null }; }
     else if (cr.kind === "walk_in") { customer = { kind: "walkin" }; keptCustomer = { customerId: null, newName: null, walkIn: true }; }
     else if (cr.kind === "new" && cr.newName) { customer = { kind: "new", name: cr.newName, phone: cr.phone ?? "", town: cr.town ?? ctx.townHere }; keptCustomer = { customerId: null, newName: cr.newName }; }

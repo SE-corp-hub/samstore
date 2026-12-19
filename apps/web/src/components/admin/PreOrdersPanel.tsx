@@ -29,8 +29,11 @@ import ProductFinder from "./ProductFinder";
 import PickTile from "./PickTile";
 import StoreBar, { type StoreOption } from "./StoreBar";
 import StartChoices, { ChosenRow, CustomerAreaFilter, CustomerListPick, NewCustomerChoice, sameName, useCustomerArea } from "./StartChoices";
-import { areaLabel, byArea, nameWithTown, storeArea, type Area } from "../../lib/customer-area";
-import { noteUse } from "../../lib/product-find";
+import { areaLabel, byArea, customerArea, nameWithTown, storeArea, type Area } from "../../lib/customer-area";
+import { noteUse, usedCounts } from "../../lib/product-find";
+import { usePosKeys } from "../../lib/pos-keys";
+import { newLineKey, useVoiceOrder } from "./VoiceOrder";
+import type { CardContext, VoicePlan } from "../../lib/voice-card";
 import { printSlip, type Slip } from "../../lib/slip-print";
 import { preorderSaleReceipt } from "../../lib/sale-receipt";
 import { getPrinterSettings } from "../../lib/printer-settings";
@@ -70,7 +73,7 @@ interface PosProduct {
   hiddenAtIds?: string[];
 }
 interface PosCustomer { id: string; name: string | null; email: string | null; phone: string | null; address?: string | null; addedAt?: { id: string; name: string } | null; }
-interface CartLine { product: PosProduct; quantity: number; variantId?: string | null; /** The store the rice is taken from (owner, 2026-11-30); empty = the pre-order's own store. */ from?: string | null; /** The owner chose `from` on Check. */ fromPicked?: boolean; /** What is typed in the price box, kept while typing. */ priceText?: string; /** Manual price (centavos each) when it differs from the list price. */ price?: number; reason?: string }
+interface CartLine { product: PosProduct; quantity: number; variantId?: string | null; /** The store the rice is taken from (owner, 2026-11-30); empty = the pre-order's own store. */ from?: string | null; /** The owner chose `from` on Check. */ fromPicked?: boolean; /** What is typed in the price box, kept while typing. */ priceText?: string; /** Manual price (centavos each) when it differs from the list price. */ price?: number; reason?: string; /** Voice ordering: the line's own key, so "isa pa" names this line (2026-12-19). */ vid?: string }
 /** The owner's steps on a new pre-order (2026-11-30), like POS with Save in place of Pay. */
 const OWNER_PRE_STEPS = ["Customer", "Items", "Check", "Save", "Done"];
 const unitOf = (l: CartLine) => l.price ?? l.product.priceMinor;
@@ -202,6 +205,8 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
   const [doneLocal, setDoneLocal] = useState<Preorder[]>([]); // completed on this tablet, waiting for the internet
   const [localReceipt, setLocalReceipt] = useState<Slip | null>(null);
   const offline = useOffline(); // change / delete need the internet (complete works offline)
+  // F7 = Speak on a PC (Settings → Keyboard shortcuts on); the tablet has no keys.
+  const posKeys = usePosKeys();
   const [preLoading, setPreLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<string | null>(null);
@@ -559,6 +564,8 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
   const pricedCart: CartLine[] = buildCart.map((l, i) => (promoAt[i] != null ? { ...l, price: promoAt[i]!, reason: PROMO_REASON } : l));
   const buildSubtotal = pricedCart.reduce((s, l) => s + unitOf(l) * l.quantity, 0);
   const lineKey = (l: CartLine) => `${l.product.id}|${l.variantId ?? ""}`;
+  // Voice ordering: every line gets its own key, so a spoken follow-up acts on the right one.
+  useEffect(() => { if (buildCart.some((l) => !l.vid)) setBuildCart((c) => c.map((l) => (l.vid ? l : { ...l, vid: newLineKey() }))); }, [buildCart]);
 
   const addProduct = (product: PosProduct) => {
     setError(null);
@@ -865,6 +872,87 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
     );
   };
 
+  const mustChoose = isOwner && !homeLocationId && !editingPre;
+  const storeKnown = storePicked || locations.length <= 1;
+  const whoKnown = !!buildCustomerId || !!buildNewName.trim();
+  const asking = mustChoose && subTab === "build" && !newItemOpen && buildCart.length === 0 && (startOpen || !storeKnown || !whoKnown);
+  // ───────────── voice ordering (2026-12-19): like POS; a pre-order is always for someone, and kilo rice stays on POS ─────────────
+  const preTown = (a: Area | null) => (a === "lipa" ? "Lipa" as const : a === "bauan" ? "Bauan" as const : null);
+  const voiceCtx = (): CardContext => {
+    const counts = usedCounts("preorder");
+    const sellable = rawProducts.filter((p) => p.isActive !== false && !(locationId && p.hiddenAtIds?.includes(locationId)));
+    return {
+      screen: "preorder",
+      // Kilo rice is listed too, so the card can say "kilo rice is not on Pre-order" in place of "not found".
+      items: sellable.map((p) => ({ id: p.id, name: p.name, loose: !!p.soldByWeight, gramsPerUnit: null, priceMinor: atStore.price.get(p.id) ?? p.priceMinor, stock: stockAll.get(p.id) ?? (atStore.stock.has(p.id) ? { [locationId]: atStore.stock.get(p.id)! } : {}), tracked: stockAll.has(p.id) || atStore.stock.has(p.id) })),
+      lines: buildCart.map((l, i) => ({ key: l.vid ?? `i${i}`, productId: l.product.id, mode: "PIECE", value: String(l.quantity), sourceLocationId: l.from && l.from !== locationId ? l.from : null, price: l.price, reason: l.reason })),
+      customers: buildCustomers.map((c) => ({ id: c.id, name: c.name, town: preTown(customerArea(c)) })),
+      locations: allLocs.map((l) => ({ id: l.id, name: l.name, code: l.code ?? null, type: l.type ?? "STORE" })),
+      here: locationId,
+      fromIds: pickFrom ? fromStores.map((l) => l.id) : [locationId],
+      who: buildCustomerId || (buildNewName.trim() ? "new" : ""),
+      mustChooseWho: true,
+      townHere: preTown(storeArea(storeHere?.name)) ?? "Bauan",
+      soldCount: (id) => counts[id] ?? 0,
+      whoFixed: editingPre ? editingPre.customerName : undefined,
+      hidePrices: hidePrice,
+    };
+  };
+  /** OK on the card: the plan goes in like taps. Prices are checked against cost on Save, as for a tapped price. */
+  const voiceApply = async (plan: VoicePlan): Promise<string | null> => {
+    if (plan.sellAt && plan.sellAt !== locationId) {
+      if (buildCart.length) { toast("To change the store, clear the order first.", "danger"); return null; }
+      if (mustChoose) startStore(plan.sellAt); else pickStore(plan.sellAt);
+      return null;
+    }
+    let named = false;
+    if (!editingPre && plan.customer?.kind === "id") { setBuildCustomerId(plan.customer.id); setBuildNewName(""); setBuildNewPhone(""); named = true; }
+    else if (!editingPre && plan.customer?.kind === "new") {
+      const { name, phone, town } = plan.customer;
+      const known = buildCustomers.find((c) => sameName(c.name, name));
+      if (known) { setBuildCustomerId(known.id); setBuildNewName(""); setBuildNewPhone(""); toast(`${known.name ?? name} is already on the list — chosen`); }
+      else { setBuildCustomerId(""); setBuildNewName(name.trim()); setBuildNewPhone(phone.replace(/\D/g, "")); setBuildNewTown({ name: name.trim(), town }); }
+      named = true;
+    }
+    const before = new Map(buildCart.filter((l) => l.vid).map((l) => [l.vid!, l]));
+    let next: CartLine[] = [];
+    for (const v of plan.lines) {
+      const was = before.get(v.key);
+      const product = was && was.product.id === v.productId ? was.product : buildProducts.find((x) => x.id === v.productId);
+      if (!product) continue; // kilo rice or not sold at this store: the card already said so
+      const qty = Math.max(1, Math.round(Number(v.value) || 1));
+      const priceChanged = v.price !== was?.price;
+      next.push({
+        ...(was ?? {}), vid: v.key, product: was && was.product.id !== v.productId ? { ...product } : product, quantity: qty,
+        variantId: was && was.product.id === v.productId ? was.variantId : null,
+        from: v.sourceLocationId && v.sourceLocationId !== locationId ? v.sourceLocationId : null,
+        // A store said or chosen on the card counts as the owner's choice on Check.
+        fromPicked: !!was?.fromPicked || (v.sourceLocationId !== (was ? (was.from && was.from !== locationId ? was.from : null) : null)),
+        price: v.price, reason: v.price !== undefined ? v.reason ?? (reasonOk(was?.reason) ? was!.reason : lastReason()) : undefined,
+        priceText: priceChanged ? undefined : was?.priceText,
+      });
+      if (!was) noteUse("preorder", product.id);
+    }
+    if (plan.clear) next = [];
+    setBuildCart(next);
+    setError(null);
+    if (mustChoose && next.length && (named || buildCustomerId || buildNewName.trim())) { setStorePicked(true); setStartOpen(false); }
+    if (plan.goCheck && next.length) await savePreorder();
+    const added = next.filter((l) => !before.has(l.vid!)).length;
+    return plan.clear ? "Order cleared" : added && !before.size ? `Added to the order: ${added} ${added === 1 ? "line" : "lines"}` : "Order changed";
+  };
+  const voice = useVoiceOrder<{ cart: CartLine[]; id: string; name: string; phone: string; town: { name: string; town: string } | null }>({
+    screen: "preorder", locationId, placeName: storeHere?.name ?? "",
+    hidden: subTab !== "build" || !locationId || !!savedPre || checkOpen || newItemOpen || (mustChoose && !storeKnown),
+    keys: posKeys.on,
+    customers: buildCustomers.map((c) => ({ id: c.id, name: c.name, town: areaLabel(customerArea(c)) || null })).sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "")),
+    getCtx: voiceCtx,
+    getCustomer: () => ({ customerId: editingPre ? null : buildCustomerId || null, newCustomerName: editingPre ? null : buildNewName.trim() || null }),
+    snapshot: () => ({ cart: buildCart, id: buildCustomerId, name: buildNewName, phone: buildNewPhone, town: buildNewTown }),
+    restore: (snap) => { setBuildCart(snap.cart); setBuildCustomerId(snap.id); setBuildNewName(snap.name); setBuildNewPhone(snap.phone); setBuildNewTown(snap.town); },
+    apply: voiceApply,
+  });
+
   const inOrder = (productId: string) => buildCart.filter((l) => l.product.id === productId).reduce((s, l) => s + l.quantity, 0);
   const itemsInOrder = buildCart.reduce((s, l) => s + l.quantity, 0);
   const needsCustomer = !editingPre && !buildCustomerId && !buildNewName.trim();
@@ -944,8 +1032,10 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
         <div className="d-flex align-items-center gap-2 mb-2">
           {/* The owner's steps are Customer · Items · Check · Save (2026-11-22): this card is the order so far, the check comes on Save. */}
           <h2 id="po-check" className="h5 mb-0 d-flex align-items-center">{isOwner && !homeLocationId && !editingPre ? <><i className="bi bi-basket me-2" aria-hidden="true"></i>This order</> : <><Num n={3} />Check the order</>}</h2>
+          {/* Speak (2026-12-19): on the order's title row sideways and upright; a phone has it above Save. */}
+          {(wide || fit) && !asking && voice.speak("title")}
           {upright && (orderBig || buildCart.length > 3) && (
-            <button type="button" className="btn btn-outline-dark order-big-toggle ms-auto" onClick={() => setOrderBig(!orderBig)}>
+            <button type="button" className={`btn btn-outline-dark order-big-toggle${voice.can ? "" : " ms-auto"}`} onClick={() => setOrderBig(!orderBig)}>
               {orderBig
                 ? <><i className="bi bi-list-ul me-1" aria-hidden="true"></i>Back to price list</>
                 : <><i className="bi bi-arrows-expand me-1" aria-hidden="true"></i>See order</>}
@@ -1040,10 +1130,6 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
   );
 
   // Owner: "Start a pre-order" (which store, who it is for) takes the price list's place until both are answered.
-  const mustChoose = isOwner && !homeLocationId && !editingPre;
-  const storeKnown = storePicked || locations.length <= 1;
-  const whoKnown = !!buildCustomerId || !!buildNewName.trim();
-  const asking = mustChoose && subTab === "build" && !newItemOpen && buildCart.length === 0 && (startOpen || !storeKnown || !whoKnown);
   const startStore = (id: string) => {
     setStorePicked(true); setError(null); rememberStore(id);
     if (buildCustomerId || buildNewName.trim()) setStartOpen(false);
@@ -1053,6 +1139,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
   const startCard = asking && (
     <StartChoices title="Start a pre-order" storeQuestion="Pre-order at which store?" locations={locations} storeId={storeKnown ? locationId : ""} onStore={startStore}
       whoQuestion="Who is it for?" whoDone={whoKnown} ready={storeKnown && whoKnown} goLabel="Tap the rice" onGo={() => { setStorePicked(true); setStartOpen(false); }} foldStore={storeKnown && locations.length > 1}>
+      {storeKnown && voice.can && <>{voice.speak("start", "Speak the order")}<p className="text-muted mb-2">Customer and rice in one go, or tap below.</p></>}
       <div className="start-choices">
         {buildCustomers.length > 0 && (
           <CustomerListPick customers={buildCustomers} area={area} onArea={setArea}>
@@ -1207,6 +1294,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
       {!asking && orderSection}
       {!fit && (
         <div className="position-sticky bottom-0 sticky-above-bar sale-card shadow p-2 mb-2" style={{ zIndex: 5 }}>
+          {!asking && voice.speak("cart")}
           <div className="d-flex align-items-center gap-2">
             <div className="text-nowrap" style={{ fontVariantNumeric: "tabular-nums" }}>
               <div className="fw-bold fs-4">{maybePrice(buildSubtotal)}</div>
@@ -1257,6 +1345,9 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
           <button className="btn btn-success ms-auto" onClick={newPreorder}><i className="bi bi-plus-lg me-1"></i>New pre-order</button>
         )}
       </div>
+
+      {voice.overlays}
+      {voice.floating}
 
       {storeChoice && !storeOnTitle && (
         <StoreBar inline size="md" label="Pre-order at" locations={locations} value={locationId} homeLocationId={null} onPick={pickStore}

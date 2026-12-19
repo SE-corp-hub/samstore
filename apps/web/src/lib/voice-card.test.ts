@@ -196,3 +196,49 @@ test("the rice word and close names", () => {
   assert.deepEqual(closeNames("Nina", customers).map((c) => c.id), ["nena"]);
   assert.deepEqual(closeNames("Bogart", customers), []);
 });
+
+test("Pre-order: kilo rice refused, 'Add to order', no Walk-in, a name is needed first", () => {
+  const c = ctx({ screen: "preorder", mustChooseWho: true });
+  const card = buildCard(ans({
+    customer: { heard: "walk-in", match: "walk_in", customerId: null, options: [], newName: null, town: null, phone: null },
+    actions: [act({ heard: "dalawang Alsa", productId: "alsa", qty: 2 }), act({ heard: "tatlong kilo Sinandomeng", productId: "sin-kg", qty: 3 })],
+  }), c);
+  assert.equal(card.main, "Add to order");
+  assert.equal(card.customer?.kind, "ask");
+  assert.equal(card.customer?.title, "Who is it for?");
+  assert.equal(card.customer?.noWalkIn, true);
+  assert.deepEqual(card.rows.map((r) => r.tone), ["sure", "no"]);
+  assert.match(card.rows[1]!.title, /kilo rice is not on Pre-order/);
+  assert.deepEqual(stillToChoose(card, emptyState()), { rowId: "customer", words: "Choose who it is for first" });
+  // "+ New customer" with no name typed yet: still blocked.
+  assert.deepEqual(stillToChoose(card, { ...emptyState(), customer: { kind: "new", name: " ", phone: "", town: "Bauan" } }), { rowId: "customer", words: "Type the new customer's name first" });
+  const st = { ...emptyState(), customer: { kind: "id" as const, id: "nena" } };
+  const plan = planOf(card, st, c, newKey);
+  assert.deepEqual(plan.lines.map((l) => [l.productId, l.value]), [["alsa", "2"]]);
+  assert.deepEqual(plan.customer, { kind: "id", id: "nena" });
+  assert.equal(plan.kept.customer, null, "the owner's pick is not a fix of the reading");
+});
+
+test("Pre-order: short stock is not asked (the rice is set aside later); a saved pre-order keeps its customer", () => {
+  const c = ctx({ screen: "preorder", who: "nena", whoFixed: "Nena" });
+  const card = buildCard(ans({
+    customer: { heard: "kay Leni", match: "found", customerId: "leni", options: [], newName: null, town: null, phone: null },
+    actions: [act({ heard: "sampung Mango", productId: "mango", qty: 10 })],
+  }), c);
+  assert.equal(card.rows[0]!.tone, "sure", "Pre-order does not ask where from when short here");
+  assert.equal(card.customer?.title, "Customer stays: Nena");
+  const plan = planOf(card, emptyState(), c, newKey);
+  assert.equal(plan.customer, null);
+  // Said from a store that is short: the choices end with "Take all from here".
+  const card2 = buildCard(ans({ actions: [act({ heard: "sampung Mango sa Bahay Tindahan", productId: "mango", qty: 10, sourceStoreId: "s2" })] }), ctx({ screen: "preorder", who: "nena" }));
+  assert.equal(card2.rows[0]!.tone, "choose");
+  assert.equal(card2.rows[0]!.sources!.at(-1)!.label, "Take all from here");
+});
+
+test("Pre-order hides prices when the store hides them: no price on choices, ask_price refused", () => {
+  const c = ctx({ screen: "preorder", who: "nena", hidePrices: true });
+  const card = buildCard(ans({ actions: [act({ heard: "isang Dino", options: ["dino25", "dino5"], qty: 1 }), act({ op: "ask_price", heard: "magkano Alsa", productId: "alsa" })] }), c);
+  assert.ok(card.hidePrices);
+  assert.ok(!card.rows[0]!.choices!.some((x) => x.sub?.includes("₱")));
+  assert.equal(card.rows[1]!.tone, "no");
+});

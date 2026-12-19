@@ -121,7 +121,7 @@ export function useVoiceOrder<Snap>(o: VoiceOrderOptions<Snap>) {
       {open && (
         <VoiceCardView card={open.card} st={open.st} setSt={(st) => setOpen({ ...open, st })} heard={open.heard} place={o.placeName}
           totalMinor={open.card.kind === "order" || open.card.kind === "changes" ? cardTotal(open.card, open.st, open.ctx) : null}
-          practice={!!status?.practice} customers={o.customers}
+          practice={!!status?.practice} customers={o.customers} townHere={open.ctx.townHere}
           onOk={() => void ok()} onCancel={() => close("cancel")}
           onSayAgain={() => { close("cancel"); window.setTimeout(() => session.tap(), 50); }} />
       )}
