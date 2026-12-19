@@ -106,3 +106,7 @@ export function mostUsed(list: string, max: number): string[] {
     return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, max).map(([id]) => id);
   } catch { return []; }
 }
+/** How often each product was tapped on this device (voice cards list the most sold size first). */
+export function usedCounts(list: string): Record<string, number> {
+  try { return JSON.parse(window.localStorage.getItem(usedKey(list)) ?? "{}") as Record<string, number>; } catch { return {}; }
+}

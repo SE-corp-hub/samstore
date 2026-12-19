@@ -7,6 +7,7 @@ import "./easy-read.css";
 import "./desktop.css";
 import "./motion.css";
 import "./layout-fixes.css";
+import "./voice.css";
 import PwaRegister from "../components/PwaRegister";
 
 export const metadata: Metadata = {

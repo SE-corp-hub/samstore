@@ -30,6 +30,8 @@ export interface VoiceSettings {
   switchedAt: Date | null;
   /** Speak on (true) or off per location (Warehouse.id). */
   on: Record<string, boolean>;
+  /** The locations, for the switches (the Bodega: stock screens only). */
+  places: { id: string; name: string; code: string | null; type: string }[];
 }
 
 const whoOf = (v: string | null | undefined): VoiceWho => (v === "managers" || v === "all" ? v : "owner");
@@ -38,11 +40,12 @@ const modeOf = (v: string | null | undefined): VoiceMode => (v === "haiku" ? "ha
 export async function voiceSettings(storeId: string): Promise<VoiceSettings> {
   const [s, places] = await Promise.all([
     prisma.storeSettings.findUnique({ where: { storeId }, select: { voiceWho: true, voicePractice: true, voiceMode: true, voiceSwitchedAt: true } }),
-    prisma.warehouse.findMany({ where: { storeId, isActive: true }, select: { id: true, voiceOn: true } }),
+    prisma.warehouse.findMany({ where: { storeId, isActive: true }, select: { id: true, name: true, code: true, type: true, voiceOn: true }, orderBy: [{ code: "asc" }, { name: "asc" }] }),
   ]);
   return {
     who: whoOf(s?.voiceWho), practice: !!s?.voicePractice, mode: modeOf(s?.voiceMode), switchedAt: s?.voiceSwitchedAt ?? null,
     on: Object.fromEntries(places.map((p) => [p.id, p.voiceOn])),
+    places: places.filter((p) => p.type !== "BUFFER").map(({ id, name, code, type }) => ({ id, name, code, type })),
   };
 }
 
@@ -288,6 +291,18 @@ export async function decideWord(storeId: string, id: string, yes: boolean, user
   }
   await prisma.voiceWord.update({ where: { id: w.id }, data: { status: yes ? "yes" : "no", decidedAt: new Date(), decidedBy: userId } });
   return true;
+}
+
+/** Every rice and customer with the other names saved for them (Settings › Voice ordering › Other names). */
+export async function alsoCalledList(storeId: string) {
+  const [products, customers] = await Promise.all([
+    prisma.product.findMany({ where: { storeId, isActive: true, deletedAt: null, mergedIntoId: null }, select: { id: true, name: true, alsoCalled: true }, orderBy: { name: "asc" } }),
+    prisma.storeCustomer.findMany({ where: { storeId }, select: { id: true, nicknames: true, customer: { select: { name: true } } } }),
+  ]);
+  return {
+    products: products.map((p) => ({ id: p.id, name: p.name, words: p.alsoCalled })),
+    customers: customers.filter((c) => c.customer.name?.trim()).map((c) => ({ id: c.id, name: c.customer.name!, words: c.nicknames })).sort((a, b) => a.name.localeCompare(b.name)),
+  };
 }
 
 /** Set a rice's or a customer's other names by hand (Products › Also called, Customers › Nicknames). */

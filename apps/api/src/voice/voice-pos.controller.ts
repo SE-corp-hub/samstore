@@ -9,6 +9,7 @@
 //   POST  /admin/voice/mode                         (owner) Switch to Haiku / Go back to Sonnet
 //   GET   /admin/voice/words                        (owner) New words waiting for Yes or No
 //   POST  /admin/voice/words/:id                    (owner) Yes / No
+//   GET   /admin/voice/also-called                  (owner) every rice and customer with its other names
 //   PUT   /admin/voice/also-called/:kind/:id        (owner; managers for rice) other names for a rice or a customer
 //   GET   /admin/voice/log                          (owner) the voice log, 30 days
 //
@@ -23,7 +24,7 @@ import { LISTENERS, listenerReady } from "./voice-listen.js";
 import { readerReady } from "./voice-read.js";
 import type { KeptStep, ScreenCart, VoiceScreen } from "./voice-pos.js";
 import {
-  dailyLimit, decideWord, learningProgress, mayUseVoice, saveKept, saveVoiceSettings, setAlsoCalled, switchMode, usedToday,
+  alsoCalledList, dailyLimit, decideWord, learningProgress, mayUseVoice, saveKept, saveVoiceSettings, setAlsoCalled, switchMode, usedToday,
   voiceLogList, voiceSettings, voiceStep, waitingWords, type LearnedWord, type VoiceWho,
 } from "./voice-pos.service.js";
 
@@ -213,6 +214,12 @@ export class VoicePosController {
     if (typeof body?.yes !== "boolean") throw bad("Say yes or no.");
     if (!(await decideWord(storeId, id, body.yes, userId))) throw bad("That word was not found.", HttpStatus.NOT_FOUND);
     return { words: await waitingWords(storeId) };
+  }
+
+  @Get("also-called")
+  async alsoCalledAll(@Req() req: Req, @Headers("x-store-id") headerStoreId?: string) {
+    const { storeId } = await this.owner(req, headerStoreId);
+    return alsoCalledList(storeId);
   }
 
   @Put("also-called/:kind/:id")
