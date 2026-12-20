@@ -14,6 +14,8 @@ import { offlineRef } from "../../lib/offlineCache";
 import { printSlip, type Slip } from "../../lib/slip-print";
 import StoreBar from "./StoreBar";
 import { peso } from "../../lib/number-format";
+import { useVoiceData, useVoiceForm } from "./VoiceForm";
+import { usePosKeys } from "../../lib/pos-keys";
 
 interface Place { id: string; name: string; code: string | null; isActive: boolean }
 interface ProductOption { id: string; name: string }
@@ -46,6 +48,8 @@ const RANGES: [Range, string][] = [["today", "Today"], ["yesterday", "Yesterday"
 export default function MovePanel() {
   const [places, setPlaces] = useState<Place[]>([]);
   const [products, setProducts] = useState<ProductOption[]>([]);
+  // Kilo rice is not moved; kept only so the voice card can say so.
+  const [kiloRice, setKiloRice] = useState<ProductOption[]>([]);
   const [home, setHome] = useState<string | null>(null);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -128,8 +132,10 @@ export default function MovePanel() {
       setFrom(me?.homeLocationId ?? active[0]?.id ?? "");
       setTo(active.find((l) => l.id !== (me?.homeLocationId ?? active[0]?.id))?.id ?? "");
       // Kilo rice stays at its store (kept in grams; "1" would be 1 gram): move whole sacks and open them there.
-      setProducts(((ps?.products ?? ps?.items ?? []) as (ProductOption & { stockBaseUnit?: string | null; stockBaseQuantity?: number | null })[])
-        .filter((p) => !(p.stockBaseUnit === "g" && p.stockBaseQuantity === 1)).map((p) => ({ id: p.id, name: p.name })));
+      const all = ((ps?.products ?? ps?.items ?? []) as (ProductOption & { stockBaseUnit?: string | null; stockBaseQuantity?: number | null; isActive?: boolean })[]).filter((p) => p.isActive !== false);
+      const loose = (p: { stockBaseUnit?: string | null; stockBaseQuantity?: number | null }) => p.stockBaseUnit === "g" && p.stockBaseQuantity === 1;
+      setProducts(all.filter((p) => !loose(p)).map((p) => ({ id: p.id, name: p.name })));
+      setKiloRice(all.filter(loose).map((p) => ({ id: p.id, name: p.name })));
     })().catch(() => setError("Could not load the stores"));
   }, []);
 
@@ -137,6 +143,29 @@ export default function MovePanel() {
   const fromName = places.find((p) => p.id === from)?.name;
   const toName = places.find((p) => p.id === to)?.name;
   const ready = !!from && !!to && from !== to && !!productId && n >= 1;
+
+  // Voice (2026-12-19): "ilipat limang sako Alsa sa Lipa" fills from, to, rice and how many. "Move now" stays the tap.
+  const posKeys = usePosKeys();
+  const voice = useVoiceForm<{ from: string; to: string; productId: string; qty: string }>({
+    kind: "move", locationId: from, placeName: fromName ?? "", keys: posKeys.on,
+    hidden: !from || busy,
+    getCtx: () => ({
+      kind: "move", here: from, locations: vdata.locations.length ? vdata.locations : places.map((p) => ({ id: p.id, name: p.name, code: p.code, type: "STORE" })),
+      moveFrom: home ? [home] : places.map((p) => p.id), moveTo: places.map((p) => p.id),
+      items: [...products.map((p) => ({ ...p, loose: false })), ...kiloRice.map((p) => ({ ...p, loose: true }))].map((p) => ({ id: p.id, name: p.name, loose: p.loose, priceMinor: 0, costMinor: null, stock: vdata.stock.get(p.id) ?? {}, tracked: !p.loose })),
+    }),
+    snapshot: () => ({ from, to, productId, qty }),
+    restore: (v) => { setFrom(v.from); setTo(v.to); setProductId(v.productId); setQty(v.qty); },
+    apply: async (plan) => {
+      const m = plan.move;
+      if (!m) return null;
+      const toNow = m.to ?? (to !== m.from ? to : "");
+      setFrom(m.from); setTo(toNow); setProductId(m.productId); setQty(String(m.qty ?? 1)); setReceipt(null);
+      const name = products.find((p) => p.id === m.productId)?.name ?? "Rice";
+      return `Filled: ${m.qty ?? 1} × ${name}${toNow ? ` to ${places.find((p) => p.id === toNow)?.name ?? ""}` : ", choose where to"}. Tap Move now.`;
+    },
+  });
+  const vdata = useVoiceData(voice.can);
 
   const submit = async () => {
     setBusy(true);
@@ -158,7 +187,12 @@ export default function MovePanel() {
 
   return (
     <div className="container py-3" style={{ maxWidth: 640 }}>
-      <h5 className="mb-3">Move stock</h5>
+      <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
+        <h5 className="mb-0 me-auto">Move stock</h5>
+        {voice.speak("inline")}
+      </div>
+      {voice.overlays}
+      {voice.floating}
       {error && !undoing && <div className="alert alert-danger py-2">{error}</div>}
       <StoreBar label="Sending from" locations={places} value={from} homeLocationId={home} includeBuffer onPick={(id) => { setFrom(id); if (id === to) setTo(""); }} />
       <div className="mb-3">

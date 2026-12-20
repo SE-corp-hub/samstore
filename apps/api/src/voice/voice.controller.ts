@@ -18,6 +18,7 @@ import { readerModel, readerReady, type ReaderKind } from "./voice-read.js";
 import { dailyLimit, runTest, saveCheck, sellingPlaces, testHistory, usedToday } from "./voice.service.js";
 import { isRunning, lastRuns, startTestList, testListSize } from "./voice-test-list.js";
 import { VOICE_RULES_VERSION } from "./voice-rules.js";
+import { keepTestList } from "./voice-pos.service.js";
 
 const OWNER_WORDS = "Only the owner can use the voice test for now.";
 /** A 15-second recording is about 60 KB; 2 MB of base64 is far more than any clip the screen makes. */
@@ -126,7 +127,7 @@ export class VoiceController {
     if (isRunning(storeId)) throw bad("The test list is already running. Wait for it to finish.", HttpStatus.CONFLICT);
     const reader: ReaderKind = body?.reader === "strong" ? "strong" : "fast";
     const only = Array.isArray(body?.only) ? (body.only as unknown[]).filter((x): x is string => typeof x === "string").slice(0, 300) : undefined;
-    startTestList(storeId, reader, { only, model: readerModel(reader).model });
+    startTestList(storeId, reader, { only, model: readerModel(reader).model, onDone: (run) => keepTestList(storeId, run) });
     return { size: testListSize(), running: true, runs: lastRuns(storeId) };
   }
 }

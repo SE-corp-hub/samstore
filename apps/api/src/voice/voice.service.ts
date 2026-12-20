@@ -23,7 +23,8 @@ export function dailyLimit(env: NodeJS.ProcessEnv = process.env): number {
 }
 
 export async function usedToday(storeId: string): Promise<number> {
-  return prisma.voiceLog.count({ where: { storeId, createdAt: { gte: manilaMidnight() } } });
+  // Every voice step and test counts; the owner's "Run the test list" record does not.
+  return prisma.voiceLog.count({ where: { storeId, createdAt: { gte: manilaMidnight() }, screen: { not: "test-list" } } });
 }
 
 /** The plan's safety rule: the voice log keeps 30 days. */
@@ -45,11 +46,11 @@ export async function storeCatalog(storeId: string, sellingAtId: string): Promis
   const [products, hidden, prices, customers] = await Promise.all([
     prisma.product.findMany({
       where: { storeId, isActive: true, deletedAt: null, mergedIntoId: null },
-      select: { id: true, name: true, variety: true, priceMinor: true, stockBaseUnit: true, stockBaseQuantity: true, category: { select: { name: true } } },
+      select: { id: true, name: true, variety: true, priceMinor: true, stockBaseUnit: true, stockBaseQuantity: true, alsoCalled: true, category: { select: { name: true } } },
     }),
     prisma.productHiddenAt.findMany({ where: { storeId, warehouseId: sellingAtId }, select: { productId: true } }),
     prisma.locationPrice.findMany({ where: { storeId, warehouseId: sellingAtId }, select: { productId: true, priceMinor: true } }),
-    prisma.storeCustomer.findMany({ where: { storeId }, select: { id: true, addedAtId: true, customer: { select: { name: true, address: true } } } }),
+    prisma.storeCustomer.findMany({ where: { storeId }, select: { id: true, addedAtId: true, nicknames: true, customer: { select: { name: true, address: true } } } }),
   ]);
   const hiddenIds = new Set(hidden.map((h) => h.productId));
   const placeName = new Map(locations.map((l) => [l.id, l.name]));
@@ -57,11 +58,11 @@ export async function storeCatalog(storeId: string, sellingAtId: string): Promis
     locations,
     sellingAtId,
     products: products.filter((p) => !hiddenIds.has(p.id)).map((p) => ({
-      id: p.id, name: p.name, variety: p.variety, priceMinor: p.priceMinor, group: p.category?.name ?? null,
+      id: p.id, name: p.name, variety: p.variety, priceMinor: p.priceMinor, group: p.category?.name ?? null, alsoCalled: p.alsoCalled,
       loose: p.stockBaseUnit === "g" && p.stockBaseQuantity === 1,
     })),
     storePrices: new Map(prices.map((p) => [p.productId, p.priceMinor])),
-    customers: customers.map((c) => ({ id: c.id, name: c.customer.name, address: c.customer.address, addedAtName: c.addedAtId ? placeName.get(c.addedAtId) ?? null : null })),
+    customers: customers.map((c) => ({ id: c.id, name: c.customer.name, address: c.customer.address, addedAtName: c.addedAtId ? placeName.get(c.addedAtId) ?? null : null, nicknames: c.nicknames })),
   });
 }
 

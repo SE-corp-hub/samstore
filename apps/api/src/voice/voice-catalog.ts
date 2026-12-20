@@ -7,8 +7,8 @@
 import type { VoiceAction, VoiceAnswer } from "./voice-answer.js";
 
 export interface CatalogLocation { id: string; name: string; code: string | null; type: string; sellPerKilo: boolean }
-export interface CatalogProductRow { id: string; name: string; variety: string | null; priceMinor: number; loose: boolean; group: string | null }
-export interface CatalogCustomerRow { id: string; name: string | null; address: string | null; addedAtName: string | null }
+export interface CatalogProductRow { id: string; name: string; variety: string | null; priceMinor: number; loose: boolean; group: string | null; /** Other names sellers say (Products → Also called). */ alsoCalled?: string[] }
+export interface CatalogCustomerRow { id: string; name: string | null; address: string | null; addedAtName: string | null; /** What sellers call this customer. */ nicknames?: string[] }
 
 export interface CatalogInput {
   locations: CatalogLocation[];
@@ -24,7 +24,7 @@ export interface CatalogInput {
 export interface VoiceCatalog {
   stores: { id: string; name: string; town: "Lipa" | "Bauan"; sells?: false }[];
   products: { id: string; name: string; rice: string; size: string | null; unit: string; price: number; group: string; also_called: string[]; sold_at?: string[] }[];
-  customers: { id: string; name: string; town: "Lipa" | "Bauan" | null }[];
+  customers: { id: string; name: string; town: "Lipa" | "Bauan" | null; also_called?: string[] }[];
   price_reasons: string[];
 }
 
@@ -73,6 +73,12 @@ export function riceOf(p: { name: string; variety: string | null }): string {
 const az = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
 
 /** Builds the list Claude reads and the way back to the app's ids. */
+/** Nicknames as saved: trimmed, no empties, no repeats (case ignored). */
+export function cleanWords(words: string[] | null | undefined): string[] {
+  const seen = new Set<string>();
+  return (words ?? []).map((w) => w.replace(/\s+/g, " ").trim()).filter((w) => w && !seen.has(w.toLowerCase()) && seen.add(w.toLowerCase()));
+}
+
 export function buildCatalog(input: CatalogInput): { catalog: VoiceCatalog; ids: CatalogIds } {
   const ids: CatalogIds = { store: new Map(), product: new Map(), customer: new Map(), name: new Map(), here: "" };
   const here = input.locations.find((l) => l.id === input.sellingAtId);
@@ -108,7 +114,7 @@ export function buildCatalog(input: CatalogInput): { catalog: VoiceCatalog; ids:
       unit: p.loose ? "kg" : kg >= 25 ? "sack" : kg > 0 ? "pack" : "piece",
       price: Math.round(input.storePrices.get(p.id) ?? p.priceMinor) / 100,
       group: p.group?.trim() || "",
-      also_called: [],
+      also_called: cleanWords(p.alsoCalled),
       ...(p.loose ? { sold_at: [ids.here] } : {}),
     });
   }
@@ -119,7 +125,8 @@ export function buildCatalog(input: CatalogInput): { catalog: VoiceCatalog; ids:
     const cid = `C${customers.length + 1}`;
     ids.customer.set(cid, c.id);
     ids.name.set(cid, spokenName(c.name!));
-    customers.push({ id: cid, name: spokenName(c.name!), town: customerTown(c) });
+    const nick = cleanWords(c.nicknames);
+    customers.push({ id: cid, name: spokenName(c.name!), town: customerTown(c), ...(nick.length ? { also_called: nick } : {}) });
   }
 
   return { catalog: { stores, products, customers, price_reasons: ["Discount", "Regular customer", "Quota promo", "Other"] }, ids };
@@ -127,7 +134,10 @@ export function buildCatalog(input: CatalogInput): { catalog: VoiceCatalog; ids:
 
 /** Words to help the listening service spell names right: rice first, then customers, then stores. */
 export function catalogWords(catalog: VoiceCatalog): string[] {
-  return [...catalog.products.map((p) => p.rice), ...catalog.products.map((p) => p.name), ...catalog.customers.map((c) => c.name), ...catalog.stores.map((s) => s.name)];
+  return [
+    ...catalog.products.map((p) => p.rice), ...catalog.products.map((p) => p.name), ...catalog.products.flatMap((p) => p.also_called),
+    ...catalog.customers.map((c) => c.name), ...catalog.customers.flatMap((c) => c.also_called ?? []), ...catalog.stores.map((s) => s.name),
+  ];
 }
 
 const OP_WORDS: Record<VoiceAction["op"], string> = {

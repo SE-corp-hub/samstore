@@ -30,7 +30,7 @@ import SignaturePad from "./SignaturePad";
 import QuickCount from "./QuickCount";
 import StoreBar from "./StoreBar";
 import StartChoices, { ChosenRow, CustomerAreaFilter, CustomerListPick, NewCustomerChoice, sameName, useCustomerArea } from "./StartChoices";
-import { alphabetical, byArea, nameWithTown, storeArea } from "../../lib/customer-area";
+import { alphabetical, byArea, customerArea, nameWithTown, storeArea } from "../../lib/customer-area";
 import { lastReason, reasonOk, ReasonButtons } from "./PriceReason";
 import { askBelowCost, saveUnitCost } from "./BelowCostDialog";
 import { isBelowCost, okKey, OWNER_COST_NOTE } from "../../lib/below-cost";
@@ -56,6 +56,9 @@ import PickTile from "./PickTile";
 import { noteUse } from "../../lib/product-find";
 import { usePosKeys } from "../../lib/pos-keys";
 import { KeyHint, PosKeysContext, PosKeysHelp, usePosKeyboard } from "./PosKeys";
+import { newLineKey, useVoiceOrder } from "./VoiceOrder";
+import { usedCounts } from "../../lib/product-find";
+import type { CardContext, VoicePlan } from "../../lib/voice-card";
 
 interface Loc { id: string; name: string; code: string | null; type: string; isMain?: boolean; consignment?: boolean }
 interface Item {
@@ -73,7 +76,7 @@ interface Item {
 // Shape of GET /admin/customers (flat: name/phone on the row).
 interface Customer { id: string; name: string | null; phone: string | null; address?: string | null; addedAt?: { id: string; name: string } | null; creditApproved: boolean; creditLimitMinor: number; creditUnlimited?: boolean; creditStatus?: string; creditAvailableMinor?: number | null; creditBalanceMinor: number }
 type Mode = "PIECE" | "KILO" | "PESO";
-interface CartLine { productId: string; mode: Mode; value: string; sourceLocationId: string | null; /** The owner chose the store this line comes from on Check (2026-11-30). */ fromPicked?: boolean; /** Manual price (centavos per piece / per kilo), only when it differs from the list price. */ price?: number; reason?: string }
+interface CartLine { productId: string; mode: Mode; value: string; sourceLocationId: string | null; /** The owner chose the store this line comes from on Check (2026-11-30). */ fromPicked?: boolean; /** Manual price (centavos per piece / per kilo), only when it differs from the list price. */ price?: number; reason?: string; /** Voice ordering: the line's own key, so "isa pa" names this line (2026-12-19). */ vid?: string }
 interface Held { id: string; label: string; at: number; locationId: string; cart: CartLine[]; /** Who was buying: a customer id, "walkin", or missing (holds saved before 2026-11-21). */ who?: string }
 type Pay = "cash" | "gcash" | "maya" | "bank" | "split" | "utang";
 const PAY_LABEL: Record<Pay, string> = { cash: "Cash", gcash: "GCash", maya: "Maya", bank: "Bank transfer", split: "Split", utang: "Credit" };
@@ -547,6 +550,43 @@ export default function BentaPanel() {
 
   // ───────────── screens ─────────────
 
+  // Voice ordering (2026-12-19): every line gets its own key, so a spoken follow-up acts on the right one.
+  useEffect(() => { if (cart.some((l) => !l.vid)) setCart((c) => c.map((l) => (l.vid ? l : { ...l, vid: newLineKey() }))); }, [cart]);
+  const voiceApply = useRef<(plan: VoicePlan) => Promise<string | null>>(async () => null);
+  const voiceCtx = (): CardContext => {
+    const town = (a: string | null) => (a === "lipa" ? "Lipa" as const : a === "bauan" ? "Bauan" as const : null);
+    const counts = usedCounts("pos");
+    return {
+      screen: "pos",
+      items: items.map((i) => ({ id: i.id, name: i.name, loose: i.loose, gramsPerUnit: i.gramsPerUnit, priceMinor: i.priceMinor, stock: i.stock, tracked: i.tracked })),
+      lines: cart.map((l, i) => ({ key: l.vid ?? `i${i}`, productId: l.productId, mode: l.mode, value: l.value, sourceLocationId: l.sourceLocationId, price: l.price, reason: l.reason })),
+      customers: customers.filter((c) => !isNewId(c.id)).map((c) => ({ id: c.id, name: c.name, town: town(customerArea(c)) })),
+      locations: locations.map((l) => ({ id: l.id, name: l.name, code: l.code, type: l.type })),
+      here: locationId,
+      fromIds: fromChoices.map((l) => l.id),
+      who: priceCustomer || (walkIn ? WALK_IN : ""),
+      mustChooseWho: mustChoose,
+      townHere: town(storeArea(here?.name)) ?? "Bauan",
+      soldCount: (id) => counts[id] ?? 0,
+    };
+  };
+  const voice = useVoiceOrder<{ cart: CartLine[]; who: string }>({
+    screen: "pos", locationId, placeName: here?.name ?? "",
+    hidden: !locationId || step !== "pick" || (mustChoose && !storePicked && locations.length > 1),
+    closed: dayState === "blocked",
+    keys: keysCfg.on,
+    customers: alphabetical(customers.filter((c) => !isNewId(c.id))).map((c) => ({ id: c.id, name: c.name, town: customerArea(c) === "lipa" ? "Lipa" : customerArea(c) === "bauan" ? "Bauan" : null })),
+    getCtx: voiceCtx,
+    getCustomer: () => ({ customerId: priceCustomer && !isNewId(priceCustomer) ? priceCustomer : null, newCustomerName: isNewId(priceCustomer) ? priceCustomer.slice(NEW_ID.length) : null }),
+    snapshot: () => ({ cart, who: priceCustomer || (walkIn ? WALK_IN : "") }),
+    restore: (snap) => {
+      setCart(snap.cart);
+      const now = priceCustomer || (walkIn ? WALK_IN : "");
+      if (snap.who !== now) { if (snap.who) startWho(snap.who); else { setWalkIn(false); if (priceCustomer) void pickPriceCustomer(""); } }
+    },
+    apply: (plan) => voiceApply.current(plan),
+  });
+
   if (step === "done" && last) {
     return (
       <PosKeysContext.Provider value={keysCfg}>
@@ -642,6 +682,7 @@ export default function BentaPanel() {
   // The product buttons: the search bar stays put, the buttons scroll in their own box, "+ New item" after the last one.
   const finder = (
     <ProductFinder list="pos" items={items} clearSignal={cleared} colClass="col-6 col-md-3" fit={fit}
+      lead={wide ? voice.speak("inline") ?? undefined : undefined}
       footer={(
         <div className="text-center mb-2">
           <button type="button" className="btn btn-outline-primary" disabled={offline} onClick={() => setNewItem(true)}>+ New item (not on the list yet){offline && <> · <i className="bi bi-lock"></i> {NEEDS_NET}</>}</button>
@@ -745,6 +786,51 @@ export default function BentaPanel() {
     setError(null);
     setStep("check");
   };
+  /**
+   * Voice ordering: OK on the card. The plan goes in like taps: the store (empty cart), the customer (made like the
+   * "New customer" button), then the lines; every new line and new price passes the same below-cost check as a tap.
+   */
+  voiceApply.current = async (plan: VoicePlan): Promise<string | null> => {
+    if (plan.sellAt && plan.sellAt !== locationId) {
+      if (cart.length) { toast("To switch store, hold or clear this sale first.", "danger"); return null; }
+      if (mustChoose) await startStore(plan.sellAt); else { reset(); await loadCatalog(plan.sellAt); }
+      return null;
+    }
+    if (plan.customer?.kind === "id") startWho(plan.customer.id);
+    else if (plan.customer?.kind === "walkin") startWho(WALK_IN);
+    else if (plan.customer?.kind === "new") {
+      const err = await addNewCustomer(plan.customer.name.trim(), plan.customer.phone.replace(/\D/g, ""), plan.customer.town);
+      if (err) toast(err, "danger");
+    }
+    const before = new Map(cart.filter((l) => l.vid).map((l) => [l.vid!, l]));
+    let next: CartLine[] = [];
+    const prices: { vid: string; price: number | undefined; reason: string | undefined }[] = [];
+    for (const v of plan.lines) {
+      const was = before.get(v.key);
+      const line: CartLine = { ...(was ?? {}), vid: v.key, productId: v.productId, mode: v.mode, value: v.value, sourceLocationId: v.sourceLocationId, price: v.price, reason: v.price !== undefined ? v.reason ?? lastReason() : undefined };
+      if (!was) {
+        // A new line: the same check as a tap (below cost asks first; "Fix selling price" opens the price card).
+        if (!(await passesCost(line, null))) continue;
+        noteUse("pos", line.productId);
+        next.push(line);
+      } else if (plan.priced.includes(v.key) && line.price !== was.price) {
+        prices.push({ vid: v.key, price: line.price, reason: line.reason });
+        next.push({ ...line, price: was.price, reason: was.reason });
+      } else next.push(line);
+    }
+    if (plan.clear) next = [];
+    setCart(next);
+    for (const p of prices) {
+      const idx = next.findIndex((l) => l.vid === p.vid);
+      const line = { ...next[idx]!, price: p.price, reason: p.reason };
+      if (await passesCost(line, idx)) setCart((c) => c.map((l) => (l.vid === p.vid ? { ...l, price: p.price, reason: p.reason } : l)));
+    }
+    if (next.length && (walkIn || priceCustomer || plan.customer)) { setStorePicked(true); setStartOpen(false); }
+    setCleared((n) => n + 1);
+    if (plan.goCheck && next.length) await goPay();
+    const added = next.filter((l) => !before.has(l.vid!)).length;
+    return plan.clear ? "Cart cleared" : added && !before.size ? `Added to the cart: ${added} ${added === 1 ? "line" : "lines"}` : "Cart changed";
+  };
   /** This sale as a held one: its lines, its store and who is buying (their special prices come back with them). */
   const heldNow = (): Held => {
     const first = byId.get(cart[0]!.productId)?.name ?? "Sale";
@@ -788,6 +874,7 @@ export default function BentaPanel() {
           {promo.on && sacksForPromo > 0 && (promoAt.some((x) => x != null)
             ? <span className="badge text-bg-success ms-2">Promo −{peso(promo.offMinor)} each</span>
             : <span className="text-muted fw-normal ms-2">· {promo.minSacks - sacksForPromo} more {promo.minSacks - sacksForPromo === 1 ? "sack" : "sacks"} for the promo</span>)}
+          {upright && voice.speak("title")}
           {bigToggle}
         </div>
         <ul ref={linesRef} className="list-unstyled mb-2 sale-lines" style={{ fontVariantNumeric: "tabular-nums", maxHeight: fit || wide ? undefined : "32vh" }}>
@@ -844,6 +931,7 @@ export default function BentaPanel() {
           })}
         </ul>
         <div className="sale-total mb-2"><span className="label">Total</span><span className="amount">{peso(total)}</span></div>
+        {!fit && voice.speak("cart")}
         <div className="d-flex gap-2">
           <button type="button" className="btn btn-outline-dark btn-lg" data-pos-key="hold" onClick={holdSale}><i className="bi bi-pause-circle me-1" aria-hidden="true"></i>Hold<KeyHint action="hold" /></button>
           <button type="button" className="btn btn-success btn-lg flex-fill py-3 fw-bold sale-pay position-relative" data-pos-key="next" data-pos-enter onClick={() => void goPay()}>
@@ -1084,6 +1172,7 @@ export default function BentaPanel() {
   const startCard = asking && (
     <StartChoices title="Start a sale" storeQuestion="Selling at which store?" locations={sellPlaces} storeId={storeKnown ? locationId : ""} onStore={(id) => void startStore(id)}
       whoQuestion="Who is buying?" whoDone={whoKnown} ready={storeKnown && whoKnown} goLabel="Tap the rice" onGo={() => { setStorePicked(true); setStartOpen(false); }} foldStore={storeKnown && locations.length > 1}>
+      {storeKnown && voice.can && <>{voice.speak("start", "Speak the order")}<p className="text-muted mb-2">Customer and rice in one go, or tap below.</p></>}
       <div className="start-choices">
         <button type="button" className={`btn btn-lg start-choice walkin ${walkIn ? "btn-dark" : "btn-outline-dark"}`} aria-pressed={walkIn} onClick={() => startWho(WALK_IN)}>
           {walkIn && <i className="bi bi-check-circle-fill me-2" aria-hidden="true"></i>}
@@ -1218,6 +1307,9 @@ export default function BentaPanel() {
     </div>
   );
   const pickArea = startCard || noSellHere || (dayBlocked ? null : finder);
+  const emptyStrip = !wide && cart.length === 0 && !startCard && !noSellHere && voice.can && (
+    <div className={`vk vk-cart-strip vk-empty-strip${fit ? "" : " vk-stick"}`}><span>This sale · no items yet</span>{voice.speak(fit ? "title" : "cart")}</div>
+  );
   // "Cash in" / "Expense". Sideways they share the line with the store and the customer (not a row of their own),
   // so the sale below keeps that height for its lines.
   const drawerBtns = step === "pick" && !newItem && !editing && !checking && !opening && !!locationId && (!mustChoose || storeKnown) && !dayBlocked
@@ -1248,6 +1340,8 @@ export default function BentaPanel() {
     <PosKeysContext.Provider value={keysCfg}>
     <div ref={(el) => { fitRef.current = el; keysRoot(el); }} className={`sell-screen tone-sell sell-fit${keysCfg.on ? " pos-keys-on" : ""}`}>
       <h1 className="visually-hidden">POS</h1>
+      {voice.overlays}
+      {voice.floating}
       {drawerModal}
       {keysHelpModal}
       {sideBySide ? (
@@ -1283,7 +1377,7 @@ export default function BentaPanel() {
           {!(editing || checking || opening || orderBig) && cart.length === 0 && !mustChoose && storeBar}
           {heldCard}
           {errAlert}
-          {step === "pick" && !newItem && !editing && !checking && !opening && <>{!orderBig && dayBar}{!orderBig && pickArea}{cartCard}</>}
+          {step === "pick" && !newItem && !editing && !checking && !opening && <>{!orderBig && dayBar}{!orderBig && pickArea}{cartCard}{emptyStrip}</>}
           {step === "pick" && !newItem && (editing || checking || opening) && <div className="fit-scroll">{openCard || quickCount || editCard}</div>}
           {step === "pick" && newItem && <div className="fit-scroll"><NewItemForm locationId={locationId} onCancel={() => setNewItem(false)} onDone={async () => { setNewItem(false); await loadCatalog(locationId); }} /></div>}
 
