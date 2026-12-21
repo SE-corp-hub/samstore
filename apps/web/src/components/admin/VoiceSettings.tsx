@@ -1,7 +1,8 @@
 "use client";
 
 // Settings › Voice ordering (owner), 2026-12-19: Speak on per store, who may speak, practice mode, Learning progress
-// with "Switch to Haiku", new words to approve, other names for rice and customers, and the voice log.
+// with "Switch to Haiku", Word rules (the free reader for plain orders, 2026-12-21), new words to approve, other
+// names for rice and customers, and the voice log.
 // The voice test (microphone, real orders, test list) stays below this, in VoiceTest.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -9,9 +10,12 @@ import { API_URL } from "../../config";
 import { adminHeaders } from "../../lib/admin";
 import { toast } from "../../lib/toast";
 
-interface Settings { who: "owner" | "managers" | "all"; practice: boolean; mode: "learning" | "haiku"; switchedAt: string | null; on: Record<string, boolean>; places: { id: string; name: string; code: string | null; type: string }[] }
+interface Command { word: string; means: string }
+interface Settings { who: "owner" | "managers" | "all"; practice: boolean; commands?: Command[]; mode: Mode; switchedAt: string | null; on: Record<string, boolean>; places: { id: string; name: string; code: string | null; type: string }[] }
+type Mode = "learning" | "haiku" | "rules";
 interface Goal { id: string; label: string; done: boolean; now: string; goal: string }
-interface Progress { mode: "learning" | "haiku"; goals: Goal[]; ready: boolean; slipping: boolean; haikuMatch: number | null; sonnetMatch: number | null; steps: number; days: number }
+interface WordRules { read: number; of: number; streak: number; goals: Goal[]; ready: boolean; slipping: boolean }
+interface Progress { mode: Mode; goals: Goal[]; ready: boolean; slipping: boolean; haikuMatch: number | null; sonnetMatch: number | null; steps: number; days: number; wordRules?: WordRules }
 interface Word { id: string; kind: "product" | "customer"; word: string; target: string; count: number; lastSaid: string | null }
 interface Named { id: string; name: string; words: string[] }
 interface LogRow { id: string; at: string; who: string; store: string; screen: string; heard: string | null; error: string | null; intent: string | null; rows: number; outcome: string | null; practice: boolean }
@@ -40,8 +44,14 @@ function Switch({ id, on, label, sub, onChange, busy }: { id: string; on: boolea
 
 const WHO: { id: Settings["who"]; label: string; sub: string }[] = [
   { id: "owner", label: "Owner only", sub: "Start here (the plan's first weeks)." },
-  { id: "managers", label: "Owner and managers", sub: "Managers and store heads at their own store." },
+  { id: "managers", label: "Owner and managers", sub: "Managers, store heads and the Inventory manager (stock screens), at their own store." },
   { id: "all", label: "Everyone who sells", sub: "Every counter login at its own store." },
+];
+/** What an own command word may mean (the server keeps the same list). */
+const MEANS: { id: string; label: string }[] = [
+  { id: "cost", label: "Cost (puhunan)" }, { id: "price", label: "Selling price" }, { id: "stock_in", label: "Rice arrived (Stock in)" },
+  { id: "count", label: "Count" }, { id: "move", label: "Move stock" }, { id: "more", label: "Add more" }, { id: "remove", label: "Remove" },
+  { id: "stock", label: "How many left" },
 ];
 const SCREEN: Record<string, string> = { pos: "POS", preorder: "Pre-order", products: "Products", inventory: "Stock" };
 const OUTCOME: Record<string, string> = { ok: "OK as shown", changed: "OK after a fix", cancel: "Cancelled" };
@@ -58,6 +68,9 @@ export default function VoiceSettings() {
   const [nameQ, setNameQ] = useState("");
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [confirmSwitch, setConfirmSwitch] = useState(false);
+  const [confirmRules, setConfirmRules] = useState(false);
+  const [newWord, setNewWord] = useState("");
+  const [newMeans, setNewMeans] = useState("cost");
 
   const load = useCallback(async () => {
     try {
@@ -74,11 +87,21 @@ export default function VoiceSettings() {
     catch (e) { toast(e instanceof Error ? e.message : "Not saved", "danger"); }
     finally { setBusy(false); }
   };
-  const switchTo = async (to: "haiku" | "learning") => {
+  const switchTo = async (to: Mode) => {
     setBusy(true);
-    try { setP(await call<Progress>("mode", { method: "POST", body: { to } })); setS((x) => (x ? { ...x, mode: to } : x)); toast(to === "haiku" ? "Switched to Haiku" : "Back to Sonnet (learning)"); }
+    const from = p?.mode;
+    try { setP(await call<Progress>("mode", { method: "POST", body: { to } })); setS((x) => (x ? { ...x, mode: to } : x)); toast(to === "rules" ? "Word rules are on" : to === "haiku" ? (from === "rules" ? "Word rules are off (back to Haiku)" : "Switched to Haiku") : "Back to Sonnet (learning)"); }
     catch (e) { toast(e instanceof Error ? e.message : "Not switched", "danger"); }
-    finally { setBusy(false); setConfirmSwitch(false); }
+    finally { setBusy(false); setConfirmSwitch(false); setConfirmRules(false); }
+  };
+  const saveCommands = async (list: Command[], done: string) => {
+    setBusy(true);
+    try {
+      const r = await call<{ commands: Command[] }>("commands", { method: "PUT", body: { commands: list } });
+      setS((x) => (x ? { ...x, commands: r.commands } : x));
+      if (r.commands.length < list.length) toast("Use letters and numbers only, 2 to 30 letters, and no word twice.", "danger"); else { toast(done); setNewWord(""); }
+    } catch (e) { toast(e instanceof Error ? e.message : "Not saved", "danger"); }
+    finally { setBusy(false); }
   };
   const decide = async (w: Word, yes: boolean) => {
     try { setWords((await call<{ words: Word[] }>(`words/${encodeURIComponent(w.id)}`, { method: "POST", body: { yes } })).words); toast(yes ? `“${w.word}” = ${w.target}` : "Not saved"); if (named) setNamed(null); }
@@ -131,7 +154,9 @@ export default function VoiceSettings() {
         <h2 id="vs-learn">Learning progress</h2>
         <p className="vk-note">{p.mode === "learning"
           ? "Now learning: Sonnet reads every order; Haiku answers the same words quietly. Switch when every goal has a tick."
-          : "Now on Haiku (cheaper). Sonnet reads only when Haiku's answer fails the app's checks."}</p>
+          : p.mode === "rules"
+            ? "Now on word rules and Haiku. The app reads plain orders by itself; Haiku reads the rest."
+            : "Now on Haiku (cheaper). Sonnet reads only when Haiku's answer fails the app's checks."}</p>
         {p.slipping && <div className="vk-row vk-no"><span className="vk-ok" aria-hidden="true">!</span><div className="vk-name"><b>Haiku is slipping</b><small>Under 92% three days in a row.</small></div><button type="button" className="vk-btn" disabled={busy} onClick={() => void switchTo("learning")}>Go back to Sonnet</button></div>}
         <table className="vk-table vk-stack">
           <thead><tr><th>Goal</th><th>Now</th><th>Ready when</th></tr></thead>
@@ -152,6 +177,35 @@ export default function VoiceSettings() {
           : <p className="vk-note mb-0">Not ready to switch yet.</p>)}
         {p.mode === "haiku" && !p.slipping && <button type="button" className="vk-btn align-self-start" disabled={busy} onClick={() => void switchTo("learning")}>Go back to Sonnet</button>}
       </section>
+
+      {p.wordRules && (
+        <section className="vk-box" aria-labelledby="vs-rules">
+          <h2 id="vs-rules">Word rules</h2>
+          <p className="vk-note">{p.mode === "rules"
+            ? "On. Plain orders like “kay Ester, dalawang sako Alsa” are read by the app itself, at no Claude cost. Anything else still goes to Haiku."
+            : "The app can read plain orders by itself, at no Claude cost. It already reads every order quietly, so you can see how it does before you turn it on."}</p>
+          {p.wordRules.slipping && <div className="vk-row vk-no"><span className="vk-ok" aria-hidden="true">!</span><div className="vk-name"><b>Word rules are slipping</b><small>Two or more misses in the last 7 days.</small></div><button type="button" className="vk-btn" disabled={busy} onClick={() => void switchTo("haiku")}>Go back to Haiku</button></div>}
+          <table className="vk-table vk-stack">
+            <thead><tr><th>Goal</th><th>Now</th><th>Ready when</th></tr></thead>
+            <tbody>
+              {p.wordRules.goals.map((g) => (
+                <tr key={g.id}>
+                  <td data-label="Goal"><span aria-hidden="true">{g.done ? "✓ " : "○ "}</span><b>{g.label}</b><span className="visually-hidden">{g.done ? " (done)" : " (not yet)"}</span></td>
+                  <td data-label="Now">{g.now}</td>
+                  <td data-label="Ready when">{g.goal}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="vk-note mb-0">{p.wordRules.of ? `In the last 14 days the word rules could read ${p.wordRules.read} of ${p.wordRules.of} spoken orders.` : "No spoken orders in the last 14 days yet."}</p>
+          {p.mode !== "rules" && (p.wordRules.ready
+            ? (confirmRules
+              ? <div className="vk-row"><div className="vk-name"><b>Turn on word rules?</b><small>Plain orders will cost nothing to read. You can go back to Haiku any time.</small></div><button type="button" className="vk-btn" onClick={() => setConfirmRules(false)}>Cancel</button><button type="button" className="vk-btn vk-main" disabled={busy} onClick={() => void switchTo("rules")}>Turn on word rules</button></div>
+              : <button type="button" className="vk-btn vk-main align-self-start" onClick={() => setConfirmRules(true)}>Ready: Turn on word rules</button>)
+            : <p className="vk-note mb-0">Not ready to turn on yet.</p>)}
+          {p.mode === "rules" && !p.wordRules.slipping && <button type="button" className="vk-btn align-self-start" disabled={busy} onClick={() => void switchTo("haiku")}>Go back to Haiku</button>}
+        </section>
+      )}
 
       <section className="vk-box" aria-labelledby="vs-words">
         <h2 id="vs-words">New words{words.length ? ` (${words.length})` : ""}</h2>
@@ -192,6 +246,25 @@ export default function VoiceSettings() {
             ))}
           </>
         )}
+      </section>
+
+      <section className="vk-box" aria-labelledby="vs-cmd">
+        <h2 id="vs-cmd">Your own command words</h2>
+        <p className="vk-note">A word your store uses for an action, for example “kapital” for cost. The app then understands “kapital ng Alsa 1100”.</p>
+        {(s.commands ?? []).length === 0 && <p className="vk-note mb-0">None yet. The usual words (presyo, puhunan, dumating, bilang, ilipat) already work.</p>}
+        {(s.commands ?? []).map((c) => (
+          <div key={c.word} className="vk-row vk-plain">
+            <div className="vk-name"><b>“{c.word}”</b><small>means: {MEANS.find((m) => m.id === c.means)?.label ?? c.means}</small></div>
+            <button type="button" className="vk-btn" disabled={busy} aria-label={`Remove the word ${c.word}`} onClick={() => void saveCommands((s.commands ?? []).filter((x) => x.word !== c.word), "Removed")}>Remove</button>
+          </div>
+        ))}
+        <div className="vk-grid2">
+          <div className="vk-field"><label htmlFor="vs-cmd-w">Word</label><input id="vs-cmd-w" className="vk-input" maxLength={30} value={newWord} onChange={(e) => setNewWord(e.target.value)} /></div>
+          <div className="vk-field"><label htmlFor="vs-cmd-m">Means</label>
+            <select id="vs-cmd-m" className="vk-input" value={newMeans} onChange={(e) => setNewMeans(e.target.value)}>{MEANS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</select>
+          </div>
+        </div>
+        <button type="button" className="vk-btn vk-go align-self-start" disabled={busy || newWord.trim().length < 2} onClick={() => void saveCommands([...(s.commands ?? []), { word: newWord.trim(), means: newMeans }], "Saved")}>Add the word</button>
       </section>
 
       <section className="vk-box" aria-labelledby="vs-log">

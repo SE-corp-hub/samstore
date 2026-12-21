@@ -11,7 +11,7 @@ import { adminHeaders } from "../../lib/admin";
 import { cachedGet, useOffline } from "../../lib/offlineCache";
 import type { VLoc } from "../../lib/voice-card";
 import { emptyState, type CardState, type VoiceCard } from "../../lib/voice-card";
-import { fillsAtOnce, formCard, formPlan, type FormContext, type FormKind, type FormPlan } from "../../lib/voice-form";
+import { fillsAtOnce, formCard, formPlan, type FItem, type FormContext, type FormKind, type FormPlan } from "../../lib/voice-form";
 import { SpeakButton, UndoBar, useSpeakKeys, useVoiceSession, useVoiceStatus, VoiceCardView, VoiceGuide, VoiceProblem, type Grey } from "./VoiceSpeak";
 
 export interface VoiceFormOptions<Snap> {
@@ -103,6 +103,21 @@ export function useVoiceForm<Snap>(o: VoiceFormOptions<Snap>) {
     : problem ? <VoiceProblem text={problem} onDone={() => setProblem(null)} /> : null;
 
   return { can, speak, overlays, floating, cardOpen: !!open, phase: session.phase };
+}
+
+/**
+ * Speak on a screen that only shows stock (Inventory, the Inventory manager's Home), 2026-12-21: "ilan pa ang Alsa?",
+ * "saan may Princess Blue?", "ano ang paubos?". The answer is a blue card; nothing is saved. Stock in, counts,
+ * moves and prices said here are pointed to their own screens.
+ */
+export function useStockQuestions(o: { locationId: string; placeName: string; here: string; hidden?: boolean; keys?: boolean; locations: VLoc[]; items: () => FItem[] }) {
+  const live = useRef(o);
+  live.current = o;
+  return useVoiceForm<null>({
+    kind: "inventory", locationId: o.locationId, placeName: o.placeName, hidden: o.hidden, keys: o.keys,
+    getCtx: () => ({ kind: "inventory", here: live.current.here, locations: live.current.locations, items: live.current.items() }),
+    apply: async () => null,
+  });
 }
 
 /**

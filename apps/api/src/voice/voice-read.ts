@@ -37,10 +37,12 @@ export function readerModel(kind: ReaderKind, env: NodeJS.ProcessEnv = process.e
 export const readerReady = (env: NodeJS.ProcessEnv = process.env): boolean => !!env.ANTHROPIC_API_KEY?.trim();
 
 /** The two system blocks: the rules (cached on their own, they rarely change) and the catalog (cached too). */
-export function systemBlocks(catalog: unknown) {
+export function systemBlocks(catalog: unknown, examples?: string) {
   return [
     { type: "text" as const, text: VOICE_RULES, cache_control: { type: "ephemeral" as const } },
     { type: "text" as const, text: `## Catalog\n\`\`\`json\n${JSON.stringify(catalog)}\n\`\`\``, cache_control: { type: "ephemeral" as const } },
+    // Real sentences of this store and what the seller kept (changes once a day at most, so it is cached too).
+    ...(examples ? [{ type: "text" as const, text: examples, cache_control: { type: "ephemeral" as const } }] : []),
   ];
 }
 
@@ -71,7 +73,7 @@ export function claudeErrorWords(e: unknown): string {
 }
 
 /** One sentence through one reader. Never throws: a problem comes back in `error`. */
-export async function readSentence(kind: ReaderKind, catalog: unknown, input: VoiceInput, env: NodeJS.ProcessEnv = process.env): Promise<ReadResult> {
+export async function readSentence(kind: ReaderKind, catalog: unknown, input: VoiceInput, env: NodeJS.ProcessEnv = process.env, examples?: string): Promise<ReadResult> {
   const { model, effort } = readerModel(kind, env);
   const started = Date.now();
   if (!clientForTests && !readerReady(env)) return { reader: kind, model, ms: 0, answer: null, error: "No Claude key on the server yet (ANTHROPIC_API_KEY)." };
@@ -79,7 +81,7 @@ export async function readSentence(kind: ReaderKind, catalog: unknown, input: Vo
     const res = await claude().beta.messages.parse({
       model,
       max_tokens: 4000,
-      system: systemBlocks(catalog),
+      system: systemBlocks(catalog, examples),
       messages: [{ role: "user", content: JSON.stringify(input) }],
       output_config: { effort, format: betaJSONSchemaOutputFormat(ANSWER_SCHEMA) },
       // Sonnet 5.5: if it declines a sentence for safety reasons, the API answers with the next model instead

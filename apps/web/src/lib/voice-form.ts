@@ -4,9 +4,10 @@
 // FILLS the screen's own form: the screen's own button (with its signature or check) still saves.
 // Pure: no React, no fetch, so it is tested on its own.
 
-import { riceWord, type Choice, type CardRow, type PosAction, type PosAnswer, type VLoc, type VoiceCard, type CardState, type VoicePlan } from "./voice-card";
+import { riceWord, sureOfPrice, type Choice, type CardRow, type PosAction, type PosAnswer, type VLoc, type VoiceCard, type CardState, type VoicePlan } from "./voice-card";
 
-export type FormKind = "products" | "stockin" | "count" | "move";
+/** "inventory" = the Inventory screen and the Inventory manager's Home: stock questions only, nothing to save. */
+export type FormKind = "products" | "stockin" | "count" | "move" | "inventory";
 
 export interface FItem {
   id: string;
@@ -51,7 +52,7 @@ export interface FormPlan {
   summary: string;
 }
 
-const SCREEN: Record<FormKind, string> = { products: "Products", stockin: "Stock in", count: "Count", move: "Move stock" };
+const SCREEN: Record<FormKind, string> = { products: "Products", stockin: "Stock in", count: "Count", move: "Move stock", inventory: "Inventory" };
 const GO: Record<string, string> = {
   stock_in: "Do this on Stock in.", count: "Do this on Count.", move: "Do this on Move stock.",
   set_price: "Change prices on Products.", set_cost: "Change the cost on Products.",
@@ -122,7 +123,7 @@ export function formCard(ans: PosAnswer, ctx: FormContext): VoiceCard {
         if (r.seesCost && cost !== null && cost > 0) {
           notes.push(minor < cost ? `Below the cost of ${pesoText(cost)}` : `Profit ${pesoText(minor - cost)}${it.loose ? " per kilo" : " each"}${old !== minor ? ` (was ${pesoText(old - (it.costMinor ?? cost))})` : ""}`);
         }
-        rows.push({ ...row, productId: it.id, title: `${it.name} · ${where}`, sub: notes.join(" · ") });
+        rows.push({ ...row, productId: it.id, title: `${it.name} · ${where}`, sub: notes.join(" · "), confirm: sureOfPrice(old, minor) });
         break;
       }
       case "set_cost": {
@@ -136,8 +137,19 @@ export function formCard(ans: PosAnswer, ctx: FormContext): VoiceCard {
         if (!it) break;
         const notes = [r.seesCost && it.costMinor !== null ? `${pesoText(it.costMinor)} → ${pesoText(minor)}` : pesoText(minor)];
         if (ctx.kind === "stockin") notes.push("cost of this delivery");
-        else if (minor > it.priceMinor && !ans.actions.some((x) => x.op === "set_price" && x.productId === it.id)) notes.push(`Above the selling price ${pesoText(it.priceMinor)}`);
-        rows.push({ ...row, productId: it.id, title: `${it.name} · cost${it.loose ? " per kilo" : ""}`, sub: notes.join(" · ") });
+        const noPriceSaid = !ans.actions.some((x) => x.op === "set_price" && x.productId === it.id);
+        const atOrAbove = ctx.kind === "products" && minor >= it.priceMinor && noPriceSaid;
+        if (atOrAbove) notes.push(`${minor === it.priceMinor ? "The same as" : "Above"} the selling price ${pesoText(it.priceMinor)}: no profit`);
+        rows.push({ ...row, productId: it.id, title: `${it.name} · cost${it.loose ? " per kilo" : ""}`, sub: notes.join(" · "), confirm: ctx.kind === "products" && r.seesCost && it.costMinor ? sureOfPrice(it.costMinor, minor, "cost") : undefined });
+        // The owner's price rule (2026-11-05): selling = cost + ₱50 for a 25 kg sack, + ₱10 for a 5 kg pack. Offered as
+        // its own row when the new cost reaches the selling price; ✕ leaves the price as it is.
+        const add = markupFor(it);
+        if (atOrAbove && add && r.mainPrice) {
+          rows.push({
+            ...base(a), op: "set_price", sourceId: MAIN, priceMinor: minor + add, productId: it.id, title: `${it.name} · main price too?`,
+            sub: `${pesoText(it.priceMinor)} → ${pesoText(minor + add)} (the new cost + ${pesoText(add)}). Tap ✕ to keep ${pesoText(it.priceMinor)}.`,
+          });
+        }
         break;
       }
       case "stock_in":
@@ -182,6 +194,8 @@ export function formCard(ans: PosAnswer, ctx: FormContext): VoiceCard {
         if (ctx.kind === "count") { rows.push(no(a, "Not while counting")); break; }
         const list = a.productId && byId.get(a.productId) ? [byId.get(a.productId)!] : a.options.map((id) => byId.get(id)).filter((x): x is FItem => !!x);
         if (!list.length) { rows.push(no(a, `Not found: “${a.heard}”`)); break; }
+        // A screen with no prices on it (Inventory, and every screen of the Inventory manager) says none by voice either.
+        if (list.every((it) => it.priceMinor <= 0)) { rows.push(no(a, "No prices on this screen", "Prices are on Products.")); break; }
         for (const it of list.slice(0, 8)) {
           const own = stores.filter((s) => it.storePrice?.[s.id] !== undefined).map((s) => `${s.name} ${pesoText(it.storePrice![s.id]!)}`);
           rows.push(info(a, it.name, [`${pesoText(it.priceMinor)}${it.loose ? " per kilo" : " each"}`, ...own].join(" · ")));
@@ -191,12 +205,14 @@ export function formCard(ans: PosAnswer, ctx: FormContext): VoiceCard {
       case "ask_low": {
         if (ctx.kind === "count") { rows.push(no(a, "Not while counting")); break; }
         const at = a.storeId && a.storeId !== ALL ? a.storeId : ctx.here;
-        const low = ctx.items.filter((i) => i.tracked).sort((x, y) => (x.stock[at] ?? 0) - (y.stock[at] ?? 0)).slice(0, 5);
-        rows.push(info(a, `Running low at ${at ? placeName(at) : "the stores"}`, low.map((i) => `${i.name}: ${amount(i, i.stock[at] ?? 0)}`).join(" · ") || "Nothing counted yet"));
+        // With no store on screen (Inventory on "All stores") the amount is every place together, never a blank store's 0.
+        const has = (i: FItem) => (at ? i.stock[at] ?? 0 : ctx.locations.reduce((n, l) => n + (i.stock[l.id] ?? 0), 0));
+        const low = ctx.items.filter((i) => i.tracked).sort((x, y) => has(x) - has(y)).slice(0, 5);
+        rows.push(info(a, at ? `Running low at ${placeName(at)}` : "Running low, all stores together", low.map((i) => `${i.name}: ${amount(i, has(i))}`).join(" · ") || "Nothing counted yet"));
         break;
       }
       default:
-        rows.push(no(a, `Not on ${screen}.`, "Selling and the cart are on POS."));
+        rows.push(no(a, `Not on ${screen}.`, ctx.kind === "inventory" ? "Ask about stock here: “ilan pa ang Alsa?”" : "Selling and the cart are on POS."));
     }
   }
   if (ans.notAllowed) rows.push({ ...no({ op: "add", heard: "", productId: null, options: [], lineKey: null, qty: null, price: null, reason: null, pesoAmount: null, storeId: null, toStoreId: null, sourceStoreId: null }, `Not by voice: ${ans.notAllowed}`, "Tap it on the screen.") });
@@ -209,6 +225,13 @@ export function formCard(ans: PosAnswer, ctx: FormContext): VoiceCard {
   const TITLE = { unclear: "Didn't catch that", answer: "Answer", refused: "Not by voice", changes: ctx.kind === "products" ? "Is this right?" : `Fill ${screen}?` } as const;
   const MAIN_BTN = { unclear: null, answer: "OK", refused: "OK", changes: ctx.kind === "products" ? "OK save" : "Fill the form" } as const;
   return { kind, title: TITLE[kind], main: MAIN_BTN[kind], customer: null, rows, ignored: ans.ignored, sellAt: null, screen: "form" };
+}
+
+/** The owner's usual profit on a pack: ₱50 on a 25 kg sack, ₱10 on a 5 kg pack; nothing for other sizes or kilo rice. */
+export function markupFor(it: { name: string; loose: boolean }): number | null {
+  if (it.loose) return null;
+  const kg = Number(/\b(\d+(?:\.\d+)?)\s*(?:kg|kilos?)\b/i.exec(it.name)?.[1] ?? 0);
+  return kg === 25 ? 5000 : kg === 5 ? 1000 : null;
 }
 
 /** A new cost said in the same sentence (for the profit on the price row). */

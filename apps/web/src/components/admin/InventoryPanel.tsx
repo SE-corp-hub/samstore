@@ -9,6 +9,8 @@ import { cachedGet } from "../../lib/offlineCache";
 import { kg, peso } from "../../lib/number-format";
 import { adjustUnits, isLooseItem, unitsText } from "../../lib/stock-units";
 import { sizeButtons, sizeOf, sortGroups } from "../../lib/product-find";
+import { useStockQuestions } from "./VoiceForm";
+import { usePosKeys } from "../../lib/pos-keys";
 
 interface InvItem {
   photoKey?: string | null;
@@ -359,6 +361,19 @@ export default function InventoryPanel({ role = "" }: { role?: string }) {
 
   // ── The stock board (2026-11-22): see every rice's stock at a glance ──
   const shown = places.filter((w) => !walled || w.id === homeId);
+  // Voice (2026-12-21): stock questions only ("ilan pa ang Alsa?", "saan may Princess Blue?", "ano ang paubos?").
+  // With All stores on screen the answer lists every store; with one store it leads with that store.
+  const posKeys = usePosKeys();
+  const voiceAt = warehouseId || homeId || places.find((w) => w.isDefault)?.id || places[0]?.id || "";
+  const voice = useStockQuestions({
+    locationId: voiceAt, placeName: places.find((w) => w.id === (warehouseId || homeId))?.name ?? "All stores", here: warehouseId || homeId || "",
+    hidden: !ready || !!adjust || conversionOpen || view !== "stock", keys: posKeys.on,
+    locations: shown.map((w) => ({ id: w.id, name: w.name, code: w.code ?? null, type: w.type ?? "STORE" })),
+    items: () => items.map((r) => ({
+      id: r.id, name: r.name, loose: isLooseItem(r), priceMinor: 0, costMinor: null, tracked: r.trackStock !== false,
+      stock: Object.fromEntries(r.stockLevels.filter((l) => l.warehouseId).map((l) => [l.warehouseId!, Math.max(0, l.quantityOnHand - l.quantityReserved)])),
+    })),
+  });
   const allStores = !warehouseId && shown.length > 1;
   const sizes = sizeButtons(items.map((r) => (isLooseItem(r) ? null : sizeOf(r.name))));
   const hasLoose = items.some(isLooseItem);
@@ -414,6 +429,7 @@ export default function InventoryPanel({ role = "" }: { role?: string }) {
             </button>
           ))}
         </div>
+        {voice.speak("inline", "Ask")}
         <div className="btn-group inv-view" role="group" aria-label="Inventory view">
           <button type="button" aria-pressed={view === "stock"} className={`btn ${view === "stock" ? "btn-dark" : "btn-outline-dark"}`} onClick={() => setView("stock")}>
             <i className="bi bi-boxes me-1" aria-hidden="true"></i>Stock now
@@ -424,6 +440,8 @@ export default function InventoryPanel({ role = "" }: { role?: string }) {
         </div>
       </div>
 
+      {voice.overlays}
+      {voice.floating}
       {conversionMessage && <div className="alert alert-success py-2">{conversionMessage}</div>}
 
       {view === "history" ? (

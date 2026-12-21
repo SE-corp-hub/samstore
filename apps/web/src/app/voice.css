@@ -117,6 +117,10 @@
 .vk-seg .vk-opt { flex: 1 1 9rem; text-align: center; }
 .vk-label { font-weight: 700; font-size: 1.05rem; flex: none; }
 .vk-row > .vk-opts, .vk-row > .vk-seg, .vk-row > .vk-label { flex: 1 0 100%; }
+/* "Are you sure?" on a row (a big kilo amount, a price far from the usual one): the words, then one button to tap. */
+.vk-row > .vk-sure { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.vk-sure > .vk-note { flex: 1 1 14rem; min-width: 0; }
+.vk-sure > .vk-opt { flex: 1 1 11rem; text-align: center; }
 
 /* Forms */
 .vk-field { display: flex; flex-direction: column; gap: .25rem; flex: 1 1 14rem; min-width: 0; }
@@ -245,3 +249,24 @@
 .vk-speak-row.vk-start { margin: 0 0 .25rem; }
 .vk-cart-strip.vk-empty-strip { margin-top: .5rem; }
 .vk-cart-strip.vk-empty-strip > span { flex: 1 1 10rem; font-weight: 700; color: #1f6f3f; }
+
+/* ───── The speaking guide on paper (the guide's "Print the guide" button, 2026-12-21) ─────
+   The sheet sits beside the app in <body> and shows only in print, and only while html has .vk-print, so the
+   receipts' own printing is untouched. Two columns, black on white, nothing that needs colour. */
+.vk-print-sheet { display: none; }
+@media print {
+  html.vk-print body > *:not(.vk-print-sheet) { display: none !important; }
+  html.vk-print body { background: #fff !important; }
+  /* globals.css hides every element in print (for the 57 mm drawer report), so the sheet says it shows. */
+  html.vk-print .vk-print-sheet, html.vk-print .vk-print-sheet * { visibility: visible !important; }
+  html.vk-print .vk-print-sheet { display: block; color: #000; background: #fff; font: 11pt/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .vk-print-sheet h1 { font-size: 18pt; margin: 0 0 4pt; }
+  .vk-print-sheet h2 { font-size: 14pt; margin: 12pt 0 4pt; padding-bottom: 2pt; border-bottom: 1pt solid #000; break-after: avoid; }
+  .vk-print-sheet h3 { font-size: 11pt; margin: 8pt 0 2pt; break-after: avoid; }
+  .vk-print-sheet p { margin: 0 0 4pt; }
+  .vk-print-sheet section { break-inside: avoid; }
+  .vk-print-sheet .vk-ps-cols { columns: 2; column-gap: 18pt; }
+  .vk-print-sheet .vk-ps-part { break-inside: avoid; }
+  .vk-print-sheet .vk-ps-say { margin: 2pt 0; padding-left: 6pt; border-left: 2.5pt solid #000; font-weight: 600; }
+  .vk-print-sheet .vk-ps-note { font-size: 10pt; margin: 2pt 0 0; }
+}

@@ -101,3 +101,42 @@ test("Move: from (said or the screen's), to, rice and count; one move at a time;
   const staff = formCard(ans([act({ op: "move", heard: "mula bodega papuntang lipa", productId: "alsa", qty: 1, storeId: "wh", toStoreId: "s3" })]), ctx({ kind: "move", here: "s1", moveFrom: ["s1"], moveTo: ["s1"] }));
   assert.equal(staff.rows[0]!.tone, "no");
 });
+
+test("Products: a price over 20% away asks Are you sure?; a cost at or above the price offers the owner's price rule", () => {
+  const far = formCard(ans([act({ op: "set_price", heard: "presyo ng alsa 120", productId: "alsa", price: 120 })]), ctx({}));
+  assert.match(far.rows[0]!.confirm!.words, /₱120 is 90% below the usual price of ₱1,180/);
+  assert.equal(formCard(ans([act({ op: "set_price", heard: "presyo ng alsa 1200", productId: "alsa", price: 1200 })]), ctx({})).rows[0]!.confirm, undefined);
+
+  // Cost ₱1,200 on a rice that sells at ₱1,180: the cost row warns, and a price row at cost + ₱50 is offered.
+  const card = formCard(ans([act({ op: "set_cost", heard: "puhunan alsa 1200", productId: "alsa", price: 1200 })], { intent: "cost_change" }), ctx({}));
+  assert.deepEqual(card.rows.map((r) => [r.op, r.title]), [["set_cost", "Alsa 25kg · cost"], ["set_price", "Alsa 25kg · main price too?"]]);
+  assert.match(card.rows[0]!.sub!, /Above the selling price ₱1,180: no profit/);
+  assert.match(card.rows[1]!.sub!, /₱1,180 → ₱1,250 \(the new cost \+ ₱50\)/);
+  assert.deepEqual(formPlan(card, emptyState()).prices, [{ productId: "alsa", target: MAIN, priceMinor: 125000 }]);
+  // ✕ on the offer keeps the price; the cost is still saved.
+  const kept = formPlan(card, { ...emptyState(), removed: [card.rows[1]!.id] });
+  assert.deepEqual(kept.prices, []);
+  assert.deepEqual(kept.costs, [{ productId: "alsa", costMinor: 120000 }]);
+  // 5 kg packs: + ₱10. Kilo rice and a price said in the same sentence: no offer.
+  const pack = formCard(ans([act({ op: "set_cost", heard: "puhunan dino 350", productId: "dino5", price: 350 })]), ctx({}));
+  assert.equal(pack.rows[1]!.priceMinor, 36000);
+  assert.match(pack.rows[0]!.sub!, /The same as the selling price ₱350: no profit/);
+  assert.equal(formCard(ans([act({ op: "set_cost", heard: "puhunan sinandomeng 60", productId: "sin-kg", price: 60 })]), ctx({})).rows.length, 1);
+  assert.equal(formCard(ans([act({ op: "set_price", heard: "presyo alsa 1300", productId: "alsa", price: 1300 }), act({ op: "set_cost", heard: "puhunan 1200", productId: "alsa", price: 1200 })]), ctx({})).rows.length, 2);
+  // A big jump in cost is asked too.
+  assert.match(formCard(ans([act({ op: "set_cost", heard: "puhunan alsa 115", productId: "alsa", price: 115 })]), ctx({})).rows[0]!.confirm!.words, /below the usual cost of ₱1,150/);
+});
+
+test("Inventory: stock questions only; with all stores on screen “running low” adds every place together", () => {
+  const all = formCard(ans([act({ op: "ask_low", heard: "ano ang paubos" })], { intent: "ask" }), ctx({ kind: "inventory", here: "" }));
+  assert.equal(all.kind, "answer");
+  assert.equal(all.rows[0]!.title, "Running low, all stores together");
+  // Dinorado 25kg has 3 in all, Samrice Dinorado 5kg 10, Planters 16: never "0" for a rice that has stock.
+  assert.match(all.rows[0]!.sub!, /^Riz Dinorado 25kg: 3 · Samrice Dinorado 5kg: 10 · Planters 25kg: 16/);
+  const one = formCard(ans([act({ op: "ask_low", heard: "ano ang paubos sa lipa", storeId: "s3" })], { intent: "ask" }), ctx({ kind: "inventory", here: "" }));
+  assert.equal(one.rows[0]!.title, "Running low at Lipa");
+  // No prices here, and nothing is changed from this screen.
+  const price = formCard(ans([act({ op: "ask_price", heard: "magkano ang alsa", productId: "alsa" })], { intent: "ask" }), ctx({ kind: "inventory", items: items.map((i) => ({ ...i, priceMinor: 0 })) }));
+  assert.equal(price.rows[0]!.title, "No prices on this screen");
+  assert.equal(formCard(ans([act({ op: "set_price", heard: "presyo alsa 1200", productId: "alsa", price: 1200 })]), ctx({ kind: "inventory" })).rows[0]!.tone, "no");
+});

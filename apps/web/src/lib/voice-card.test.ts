@@ -242,3 +242,29 @@ test("Pre-order hides prices when the store hides them: no price on choices, ask
   assert.ok(!card.rows[0]!.choices!.some((x) => x.sub?.includes("₱")));
   assert.equal(card.rows[1]!.tone, "no");
 });
+
+test("Are you sure? Over 25 kg on one kilo line, or a price over 20% away, waits for its Yes", () => {
+  const c = ctx();
+  // "54" heard as 54 kilos instead of the ₱54 rice.
+  const big = buildCard(ans({ actions: [act({ heard: "limampu't apat na kilo", productId: "sin-kg", qty: 54 }), act({ heard: "dalawang Alsa", productId: "alsa", qty: 2 })] }), c);
+  const row = big.rows[0]!;
+  assert.match(row.confirm!.words, /54 kg of Sinandomeng · per kilo is a lot/);
+  assert.equal(big.rows[1]!.confirm, undefined, "sacks are never asked");
+  assert.deepEqual(stillToChoose(big, emptyState()), { rowId: row.id, words: "Tap “Yes, 54 kg” first, or ✕ to remove it" });
+  assert.equal(stillToChoose(big, { ...emptyState(), sure: [row.id] }), null);
+  assert.equal(stillToChoose(big, { ...emptyState(), removed: [row.id] }), null, "✕ on the row is the other way out");
+  assert.equal(buildCard(ans({ actions: [act({ heard: "25 kilo", productId: "sin-kg", qty: 25 })] }), c).rows[0]!.confirm, undefined, "25 kg is not over 25");
+  // Kilos already in the cart count: 20 + 10 = 30.
+  const kiloLine = { key: "k1", productId: "sin-kg", mode: "KILO" as const, value: "20", sourceLocationId: null };
+  assert.match(buildCard(ans({ intent: "cart_edit", actions: [act({ heard: "sampung kilo pa", productId: "sin-kg", qty: 10 })] }), ctx({ lines: [kiloLine] })).rows[0]!.confirm!.yes, /Yes, 30 kg/);
+  assert.match(buildCard(ans({ intent: "cart_edit", actions: [act({ op: "set_qty", heard: "gawing apatnapu", lineKey: "k1", qty: 40 })] }), ctx({ lines: [kiloLine] })).rows[0]!.confirm!.yes, /Yes, 40 kg/);
+
+  // A price: ₱1,200 → ₱120 is a dropped digit; ₱1,150 is a normal discount.
+  const line = { key: "a1", productId: "alsa", mode: "PIECE" as const, value: "2", sourceLocationId: null };
+  const cheap = buildCard(ans({ intent: "cart_edit", actions: [act({ op: "set_price", heard: "presyo 120", lineKey: "a1", price: 120 })] }), ctx({ lines: [line] }));
+  assert.match(cheap.rows[0]!.confirm!.words, /₱120 is 90% below the usual price of ₱1,200/);
+  assert.ok(stillToChoose(cheap, emptyState()));
+  assert.equal(buildCard(ans({ intent: "cart_edit", actions: [act({ op: "set_price", heard: "presyo 1150", lineKey: "a1", price: 1150 })] }), ctx({ lines: [line] })).rows[0]!.confirm, undefined);
+  assert.equal(buildCard(ans({ actions: [act({ heard: "dalawang Alsa tig-960", productId: "alsa", qty: 2, price: 960 })] }), c).rows[0]!.confirm, undefined, "exactly 20% is not over 20%");
+  assert.match(buildCard(ans({ actions: [act({ heard: "dalawang Alsa tig-2400", productId: "alsa", qty: 2, price: 2400 })] }), c).rows[0]!.confirm!.words, /100% above/);
+});

@@ -8,6 +8,8 @@
 // Words on screen are English only; only the voice is Taglish (the owner's rule).
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { answerWords, canReadAloud, readAloudOn, sayAloud, setReadAloud, stopAloud } from "../../lib/voice-aloud";
 import { API_URL } from "../../config";
 import { adminHeaders } from "../../lib/admin";
 import { useOffline } from "../../lib/offlineCache";
@@ -198,6 +200,16 @@ export function VoiceCardView({ card, st, setSt, heard, place, totalMinor, pract
   const mainRef = useRef<HTMLButtonElement | null>(null);
   const headRef = useRef<HTMLHeadingElement | null>(null);
   useEffect(() => { headRef.current?.focus(); }, []);
+  // An answer ("5 here · Bodega 50") can be read aloud by the device, when this device has that turned on.
+  const [aloud, setAloud] = useState(false);
+  const speaks = card.kind === "answer" && canReadAloud();
+  useEffect(() => {
+    if (!speaks) return;
+    const on = readAloudOn();
+    setAloud(on);
+    if (on) sayAloud(answerWords(card.rows));
+    return stopAloud;
+  }, [speaks, card]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); onCancel(); } };
     window.addEventListener("keydown", onKey);
@@ -277,7 +289,8 @@ export function VoiceCardView({ card, st, setSt, heard, place, totalMinor, pract
           )}
           {rows.map((r) => {
             const picked = st.picks[r.id];
-            const ask = r.tone === "choose" && ((r.choices?.length && !picked) || (r.sources?.length && !st.sources[r.id]));
+            const unsure = !!r.confirm && (r.tone === "sure" || r.tone === "choose") && !st.sure.includes(r.id);
+            const ask = (r.tone === "choose" && ((r.choices?.length && !picked) || (r.sources?.length && !st.sources[r.id]))) || unsure;
             const tone = r.tone === "no" ? " vk-no" : r.tone === "info" ? " vk-info" : ask ? " vk-ask" : "";
             const mark = r.tone === "no" ? "!" : r.tone === "info" ? "i" : ask ? "?" : "✓";
             const pickedName = picked ? r.choices?.find((x) => x.id === picked)?.label : null;
@@ -289,6 +302,12 @@ export function VoiceCardView({ card, st, setSt, heard, place, totalMinor, pract
                 {r.removable && r.tone !== "info" && <button type="button" className="vk-btn vk-x" aria-label={`Remove ${r.title}`} onClick={() => remove(r.id)}>✕</button>}
                 {r.choices?.length ? <Opts label={r.title} choices={r.choices} value={picked} onPick={(id) => pick(r.id, id)} /> : null}
                 {r.sources?.length ? <Opts label="Where it comes from" choices={r.sources} value={st.sources[r.id]} onPick={(id) => source(r.id, id)} /> : null}
+                {r.confirm && (r.tone === "sure" || r.tone === "choose") && (
+                  <div className="vk-sure" role="group" aria-label="Are you sure?">
+                    <p className="vk-note mb-0">{r.confirm.words}</p>
+                    <button type="button" className="vk-opt" aria-pressed={!unsure} onClick={() => { setSt({ ...st, sure: unsure ? [...st.sure, r.id] : st.sure.filter((x) => x !== r.id) }); setWhy(null); }}>{!unsure && <span aria-hidden="true">✓ </span>}{r.confirm.yes}</button>
+                  </div>
+                )}
                 {r.priceMinor !== null && r.tone === "sure" && card.screen !== "form" && (
                   <div style={{ flex: "1 0 100%" }}><ReasonButtons value={st.reasons[r.id] ?? r.reason ?? lastReason()} onChange={(v) => setSt({ ...st, reasons: { ...st.reasons, [r.id]: v } })} /></div>
                 )}
@@ -301,6 +320,7 @@ export function VoiceCardView({ card, st, setSt, heard, place, totalMinor, pract
           {why && <div className="vk-why" role="status">{why}</div>}
           <div className="vk-btns">
             {card.main !== "OK" && <button type="button" className="vk-btn" onClick={onCancel}>Cancel</button>}
+            {speaks && <button type="button" className="vk-btn" aria-pressed={aloud} onClick={() => { const on = !aloud; setAloud(on); setReadAloud(on); if (on) sayAloud(answerWords(card.rows)); }}>Read aloud: {aloud ? "On" : "Off"}</button>}
             <button type="button" className="vk-btn" onClick={onSayAgain}>Say again</button>
             {card.main && <button type="button" ref={mainRef} className="vk-btn vk-main" onClick={go}>{practice && card.main !== "OK" ? `${card.main} (practice)` : card.main}</button>}
           </div>
@@ -338,7 +358,7 @@ const GUIDE: { title: string; say: string[]; note?: string }[] = [
 ];
 
 /** What to say on Products and the stock screens (the ? beside their Speak). */
-const FORM_GUIDE: Record<"products" | "stockin" | "count" | "move", { title: string; intro: string; say: { title: string; say: string[]; note?: string }[]; tap: string }> = {
+const FORM_GUIDE: Record<"products" | "stockin" | "count" | "move" | "inventory", { title: string; intro: string; say: { title: string; say: string[]; note?: string }[]; tap: string }> = {
   products: {
     title: "How to change a price by voice", intro: "Say the rice and the new price or cost. A card “Is this right?” shows the change: nothing is saved until you tap OK save.",
     say: [
@@ -366,7 +386,59 @@ const FORM_GUIDE: Record<"products" | "stockin" | "count" | "move", { title: str
     say: [{ title: "One move", say: ["ilipat limang sako Alsa sa Lipa", "mula Bodega, sampung Planters papuntang Bogs and Lucy"], note: "One rice per move: Move now, then say the next one." }],
     tap: "Move now and the receipt.",
   },
+  inventory: {
+    title: "How to ask about stock", intro: "Ask about a rice. A blue card answers: nothing is changed here.",
+    say: [{ title: "Questions", say: ["ilan pa ang Alsa?", "may Alsa pa ba sa Bodega?", "saan may Princess Blue?", "ano ang paubos?"], note: "Tap “Read aloud” on the answer and this tablet reads it to you." }],
+    tap: "Stock in, Count, Move stock and Resack are on their own screens (with their own Speak). Prices are on Products.",
+  },
 };
+
+const NOT_BY_VOICE = "Pay, payment method, credit (utang), print, hold, cash in, expense, open sacks, open or close the day, void, refund, return.";
+const PRINT_ORDER: (keyof typeof FORM_GUIDE)[] = ["products", "stockin", "count", "move", "inventory"];
+
+/** The whole speaking guide on paper (POS, then Products and each stock screen): only this prints. */
+function GuideSheet() {
+  if (typeof document === "undefined") return null;
+  const block = (g: { title: string; say: string[]; note?: string }) => (
+    <section key={g.title}>
+      <h3>{g.title}</h3>
+      {g.say.map((s) => <div key={s} className="vk-ps-say">“{s}”</div>)}
+      {g.note && <p className="vk-ps-note">{g.note}</p>}
+    </section>
+  );
+  return createPortal(
+    <div className="vk-print-sheet">
+      <h1>How to speak to the app</h1>
+      <p>Tap Speak, wait for the beep, speak close to the microphone, then tap again or stay quiet. A card shows what was heard: nothing changes until you tap its green button. Say it in Tagalog, English or Taglish.</p>
+      <h2>POS and Pre-order</h2>
+      <div className="vk-ps-cols">
+        {GUIDE.map(block)}
+        <section><h3>Not by voice (tap these)</h3><p className="vk-ps-note">{NOT_BY_VOICE}</p></section>
+      </div>
+      {PRINT_ORDER.map((k) => (
+        <div key={k} className="vk-ps-part">
+          <h2>{FORM_GUIDE[k].title.replace(/^How to /, "").replace(/^\w/, (c) => c.toUpperCase())}</h2>
+          <p>{FORM_GUIDE[k].intro}</p>
+          <div className="vk-ps-cols">
+            {FORM_GUIDE[k].say.map(block)}
+            <section><h3>Not by voice (tap these)</h3><p className="vk-ps-note">{FORM_GUIDE[k].tap}</p></section>
+          </div>
+        </div>
+      ))}
+    </div>,
+    document.body,
+  );
+}
+
+/** Prints the guide sheet alone: the screen behind it is left out, and comes back when the print window closes. */
+function printGuide() {
+  const root = document.documentElement;
+  const done = () => { root.classList.remove("vk-print"); window.removeEventListener("afterprint", done); };
+  root.classList.add("vk-print");
+  window.addEventListener("afterprint", done);
+  window.setTimeout(done, 120_000); // a browser that never says the print is over
+  window.print();
+}
 
 /** The speaking guide (the ? beside Speak). */
 export function VoiceGuide({ onClose, extra, kind }: { onClose: () => void; extra?: ReactNode; kind?: keyof typeof FORM_GUIDE }) {
@@ -388,12 +460,16 @@ export function VoiceGuide({ onClose, extra, kind }: { onClose: () => void; extr
           ))}
           <section className="vk-guide-sec">
             <h3>Not by voice (tap these)</h3>
-            <p className="vk-note">{form?.tap ?? "Pay, payment method, credit (utang), print, hold, cash in, expense, open sacks, open or close the day, void, refund, return."}</p>
+            <p className="vk-note">{form?.tap ?? NOT_BY_VOICE}</p>
           </section>
           {extra}
         </div>
-        <div className="vk-foot"><div className="vk-btns"><button type="button" className="vk-btn vk-main" onClick={onClose}>OK</button></div></div>
+        <div className="vk-foot"><div className="vk-btns">
+          <button type="button" className="vk-btn" onClick={printGuide}>Print the guide</button>
+          <button type="button" className="vk-btn vk-main" onClick={onClose}>OK</button>
+        </div></div>
       </div>
+      <GuideSheet />
     </div>
   );
 }
