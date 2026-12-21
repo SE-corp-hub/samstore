@@ -169,10 +169,10 @@ export function askBelowCost(ask: BelowCostAsk): Promise<BelowCostChoice> {
   return openDialog<BelowCostChoice>((done) => <Dialog ask={ask} onDone={done} />);
 }
 
-async function patchProduct(productId: string, body: { costMinor?: number; priceMinor?: number }, what: string): Promise<string | null> {
+async function patchProduct(productId: string, body: { costMinor?: number; priceMinor?: number }, what: string, byVoice = false): Promise<string | null> {
   try {
     const res = await fetch(`${API_URL}/admin/products/${productId}`, {
-      method: "PATCH", headers: { ...adminHeaders(), "Content-Type": "application/json" }, body: JSON.stringify(body),
+      method: "PATCH", headers: { ...adminHeaders(), "Content-Type": "application/json", ...(byVoice ? { "x-changed-by": "voice" } : {}) }, body: JSON.stringify(body),
     });
     if (res.ok) return null;
     const d = (await res.json().catch(() => null)) as { message?: string; errors?: string[] } | null;
@@ -183,10 +183,10 @@ async function patchProduct(productId: string, body: { costMinor?: number; price
 }
 
 /** Saves a new unit cost on the product (owner/manager). Returns an error text, or null when saved. */
-export const saveUnitCost = (productId: string, costMinor: number) => patchProduct(productId, { costMinor }, "unit cost");
+export const saveUnitCost = (productId: string, costMinor: number, byVoice = false) => patchProduct(productId, { costMinor }, "unit cost", byVoice);
 
 /** Saves a new main selling price on the product (owner/manager). Returns an error text, or null when saved. */
-export const saveSellingPrice = (productId: string, priceMinor: number) => patchProduct(productId, { priceMinor }, "selling price");
+export const saveSellingPrice = (productId: string, priceMinor: number, byVoice = false) => patchProduct(productId, { priceMinor }, "selling price", byVoice);
 
 export interface CostLine { productId: string; name: string; priceMinor: number; costMinor: number; unit?: string }
 

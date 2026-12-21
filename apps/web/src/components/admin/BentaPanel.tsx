@@ -286,7 +286,7 @@ export default function BentaPanel() {
     if (who && storePicked) setStartOpen(false);
   };
   /** "New customer" in "Who is buying?": put on the list at once when online; with no internet the name goes with the sale. */
-  const addNewCustomer = async (name: string, phone: string, town: string): Promise<string | null> => {
+  const addNewCustomer = async (name: string, phone: string, town: string, byVoice = false): Promise<string | null> => {
     const known = customers.find((c) => !isNewId(c.id) && sameName(c.name, name));
     if (known) { startWho(known.id); toast(`${known.name ?? name} is already on the list — chosen`); return null; }
     const row = (id: string): Customer => ({ id, name, phone: phone || null, address: town || null, creditApproved: false, creditLimitMinor: 0, creditBalanceMinor: 0 });
@@ -294,7 +294,7 @@ export default function BentaPanel() {
       const stop = new AbortController();
       const timer = setTimeout(() => stop.abort(), 8000); // a sleeping server: keep the name on the tablet instead of waiting
       try {
-        const res = await fetch(`${API_URL}/admin/pos/quick-customer`, { method: "POST", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify({ name, phone: phone || undefined, address: town || undefined, locationId: locationId || undefined, via: "POS" }), signal: stop.signal });
+        const res = await fetch(`${API_URL}/admin/pos/quick-customer`, { method: "POST", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify({ name, phone: phone || undefined, address: town || undefined, locationId: locationId || undefined, via: byVoice ? "POS_VOICE" : "POS" }), signal: stop.signal });
         const d = (await res.json().catch(() => null)) as ApiBody | null;
         if (res.ok && d?.id) {
           const id = String(d.id);
@@ -799,7 +799,7 @@ export default function BentaPanel() {
     if (plan.customer?.kind === "id") startWho(plan.customer.id);
     else if (plan.customer?.kind === "walkin") startWho(WALK_IN);
     else if (plan.customer?.kind === "new") {
-      const err = await addNewCustomer(plan.customer.name.trim(), plan.customer.phone.replace(/\D/g, ""), plan.customer.town);
+      const err = await addNewCustomer(plan.customer.name.trim(), plan.customer.phone.replace(/\D/g, ""), plan.customer.town, true);
       if (err) toast(err, "danger");
     }
     const before = new Map(cart.filter((l) => l.vid).map((l) => [l.vid!, l]));

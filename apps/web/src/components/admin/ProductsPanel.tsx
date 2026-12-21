@@ -741,7 +741,7 @@ export default function ProductsPanel({ role = "" }: { role?: string }) {
     // The cost first, so a price said with it is checked against the new cost.
     const costNow = new Map(products.map((p) => [p.id, p.costMinor]));
     for (const c of plan.costs) {
-      const err = await saveUnitCost(c.productId, c.costMinor);
+      const err = await saveUnitCost(c.productId, c.costMinor, true);
       if (err) fails.push(`${byId.get(c.productId)?.name ?? "Rice"} cost: ${err}`); else { saved++; costNow.set(c.productId, c.costMinor); }
     }
     for (const p of plan.prices) {
@@ -750,10 +750,10 @@ export default function ProductsPanel({ role = "" }: { role?: string }) {
       if (hasCost && typeof cost === "number" && cost > 0 && p.priceMinor < cost
         && !(await askConfirm(`${peso(p.priceMinor)} is under the cost of ${name} (${peso(cost)}). Save it anyway?`, { ok: "Yes, save it", cancel: "No, go back" }))) continue;
       let err: string | null;
-      if (p.target === MAIN) err = await saveSellingPrice(p.productId, p.priceMinor);
+      if (p.target === MAIN) err = await saveSellingPrice(p.productId, p.priceMinor, true);
       else if (p.target === ALL) {
         // Every store at this price: the main price, and a store's own price back to the main one.
-        err = await saveSellingPrice(p.productId, p.priceMinor);
+        err = await saveSellingPrice(p.productId, p.priceMinor, true);
         for (const [loc] of Object.entries(vdata.storePrices.get(p.productId) ?? {})) if (!err) err = await put(loc, p.productId, null);
       } else err = await put(p.target, p.productId, p.priceMinor);
       if (err) fails.push(`${name} price: ${err}`); else saved++;

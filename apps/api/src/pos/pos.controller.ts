@@ -20,6 +20,9 @@ function statusFor(error: ApiError): HttpStatus {
 
 // POS endpoints — admin-guarded, tenant-scoped via membership + X-Store-Id.
 
+/** The screens that may make a customer in "Who is buying?" (by tap, or from a voice card: 2026-12-21). */
+const QUICK_VIA = ["POS", "PREORDER", "POS_VOICE", "PREORDER_VOICE"] as const;
+
 @Controller("admin/pos")
 @UseGuards(JwtAuthGuard)
 export class PosController {
@@ -156,7 +159,7 @@ export class PosController {
     const { storeId, actor } = await this.guardAndActor(req, headerStoreId);
     if (!body?.name?.trim()) throw new HttpException({ type: "validation", errors: ["name is required"] }, HttpStatus.UNPROCESSABLE_ENTITY);
     // Made at the store the screen is at (POS or Pre-order "Who is buying?").
-    const where = { locationId: await addedAtStore(storeId, actor, typeof body.locationId === "string" ? body.locationId : null), userId: actor.userId, via: body.via === "PREORDER" ? "PREORDER" as const : "POS" as const };
+    const where = { locationId: await addedAtStore(storeId, actor, typeof body.locationId === "string" ? body.locationId : null), userId: actor.userId, via: QUICK_VIA.find((v) => v === body.via) ?? "POS" };
     const id = await this.pos.quickCustomer(storeId, body.name, body.phone, where, typeof body.address === "string" ? body.address : null);
     if (!id) throw new HttpException({ type: "validation", errors: ["name is required"] }, HttpStatus.UNPROCESSABLE_ENTITY);
     return { id, storeId };

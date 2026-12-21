@@ -263,7 +263,7 @@ export class ProductAdminService {
     return r.count > 0;
   }
 
-  async update(storeId: string, productId: string, input: Partial<ProductInput>, actorId?: string): Promise<AdminResult<{ id: string }>> {
+  async update(storeId: string, productId: string, input: Partial<ProductInput>, actorId?: string, opts: { /** Kept on the price history row ("by voice"). */ reason?: string } = {}): Promise<AdminResult<{ id: string }>> {
     const product = await prisma.product.findFirst({ where: { id: productId, storeId } });
     if (!product) return { ok: false, error: { type: "not_found", message: "Product not found" } };
 
@@ -331,7 +331,7 @@ export class ProductAdminService {
       const changes = priceChanges(product, { costMinor: input.costMinor, priceMinor: input.priceMinor });
       if (changes.length > 0) {
         await tx.priceHistory.createMany({
-          data: changes.map((c) => ({ storeId, productId, field: c.field, oldMinor: c.oldMinor, newMinor: c.newMinor, source: "MANUAL", changedById: actorId ?? null })),
+          data: changes.map((c) => ({ storeId, productId, field: c.field, oldMinor: c.oldMinor, newMinor: c.newMinor, source: "MANUAL", reason: opts.reason ?? null, changedById: actorId ?? null })),
         });
       }
       await tx.product.update({

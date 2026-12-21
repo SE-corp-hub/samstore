@@ -5,7 +5,7 @@ import { prisma } from "../persistence/prisma-repositories.js";
 import { locationRefusal, type Actor } from "../people/people.service.js";
 
 /** The screen a customer or an item was made on. Stored as text so an old app version can never break a save. */
-export const ADDED_VIA = ["POS", "PREORDER", "STOCK_IN", "CREDIT", "CUSTOMERS", "PRODUCTS", "AGENT", "IMPORT", "ONLINE", "KILO", "COUNTER"] as const;
+export const ADDED_VIA = ["POS", "PREORDER", "STOCK_IN", "CREDIT", "CUSTOMERS", "PRODUCTS", "AGENT", "IMPORT", "ONLINE", "KILO", "COUNTER", "POS_VOICE", "PREORDER_VOICE"] as const;
 export type AddedVia = (typeof ADDED_VIA)[number];
 
 export interface AddedWhere {

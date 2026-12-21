@@ -5,8 +5,9 @@
 //   POST  /admin/voice/step/:id/kept                what the seller kept on the card (+ words learned from picks)
 //   GET   /admin/voice/settings                     (owner) who may speak, practice, Speak on per store
 //   PATCH /admin/voice/settings                     (owner)
+//   PUT   /admin/voice/commands                     (owner) the owner's own command words ("kapital" = cost)
 //   GET   /admin/voice/progress                     (owner) Learning progress: the five goals of "When to switch"
-//   POST  /admin/voice/mode                         (owner) Switch to Haiku / Go back to Sonnet
+//   POST  /admin/voice/mode                         (owner) Switch to Haiku / Go back to Sonnet / Turn on word rules
 //   GET   /admin/voice/words                        (owner) New words waiting for Yes or No
 //   POST  /admin/voice/words/:id                    (owner) Yes / No
 //   GET   /admin/voice/also-called                  (owner) every rice and customer with its other names
@@ -24,7 +25,7 @@ import { LISTENERS, listenerReady } from "./voice-listen.js";
 import { readerReady } from "./voice-read.js";
 import type { KeptStep, ScreenCart, VoiceScreen } from "./voice-pos.js";
 import {
-  alsoCalledList, dailyLimit, decideWord, learningProgress, mayUseVoice, saveKept, saveVoiceSettings, setAlsoCalled, switchMode, usedToday,
+  alsoCalledList, dailyLimit, decideWord, learningProgress, mayUseVoice, refreshTestList, saveCommandWords, saveKept, saveVoiceSettings, setAlsoCalled, switchMode, usedToday,
   voiceLogList, voiceSettings, voiceStep, waitingWords, type LearnedWord, type VoiceWho,
 } from "./voice-pos.service.js";
 
@@ -108,6 +109,8 @@ export class VoicePosController {
     const screen = SCREENS.includes(screenQ as VoiceScreen) ? (screenQ as VoiceScreen) : "pos";
     const [settings, used] = await Promise.all([voiceSettings(storeId), usedToday(storeId)]);
     const why = locationId ? await this.allowed(storeId, userId, role, locationId, screen) : "Choose a store first.";
+    // The test list keeps itself fresh while voice is in use (never waits for it, never fails the status).
+    if (!why) void refreshTestList(storeId, settings.mode).catch(() => undefined);
     return {
       canUse: !why, why, practice: settings.practice, mode: settings.mode,
       usedToday: used, dailyLimit: dailyLimit(),
@@ -187,6 +190,14 @@ export class VoicePosController {
     return saveVoiceSettings(storeId, { who, practice, on });
   }
 
+  /** The owner's own command words ("kapital" = cost): the whole list at once. */
+  @Put("commands")
+  async commands(@Req() req: Req, @Body() body: { commands?: unknown }, @Headers("x-store-id") headerStoreId?: string) {
+    const { storeId } = await this.owner(req, headerStoreId);
+    if (!Array.isArray(body?.commands)) throw bad("Send the list of words.");
+    return { commands: await saveCommandWords(storeId, body.commands.slice(0, 60)) };
+  }
+
   @Get("progress")
   async progress(@Req() req: Req, @Headers("x-store-id") headerStoreId?: string) {
     const { storeId } = await this.owner(req, headerStoreId);
@@ -196,7 +207,7 @@ export class VoicePosController {
   @Post("mode")
   async mode(@Req() req: Req, @Body() body: { to?: unknown }, @Headers("x-store-id") headerStoreId?: string) {
     const { storeId } = await this.owner(req, headerStoreId);
-    if (body?.to !== "haiku" && body?.to !== "learning") throw bad("Choose haiku or learning.");
+    if (body?.to !== "haiku" && body?.to !== "learning" && body?.to !== "rules") throw bad("Choose haiku, learning or rules.");
     const r = await switchMode(storeId, body.to);
     if (!r.ok) throw bad(r.message, HttpStatus.CONFLICT);
     return learningProgress(storeId);

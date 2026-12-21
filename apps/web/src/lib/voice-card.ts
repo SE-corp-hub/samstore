@@ -116,6 +116,28 @@ export interface CardRow {
   removable: boolean;
   /** What the row comes to (an added line), centavos. */
   amountMinor?: number;
+  /** "Are you sure?": a big amount or a big price change. OK waits for a tap on its Yes button. */
+  confirm?: Confirm;
+}
+
+export interface Confirm { words: string; yes: string }
+
+/** Over 25 kg of kilo rice on one line is unusual ("54" heard as kilos instead of the ₱54 rice). */
+export const BIG_KILOS = 25;
+/** A price more than 20% away from the usual one is unusual (a digit dropped or doubled). */
+export const BIG_PRICE = 0.2;
+
+/** "Are you sure?" for kilos over 25 on one line. */
+export function sureOfKilos(name: string, kilos: number): Confirm | undefined {
+  return kilos > BIG_KILOS ? { words: `${Number(kilos.toFixed(3)).toLocaleString("en-PH")} kg of ${name} is a lot for one line. Are you sure?`, yes: `Yes, ${Number(kilos.toFixed(3)).toLocaleString("en-PH")} kg` } : undefined;
+}
+
+/** "Are you sure?" for a price more than 20% above or below the usual one. */
+export function sureOfPrice(usualMinor: number, minor: number, what = "price"): Confirm | undefined {
+  if (usualMinor <= 0 || Math.abs(minor - usualMinor) <= usualMinor * BIG_PRICE) return undefined;
+  const peso = (m: number) => `₱${(m / 100).toLocaleString("en-PH", { minimumFractionDigits: m % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
+  const pct = Math.round((Math.abs(minor - usualMinor) / usualMinor) * 100);
+  return { words: `${peso(minor)} is ${pct}% ${minor < usualMinor ? "below" : "above"} the usual ${what} of ${peso(usualMinor)}. Are you sure?`, yes: `Yes, ${peso(minor)}` };
 }
 
 export interface CustomerRow {
@@ -287,7 +309,7 @@ export function buildCard(ans: PosAnswer, ctx: CardContext): VoiceCard {
         if (line.mode === "PESO") { rows.push(no(a, `${lineItem.name}: sold by pesos`, "Tap its kilos on the cart to change it.")); break; }
         if (next <= 0) { rows.push({ ...base(a), tone: "sure", op: "remove", title: `Remove ${lineItem.name}`, sub: `${amountOf(line)} → none`, productId: lineItem.id, lineKey: line.key }); break; }
         if (!lineItem.loose && !Number.isInteger(next)) { rows.push(no(a, `${lineItem.name}: ${next}?`, "Only kilo rice can be halves.")); break; }
-        const row: CardRow = { ...base(a), tone: "sure", title: lineItem.name, sub: `${amountOf(line)} → ${line.mode === "KILO" ? kgText(next) : next}`, productId: lineItem.id, lineKey: line.key, qty: a.op === "set_qty" ? next : a.qty ?? 1 };
+        const row: CardRow = { ...base(a), tone: "sure", title: lineItem.name, sub: `${amountOf(line)} → ${line.mode === "KILO" ? kgText(next) : next}`, productId: lineItem.id, lineKey: line.key, qty: a.op === "set_qty" ? next : a.qty ?? 1, confirm: line.mode === "KILO" ? sureOfKilos(lineItem.name, next) : undefined };
         rows.push(lineItem.loose ? row : placeRow({ ...row }, lineItem, next + inCart(lineItem.id, line.sourceLocationId, line.key), line.sourceLocationId));
         break;
       }
@@ -320,7 +342,7 @@ export function buildCard(ans: PosAnswer, ctx: CardContext): VoiceCard {
         const it = lineItem!;
         const old = line.price ?? it.priceMinor;
         const minor = Math.round(a.price * 100);
-        rows.push({ ...base(a), tone: "sure", op: "set_price", title: `${it.name}: price`, sub: `${pesoText(old)} → ${pesoText(minor)} ${it.loose ? "per kilo" : "each"}`, productId: it.id, lineKey: line.key, priceMinor: minor === it.priceMinor ? null : minor });
+        rows.push({ ...base(a), tone: "sure", op: "set_price", title: `${it.name}: price`, sub: `${pesoText(old)} → ${pesoText(minor)} ${it.loose ? "per kilo" : "each"}`, productId: it.id, lineKey: line.key, priceMinor: minor === it.priceMinor ? null : minor, confirm: sureOfPrice(it.priceMinor, minor) });
         break;
       }
       case "set_source": {
@@ -403,6 +425,7 @@ export function buildCard(ans: PosAnswer, ctx: CardContext): VoiceCard {
       ...base(a), tone: "sure", op: "add", title: `${it.name} ${amountWords}`, sub: bits.join(" · ") || undefined,
       productId: it.id, qty, pesoAmount: peso ? a.pesoAmount : null, priceMinor: minor !== null && minor !== it.priceMinor ? minor : null,
       amountMinor: amount,
+      confirm: (it.loose && !peso ? sureOfKilos(it.name, (qty ?? 0) + (already ? Number(already.value) || 0 : 0)) : undefined) ?? (minor !== null ? sureOfPrice(it.priceMinor, minor) : undefined),
     };
   }
 
@@ -510,20 +533,23 @@ export interface CardState {
   removed: string[];
   /** Row id → the price reason. */
   reasons: Record<string, string>;
+  /** Row ids whose "Are you sure?" got its Yes. */
+  sure: string[];
   /** The customer: picked from choices ("id"), Walk-in, or new (the name as edited). */
   customer: { kind: "id"; id: string } | { kind: "walkin" } | { kind: "new"; name: string; phone: string; town: "Lipa" | "Bauan" } | { kind: "keep" } | null;
 }
 
-export const emptyState = (): CardState => ({ picks: {}, sources: {}, removed: [], reasons: {}, customer: null });
+export const emptyState = (): CardState => ({ picks: {}, sources: {}, removed: [], reasons: {}, sure: [], customer: null });
 
 /** The first thing still to choose, in words ("Choose the Dinorado first"), or null when OK may go. */
 export function stillToChoose(card: VoiceCard, st: CardState): { rowId: string | "customer"; words: string } | null {
   if (st.customer?.kind === "new" && !st.customer.name.trim()) return { rowId: "customer", words: "Type the new customer's name first" };
   if (card.customer?.tone === "choose" && !st.customer) return { rowId: "customer", words: card.customer.kind === "ask" ? (card.customer.noWalkIn ? "Choose who it is for first" : "Choose who is buying first") : "Choose the customer first" };
   for (const r of card.rows) {
-    if (st.removed.includes(r.id) || r.tone !== "choose") continue;
-    if (r.choices?.length && !st.picks[r.id]) return { rowId: r.id, words: `Choose the ${riceWord(r.heard) || (r.op === "change_size" ? "size" : "rice")} first` };
-    if (r.sources?.length && !st.sources[r.id]) return { rowId: r.id, words: "Choose where it comes from first" };
+    if (st.removed.includes(r.id) || (r.tone !== "choose" && r.tone !== "sure")) continue;
+    if (r.tone === "choose" && r.choices?.length && !st.picks[r.id]) return { rowId: r.id, words: `Choose the ${riceWord(r.heard) || (r.op === "change_size" ? "size" : "rice")} first` };
+    if (r.tone === "choose" && r.sources?.length && !st.sources[r.id]) return { rowId: r.id, words: "Choose where it comes from first" };
+    if (r.confirm && !st.sure.includes(r.id)) return { rowId: r.id, words: `Tap “${r.confirm.yes}” first, or ✕ to remove it` };
   }
   return null;
 }

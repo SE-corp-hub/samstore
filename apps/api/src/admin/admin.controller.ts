@@ -757,12 +757,14 @@ export class AdminController {
     @Param("id") id: string,
     @Body() body: Partial<{ name: string; sku: string; priceMinor: number; costMinor: number; stock?: number; categorySlug?: string; stockBaseUnit?: string | null; stockBaseQuantity?: number | null; stockConversionFamily?: string | null; description?: string; isActive?: boolean; barcode?: string | null; unit?: string | null; soldByWeight?: boolean; trackStock?: boolean; featured?: boolean; tags?: string[]; relatedProductIds?: string[]; upsellProductIds?: string[]; reorderThreshold?: number }>,
     @Headers("x-store-id") headerStoreId?: string,
+    @Headers("x-changed-by") changedBy?: string,
   ) {
     const user = req.user;
     requireUser(user);
     const { storeId, role } = await resolveTenant(user, headerStoreId, TENANT_ROLES.ADMIN);
     const fullRights = await refuseProductEdit(storeId, role, "edit", body);
-    const result = await this.productsAdmin.update(storeId, id, body, user.sub);
+    // A price or cost saved from a voice card says so in its history (the same rights and checks as tapping).
+    const result = await this.productsAdmin.update(storeId, id, body, user.sub, changedBy === "voice" ? { reason: "by voice" } : {});
         if (!result.ok) throw new HttpException(result.error, statusFor(result.error));
         // The owner saving a counter-made item on its form has looked at it: its "Check" goes away.
         if (fullRights) await this.productsAdmin.markChecked(storeId, id, user.sub);

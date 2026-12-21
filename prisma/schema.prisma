@@ -308,8 +308,9 @@ model StoreSettings {
   // 2026-12-19 voice ordering (Settings > Voice ordering). Who may use Speak: "owner" | "managers" (owner + managers) | "all".
   voiceWho                  String         @default("owner")
   voicePractice             Boolean        @default(false) // practice mode: cards show but nothing goes in the cart
-  voiceMode                 String         @default("learning") // "learning" = Sonnet reads, Haiku in the background; "haiku" = Haiku reads, Sonnet as backup
+  voiceMode                 String         @default("learning") // "learning" = Sonnet reads, Haiku in the background; "haiku" = Haiku reads, Sonnet as backup; "rules" = our own word rules read plain orders, Haiku the rest
   voiceSwitchedAt           DateTime? // when the owner tapped Switch to Haiku (or Go back to Sonnet)
+  voiceCommands             Json           @default("[]") // 2026-12-21: the owner's own command words, [{ word, means }] ("kapital" = cost)
   // Quota promo (2026-11-09): with at least quotaPromoMinSacks sacks of the chosen groups (categories) in
   // one sale or pre-order, each of those sacks is quotaPromoOffMinor cheaper. The tablet applies it.
   quotaPromoEnabled         Boolean        @default(false)

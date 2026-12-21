@@ -10,6 +10,8 @@
 import { useEffect, useState } from "react";
 import { cachedGet } from "../../lib/offlineCache";
 import TextSizePicker from "./TextSizePicker";
+import { useStockQuestions } from "./VoiceForm";
+import { isLooseItem } from "../../lib/stock-units";
 
 /** Inventory opens with this filter when Home's Sold out or Low tile is tapped (read once by InventoryPanel). */
 export const INVENTORY_FILTER_KEY = "sam.inventoryFilter";
@@ -20,7 +22,11 @@ interface Props {
   isLocked?: (id: string) => boolean;
 }
 
-interface InvRow { status?: "in" | "low" | "out"; trackStock?: boolean }
+interface InvRow {
+  status?: "in" | "low" | "out"; trackStock?: boolean;
+  id?: string; name?: string; stockBaseUnit?: string | null; stockBaseQuantity?: number | null;
+  stockLevels?: { warehouseId: string | null; quantityOnHand: number; quantityReserved: number }[];
+}
 interface PoRow { id: string; docNumber: string; supplierName: string; expectedAt: string | null; overdue: boolean; lines: { quantity: number; receivedQty: number }[] }
 interface CountRow { id: string; status: string; mine?: boolean; closing?: boolean; locationId: string }
 interface ResackRow { id: string; status: string }
@@ -41,6 +47,16 @@ export default function InventoryHome({ onNavigate, isLocked }: Props) {
   const [storeName, setStoreName] = useState("");
   const [tally, setTally] = useState<{ out: number; low: number; in: number } | null>(null);
   const [waiting, setWaiting] = useState<Waiting[] | null>(null);
+  const [rice, setRice] = useState<InvRow[]>([]);
+  // Voice (2026-12-21): stock questions for this store ("ilan pa ang Alsa?", "ano ang paubos?"). Answers only.
+  const voice = useStockQuestions({
+    locationId: home ?? "", placeName: storeName, here: home ?? "", hidden: !home,
+    locations: home ? [{ id: home, name: storeName || "This store", code: null, type: "STORE" }] : [],
+    items: () => rice.filter((r) => r.id && r.name).map((r) => ({
+      id: r.id!, name: r.name!, loose: isLooseItem({ stockBaseUnit: r.stockBaseUnit ?? null, stockBaseQuantity: r.stockBaseQuantity ?? null }), priceMinor: 0, costMinor: null, tracked: r.trackStock !== false,
+      stock: Object.fromEntries((r.stockLevels ?? []).filter((l) => l.warehouseId).map((l) => [l.warehouseId!, Math.max(0, l.quantityOnHand - l.quantityReserved)])),
+    })),
+  });
 
   useEffect(() => {
     let live = true;
@@ -66,6 +82,7 @@ export default function InventoryHome({ onNavigate, isLocked }: Props) {
       const t = { out: 0, low: 0, in: 0 };
       for (const r of inv?.items ?? []) if (r.trackStock !== false && r.status) t[r.status] += 1;
       setTally(inv ? t : null);
+      setRice(inv?.items ?? []);
       const list: Waiting[] = [];
       for (const o of po?.orders ?? []) {
         const left = o.lines.reduce((s, l) => s + Math.max(0, l.quantity - l.receivedQty), 0);
@@ -99,7 +116,12 @@ export default function InventoryHome({ onNavigate, isLocked }: Props) {
       ) : (
         <>
           <section aria-labelledby="inv-home-now">
-            <h2 id="inv-home-now" className="inv-home-title">Stock now</h2>
+            <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
+              <h2 id="inv-home-now" className="inv-home-title mb-0">Stock now</h2>
+              {voice.speak("inline", "Ask")}
+            </div>
+            {voice.overlays}
+            {voice.floating}
             <div className="inv-tiles inv-home-tiles" role="group" aria-label="Rice by stock: tap to see them">
               {([
                 { id: "out" as const, word: "Sold out", icon: "bi-x-octagon", tone: "inv-tile-out" },

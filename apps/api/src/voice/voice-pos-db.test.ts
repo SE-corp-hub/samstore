@@ -12,9 +12,10 @@ import { prisma } from "../persistence/prisma-repositories.js";
 import { setClaudeForTests } from "./voice-read.js";
 import { usedToday } from "./voice.service.js";
 import {
-  decideWord, keepTestList, lastTestList, learningProgress, saveKept, saveVoiceSettings, screenCatalog, setAlsoCalled, shadowsDone,
+  decideWord, keepTestList, lastTestList, learningProgress, refreshTestList, saveCommandWords, saveKept, saveVoiceSettings, screenCatalog, setAlsoCalled, shadowsDone,
   switchMode, voiceLogList, voiceSettings, voiceStep, waitingWords,
 } from "./voice-pos.service.js";
+import { isRunning } from "./voice-test-list.js";
 
 const run = `VPOS${Date.now()}${Math.floor(Math.random() * 1000)}`;
 const storeIds: string[] = [];
@@ -178,4 +179,122 @@ test("a whole test list run is kept and does not count in today's use", async ()
   await keepTestList(a.store.id, { reader: "fast", model: "claude-haiku-5-5", right: 257, total: 257, avgMs: 900, wrong: [], stopped: null });
   assert.equal(await usedToday(a.store.id), before);
   assert.deepEqual((await lastTestList(a.store.id))?.right, 257);
+});
+
+const keptAlsa = (a: { alsa: { id: string } }, qty: number) => ({ outcome: "ok" as const, customer: null, rows: [{ op: "add", productId: a.alsa.id, lineKey: null, qty, price: null, sourceStoreId: null }] });
+
+test("word rules: read quietly while Claude reads; shown, with no Claude call, only after the owner turns them on", async () => {
+  const a = await business();
+  await prisma.storeSettings.create({ data: { storeId: a.store.id, voiceMode: "haiku" } });
+  let models = fakeClaude({ fast: "P1", strong: "P1" });
+  const quiet = (await voiceStep({ storeId: a.store.id, userId: "u1", locationId: a.s1.id, screen: "pos", typed: "dalawang Alsa" }, ENV))!;
+  assert.equal(quiet.reader, "fast", "Haiku still reads");
+  const reads = (await prisma.voiceLog.findUniqueOrThrow({ where: { id: quiet.id } })).read as { reader: string; main: boolean; shadow?: boolean; answer: { actions: { productId: string; qty: number }[] } }[];
+  const byRules = reads.find((x) => x.reader === "rules");
+  assert.equal(byRules?.shadow, true);
+  assert.equal(byRules?.main, false);
+  assert.deepEqual(byRules?.answer.actions.map((x) => [x.productId, x.qty]), [[a.alsa.id, 2]]);
+
+  // Not ready: one right answer is not fifty, and not a week.
+  await saveKept(a.store.id, quiet.id, keptAlsa(a, 2));
+  const p = await learningProgress(a.store.id);
+  assert.equal(p.wordRules.streak, 1);
+  assert.equal(p.wordRules.ready, false);
+  assert.deepEqual(p.wordRules.goals.map((g) => g.done), [true, false, false]);
+  assert.equal((await switchMode(a.store.id, "rules")).ok, false, "no word rules before every goal has a tick");
+
+  // Fifty right in a row over more than a week: ready, and the owner's tap turns them on.
+  const old = new Date(Date.now() - 8 * 86_400_000);
+  const row = await prisma.voiceLog.findUniqueOrThrow({ where: { id: quiet.id } });
+  await prisma.voiceLog.createMany({ data: Array.from({ length: 49 }, (_, i) => ({
+    storeId: a.store.id, locationId: a.s1.id, userId: "u1", screen: "pos", typed: "dalawang Alsa", heard: [], read: row.read as object, check: row.check as object,
+    createdAt: new Date(old.getTime() + i * 60_000),
+  })) });
+  const ready = await learningProgress(a.store.id);
+  assert.equal(ready.wordRules.streak, 50);
+  assert.equal(ready.wordRules.ready, true);
+  assert.deepEqual(await switchMode(a.store.id, "rules"), { ok: true, mode: "rules" });
+
+  // On: a plain order costs no Claude call; anything else still goes to Haiku.
+  models = fakeClaude({ fast: "P2", strong: "P2" });
+  const free = (await voiceStep({ storeId: a.store.id, userId: "u1", locationId: a.s1.id, screen: "pos", typed: "tatlong Alsa" }, ENV))!;
+  assert.equal(free.reader, "rules");
+  assert.equal(free.model, "word rules");
+  assert.deepEqual(models, []);
+  assert.deepEqual(free.answer?.actions.map((x) => [x.op, x.productId, x.qty]), [["add", a.alsa.id, 3]]);
+  const hard = (await voiceStep({ storeId: a.store.id, userId: "u1", locationId: a.s1.id, screen: "pos", typed: "tatlong Alsa tig-1150" }, ENV))!;
+  assert.equal(hard.reader, "fast");
+  assert.deepEqual(models, ["claude-haiku-5-5"]);
+
+  // Two misses in a week: "slipping", and going back to Haiku is always allowed.
+  const miss = { outcome: "changed" as const, customer: null, rows: [{ op: "add", productId: a.dino.id, lineKey: null, qty: 3, price: null, sourceStoreId: null }] };
+  await saveKept(a.store.id, free.id, miss);
+  const free2 = (await voiceStep({ storeId: a.store.id, userId: "u1", locationId: a.s1.id, screen: "pos", typed: "apat na Alsa" }, ENV))!;
+  await saveKept(a.store.id, free2.id, miss);
+  const after2 = await learningProgress(a.store.id);
+  assert.equal(after2.wordRules.streak, 0);
+  assert.equal(after2.wordRules.slipping, true);
+  assert.deepEqual(await switchMode(a.store.id, "haiku"), { ok: true, mode: "haiku" });
+});
+
+test("learning carried to Haiku: real kept orders of this business go with the rules, never another business's", async () => {
+  const a = await business();
+  const b = await business();
+  await prisma.storeSettings.create({ data: { storeId: a.store.id, voiceMode: "haiku" } });
+  await prisma.storeSettings.create({ data: { storeId: b.store.id, voiceMode: "haiku" } });
+  const systems: { text: string }[][] = [];
+  setClaudeForTests({ beta: { messages: { parse: async (p: { system: { text: string }[] }) => {
+    systems.push(p.system);
+    return { stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 }, parsed_output: { intent: "sale", customer: null, actions: [], ignored: [], not_allowed: null } };
+  } } } } as never);
+  const now = new Date();
+  await prisma.voiceLog.createMany({ data: ["dalawang alza", "tatlong alsa po", "isang alsang puti"].map((text, i) => ({
+    storeId: a.store.id, locationId: a.s1.id, userId: "u1", screen: "pos", heard: [], read: [],
+    check: { mode: "haiku", practice: false, text, previous: null, cartLines: 0, kept: keptAlsa(a, i + 1) } as object,
+    createdAt: new Date(now.getTime() - (i + 1) * 60_000),
+  })) });
+  await voiceStep({ storeId: a.store.id, userId: "u1", locationId: a.s1.id, screen: "pos", typed: "kay Nena dalawang alza" }, ENV);
+  await voiceStep({ storeId: b.store.id, userId: "u1", locationId: b.s1.id, screen: "pos", typed: "kay Nena dalawang alza" }, ENV);
+  assert.equal(systems[0]!.length, 3, "rules, catalog, this store's examples");
+  assert.match(systems[0]![2]!.text, /"dalawang alza" → add 1 × Alsa 25kg/);
+  assert.match(systems[0]![2]!.text, /"isang alsang puti" → add 3 × Alsa 25kg/);
+  assert.equal(systems[1]!.length, 2, "B has no examples of its own and never sees A's");
+});
+
+test("the test list re-runs by itself when the last whole run is old, at most one look an hour", async () => {
+  const a = await business();
+  fakeClaude({ fast: "P1", strong: "P1" });
+  assert.equal(await refreshTestList(a.store.id, "learning", {} as NodeJS.ProcessEnv), false, "no Claude key: nothing to run");
+  const t0 = Date.now();
+  assert.equal(await refreshTestList(a.store.id, "learning", ENV, t0), true, "never run: starts");
+  assert.equal(await refreshTestList(a.store.id, "learning", ENV, t0 + 60_000), false, "looked a minute ago");
+  while (isRunning(a.store.id)) await new Promise((r) => setTimeout(r, 50));
+  for (let i = 0; i < 40 && !(await lastTestList(a.store.id)); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await lastTestList(a.store.id))?.total, 257, "the run was kept");
+  assert.equal(await refreshTestList(a.store.id, "learning", ENV, t0 + 2 * 3_600_000), false, "run two hours ago: fresh");
+  assert.equal(await refreshTestList(a.store.id, "haiku", ENV, t0 + 2 * 86_400_000), false, "after the switch: once a week");
+  assert.equal(await refreshTestList(a.store.id, "learning", ENV, t0 + 2 * 86_400_000 + 2 * 3_600_000), true, "learning: a day old is old");
+  while (isRunning(a.store.id)) await new Promise((r) => setTimeout(r, 50));
+  await new Promise((r) => setTimeout(r, 300));
+});
+
+test("own command words: saved per business, and both readers get them after the rules and the list", async () => {
+  const a = await business();
+  const b = await business();
+  assert.deepEqual(await saveCommandWords(a.store.id, [{ word: "kapital", means: "cost" }, { word: "?", means: "cost" }]), [{ word: "kapital", means: "cost" }]);
+  assert.deepEqual((await voiceSettings(a.store.id)).commands, [{ word: "kapital", means: "cost" }]);
+  assert.deepEqual((await voiceSettings(b.store.id)).commands, [], "B has none of A's words");
+  const systems: { model: string; system: { text: string }[] }[] = [];
+  setClaudeForTests({ beta: { messages: { parse: async (p: { model: string; system: { text: string }[] }) => {
+    systems.push({ model: p.model, system: p.system });
+    return { stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 }, parsed_output: { intent: "cost_change", customer: null, actions: [], ignored: [], not_allowed: null } };
+  } } } } as never);
+  await voiceStep({ storeId: a.store.id, userId: "u1", locationId: a.s1.id, screen: "products", typed: "kapital ng alsa 1100" }, ENV);
+  await shadowsDone();
+  await voiceStep({ storeId: b.store.id, userId: "u1", locationId: b.s1.id, screen: "products", typed: "kapital ng alsa 1100" }, ENV);
+  await shadowsDone();
+  const ofA = systems.slice(0, 2);
+  assert.deepEqual(ofA.map((x) => x.model).sort(), ["claude-haiku-5-5", "claude-sonnet-5-5"], "learning: Sonnet shown, Haiku quietly");
+  for (const x of ofA) assert.match(x.system[2]!.text, /"kapital" = the cost \(puhunan\) of a rice/);
+  for (const x of systems.slice(2)) assert.equal(x.system.length, 2, "B's readers get the rules and the list only");
 });
