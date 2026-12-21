@@ -6,7 +6,7 @@
 // business. Not counted in the daily voice limit (it is the owner's test, about US$0.05 with Haiku, about US$1 with
 // Sonnet, thanks to the cached rules).
 
-import { readSentence, type ReaderKind } from "./voice-read.js";
+import { CLAUDE_BUSY, readSentence, type ReaderKind } from "./voice-read.js";
 import { gradeAnswer, type Scenario } from "./voice-grade.js";
 import { TEST_CATALOG } from "./test-list/catalog.js";
 import { TEST_SCENARIOS } from "./test-list/scenarios.js";
@@ -27,6 +27,9 @@ export interface TestListRun {
   stopped: string | null;
 }
 
+const BUSY_WAIT_MS = 15_000;
+const BUSY_TRIES = 4;
+
 const runs = new Map<string, TestListRun>(); // `${storeId}:${reader}` → last run
 
 export const testListSize = (): number => TEST_SCENARIOS.length;
@@ -40,7 +43,7 @@ export function isRunning(storeId: string): boolean {
 }
 
 /** Starts a run in the background and returns at once. `only`: a few ids (tests, or re-running the misses). */
-export function startTestList(storeId: string, reader: ReaderKind, opts: { only?: string[]; concurrency?: number; model?: string; /** Called once the run is over (to keep the result). */ onDone?: (run: TestListRun) => Promise<void> } = {}): TestListRun {
+export function startTestList(storeId: string, reader: ReaderKind, opts: { only?: string[]; concurrency?: number; model?: string; /** Called once the run is over (to keep the result). */ onDone?: (run: TestListRun) => Promise<void>; /** How long to wait when Claude is busy (tests pass 0). */ busyWaitMs?: number } = {}): TestListRun {
   const list: Scenario[] = opts.only?.length ? TEST_SCENARIOS.filter((s) => opts.only!.includes(s.id)) : TEST_SCENARIOS;
   const run: TestListRun = {
     reader, model: opts.model ?? "", startedAt: new Date().toISOString(), finishedAt: null,
@@ -54,10 +57,16 @@ export function startTestList(storeId: string, reader: ReaderKind, opts: { only?
     const worker = async () => {
       while (next < list.length && !run.stopped) {
         const s = list[next++]!;
-        const res = await readSentence(reader, TEST_CATALOG, { screen: s.screen, store: s.store, cart: s.cart, previous: s.previous ?? "", transcript: s.transcript });
+        let res = await readSentence(reader, TEST_CATALOG, { screen: s.screen, store: s.store, cart: s.cart, previous: s.previous ?? "", transcript: s.transcript });
+        // Claude is busy (a new account allows few requests a minute): wait and try this sentence again, so a run
+        // on a small account finishes slowly instead of failing. Four waits in a row with no luck stop the run.
+        for (let wait = 1; res.error === CLAUDE_BUSY && wait <= BUSY_TRIES && !run.stopped; wait++) {
+          await new Promise((r) => setTimeout(r, (opts.busyWaitMs ?? BUSY_WAIT_MS) * wait));
+          res = await readSentence(reader, TEST_CATALOG, { screen: s.screen, store: s.store, cart: s.cart, previous: s.previous ?? "", transcript: s.transcript });
+        }
         run.model = res.model;
-        // A key problem stops the whole run instead of failing 257 times.
-        if (res.error && /key|accept|model name|ran out/i.test(res.error)) { run.stopped = res.error; break; }
+        // A key or money problem (or Claude still busy after the waits) stops the whole run instead of failing 257 times.
+        if (res.error && (res.error === CLAUDE_BUSY || /key|accept|model name|ran out/i.test(res.error))) { run.stopped = res.error; break; }
         const why = res.error ? [res.error] : gradeAnswer(s.expected, res.answer);
         const g = byGroup.get(s.group) ?? { right: 0, total: 0 };
         g.total++;

@@ -260,11 +260,15 @@ export async function voiceStep(req: StepRequest, env: NodeJS.ProcessEnv = proce
       if (!backup.error && !backup.check) main = backup;
     }
   }
+  // Numbers that fail the app checks (a count of 5,000, a price below zero) never reach a card. Ids not on the
+  // list are different: they were dropped above, and the card asks for what is missing.
+  const unsafe = !!main?.answer && !!main.check && !main.check.startsWith("ids not on the list");
   const ms = Date.now() - started;
   const hearError = heard.length && !text ? heard[heard.length - 1]!.error : null;
   const error = !text
     ? (hearError === "Heard nothing." ? "Didn't hear anything. Speak after the beep, close to the microphone." : hearError ?? "No listening service is set up on the server.")
-    : main?.answer ? null : main?.error ?? "Could not read it. Say again, or tap.";
+    : unsafe ? "Could not read the numbers. Say again, or tap."
+      : main?.answer ? null : main?.error ?? "Could not read it. Say again, or tap.";
 
   await dropOld(req.storeId);
   const row = await prisma.voiceLog.create({
@@ -290,7 +294,7 @@ export async function voiceStep(req: StepRequest, env: NodeJS.ProcessEnv = proce
     void p.finally(() => shadows.delete(p));
   }
 
-  return { id: row.id, heard: text, service, answer: main?.answer ?? null, error, reader: main?.reader ?? null, model: main?.model ?? null, ms };
+  return { id: row.id, heard: text, service, answer: unsafe ? null : main?.answer ?? null, error, reader: main?.reader ?? null, model: main?.model ?? null, ms };
 }
 
 // ─────────────────────────────── learning carried to Haiku ───────────────────────────────
@@ -360,8 +364,9 @@ async function dropOld(storeId: string): Promise<void> {
 export interface LearnedWord { kind: "product" | "customer"; word: string; targetId: string }
 
 /** What the seller kept on the card (for the learning goals), plus words learned from their picks. */
-export async function saveKept(storeId: string, id: string, kept: KeptStep, learned: LearnedWord[] = []): Promise<boolean> {
-  const row = await prisma.voiceLog.findFirst({ where: { id, storeId, screen: { notIn: ["test", "test-list"] } }, select: { id: true, check: true, typed: true, read: true } });
+export async function saveKept(storeId: string, id: string, kept: KeptStep, learned: LearnedWord[] = [], userId?: string): Promise<boolean> {
+  // Only the login that spoke may say what was kept (the screen sends it right after its own step).
+  const row = await prisma.voiceLog.findFirst({ where: { id, storeId, ...(userId ? { userId } : {}), screen: { notIn: ["test", "test-list"] } }, select: { id: true, check: true, typed: true, read: true } });
   if (!row) return false;
   const before = (row.check ?? {}) as Record<string, unknown>;
   await prisma.voiceLog.update({ where: { id: row.id }, data: { check: { ...before, kept } as unknown as object } });
@@ -555,7 +560,7 @@ export async function learningProgress(storeId: string, now = new Date()): Promi
 
   // After the switch: Haiku under 92% three days in a row (the days it was used) → "Haiku is slipping".
   let slipping = false;
-  if (settings.mode === "haiku") {
+  if (settings.mode !== "learning") { // on word rules too: Haiku still reads everything the rules leave
     const byDay = new Map<string, { right: number; all: number }>();
     for (const s of steps.filter((x) => !x.learning && x.fast && (!settings.switchedAt || x.at >= settings.switchedAt))) {
       const d = byDay.get(s.day) ?? { right: 0, all: 0 };
@@ -619,7 +624,8 @@ export async function refreshTestList(storeId: string, mode: VoiceMode, env: Nod
   const last = await lastTestList(storeId);
   const every = mode === "learning" ? DAY_MS : 7 * DAY_MS;
   if (last?.at && now - Date.parse(last.at) < every) return false;
-  startTestList(storeId, "fast", { model: readerModel("fast", env).model, onDone: (run) => keepTestList(storeId, run) });
+  // Two at a time (the owner's own run uses four): it shares the Claude account's requests a minute with real orders.
+  startTestList(storeId, "fast", { model: readerModel("fast", env).model, concurrency: 2, onDone: (run) => keepTestList(storeId, run) });
   return true;
 }
 

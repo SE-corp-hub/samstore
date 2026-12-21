@@ -268,3 +268,39 @@ test("Are you sure? Over 25 kg on one kilo line, or a price over 20% away, waits
   assert.equal(buildCard(ans({ actions: [act({ heard: "dalawang Alsa tig-960", productId: "alsa", qty: 2, price: 960 })] }), c).rows[0]!.confirm, undefined, "exactly 20% is not over 20%");
   assert.match(buildCard(ans({ actions: [act({ heard: "dalawang Alsa tig-2400", productId: "alsa", qty: 2, price: 2400 })] }), c).rows[0]!.confirm!.words, /100% above/);
 });
+
+test("gap check 21 Dec: a zero or minus count, a zero price and pesos' worth of a sack never become a cart line", () => {
+  const c = ctx();
+  const card = buildCard(ans({ actions: [
+    act({ heard: "zero Alsa", productId: "alsa", qty: 0 }),
+    act({ heard: "minus dalawang Alsa", productId: "alsa", qty: -2 }),
+    act({ heard: "isang Alsa libre", productId: "alsa", qty: 1, price: 0 }),
+    act({ heard: "100 pesos na Alsa", productId: "alsa", pesoAmount: 100 }),
+    act({ heard: "100 pesos na Sinandomeng", productId: "sin-kg", pesoAmount: 100 }),
+  ] }), c);
+  assert.deepEqual(card.rows.map((r) => r.tone), ["no", "no", "no", "no", "sure"]);
+  assert.equal(card.rows[0]!.title, "Alsa 25kg: how many?");
+  assert.equal(card.rows[2]!.title, "Alsa 25kg: which price?");
+  assert.equal(card.rows[3]!.title, "Alsa 25kg: ₱100 worth?");
+  const plan = planOf(card, emptyState(), c, newKey);
+  assert.deepEqual(plan.lines.map((l) => [l.productId, l.mode, l.value]), [["sin-kg", "PESO", "100"]]);
+  // A price of zero on a line in the cart is refused too (a free sack is tapped).
+  const inCart = ctx({ lines: [{ key: "a", productId: "alsa", mode: "PIECE", value: "2", sourceLocationId: null }] });
+  const free = buildCard(ans({ intent: "cart_edit", actions: [act({ op: "set_price", heard: "libre na yung Alsa", lineKey: "a", price: 0 })] }), inCart);
+  assert.equal(free.rows[0]!.tone, "no");
+  assert.equal(planOf(free, emptyState(), inCart, newKey).lines[0]!.price, undefined);
+});
+
+test("gap check 21 Dec: a customer the server knows but this screen does not is never offered as a new customer", () => {
+  // Made on the phone a minute ago: the tablet's list does not have her yet.
+  const card = buildCard(ans({
+    customer: { heard: "kay Aling Pacing", match: "found", customerId: "pacing-made-on-the-phone", options: [], newName: null, town: null, phone: null },
+    actions: [act({ heard: "isang Alsa", productId: "alsa", qty: 1 })],
+  }), ctx());
+  assert.equal(card.customer?.kind, "ask");
+  assert.equal(card.customer?.title, "“Aling Pacing” is not on this screen's list yet");
+  assert.equal(stillToChoose(card, emptyState())?.rowId, "customer");
+  // A new customer said with "kay" in front is named without it.
+  const fresh = buildCard(ans({ customer: { heard: "kay maria santos", match: "new", customerId: null, options: [], newName: "kay maria santos", town: null, phone: null } }), ctx());
+  assert.equal(fresh.customer?.newName, "Maria Santos");
+});
