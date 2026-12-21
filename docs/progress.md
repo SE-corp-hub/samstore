@@ -1569,7 +1569,7 @@ Owner, 21 Dec 2026, "finish build on the plan": what the voice plan still listed
 - Left out, on purpose: re-running the test list after each new word (the list uses its own fixed rice list, so a new word changes nothing there); a daily limit per login; a second listening service compared in the background; pre-order customers are not tagged "by voice" (the server makes them with the pre-order).
 - Tests: API `voice/voice-word-rules.test.ts` (new: the 257 sentences must be right or silent), `voice/voice-pos-db.test.ts` and `voice/voice-pos.test.ts` (new: quiet read, the gates, rules mode, slipping, going back, examples and command words with cross-tenant refused, test list re-run, Inventory manager), `domain/added-where.test.ts`; web `lib/voice-card.test.ts`, `lib/voice-form.test.ts`, `lib/voice-aloud.test.ts` (new). Screens checked in the real app with a stand-in voice at 12 sizes × 3 text sizes; that check found and fixed a blank printed guide, "running low" showing 0 on All stores, and a "Yes" button that looked like a text box.
 
-## 2026-12-21 — Voice ordering: gap check after the build (9 fixes)
+## 2026-12-21 — Voice ordering: gap check after the build
 
 Owner, 21 Dec 2026: "re run the build, have a test, find gaps and other need to fix". The merged voice code was rebuilt and re-tested, then read end to end and tried with wrong and odd answers. No database change.
 
