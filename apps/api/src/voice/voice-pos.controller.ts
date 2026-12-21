@@ -95,6 +95,8 @@ export class VoicePosController {
   private async allowed(storeId: string, userId: string, role: string, locationId: string, screen: VoiceScreen): Promise<string | null> {
     const [settings, actor] = await Promise.all([voiceSettings(storeId), loadActor(storeId, userId, role)]);
     if (!mayUseVoice(settings.who, actor.role, !!actor.isHead)) return "Voice ordering is not on for your login. The owner can turn it on in Settings › Voice ordering.";
+    // The Inventory manager has the stock screens only, by voice too.
+    if (actor.role === "INVENTORY" && (screen === "pos" || screen === "preorder")) return "Your login works on the stock screens only.";
     if (!(locationId in settings.on)) return "That store was not found.";
     const refusal = locationRefusal(actor, locationId);
     // Products are business-wide: Speak there works when any store has voice on.
@@ -159,7 +161,7 @@ export class VoicePosController {
 
   @Post("step/:id/kept")
   async kept(@Req() req: Req, @Param("id") id: string, @Body() body: { kept?: unknown; learned?: unknown }, @Headers("x-store-id") headerStoreId?: string) {
-    const { storeId } = await this.tenant(req, headerStoreId);
+    const { storeId, userId } = await this.tenant(req, headerStoreId);
     const kept = keptFrom(body?.kept);
     if (!kept) throw bad("Say what was kept: ok, changed or cancel.");
     const learned: LearnedWord[] = Array.isArray(body?.learned)
@@ -170,7 +172,7 @@ export class VoicePosController {
         return kind && word && targetId ? [{ kind, word, targetId }] : [];
       })
       : [];
-    if (!(await saveKept(storeId, id, kept, learned))) throw bad("That voice step was not found.", HttpStatus.NOT_FOUND);
+    if (!(await saveKept(storeId, id, kept, learned, userId))) throw bad("That voice step was not found.", HttpStatus.NOT_FOUND);
     return { ok: true };
   }
 

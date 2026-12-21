@@ -1568,3 +1568,17 @@ Owner, 21 Dec 2026, "finish build on the plan": what the voice plan still listed
 - **Inventory manager** is now part of "Owner and managers" for the stock screens.
 - Left out, on purpose: re-running the test list after each new word (the list uses its own fixed rice list, so a new word changes nothing there); a daily limit per login; a second listening service compared in the background; pre-order customers are not tagged "by voice" (the server makes them with the pre-order).
 - Tests: API `voice/voice-word-rules.test.ts` (new: the 257 sentences must be right or silent), `voice/voice-pos-db.test.ts` and `voice/voice-pos.test.ts` (new: quiet read, the gates, rules mode, slipping, going back, examples and command words with cross-tenant refused, test list re-run, Inventory manager), `domain/added-where.test.ts`; web `lib/voice-card.test.ts`, `lib/voice-form.test.ts`, `lib/voice-aloud.test.ts` (new). Screens checked in the real app with a stand-in voice at 12 sizes × 3 text sizes; that check found and fixed a blank printed guide, "running low" showing 0 on All stores, and a "Yes" button that looked like a text box.
+
+## 2026-12-21 — Voice ordering: gap check after the build
+
+Owner, 21 Dec 2026: "re run the build, have a test, find gaps and other need to fix". The merged voice code was rebuilt and re-tested, then read end to end and tried with wrong and odd answers. No database change.
+
+- **Numbers that fail the app checks never reach a card** (`voice-pos.service.ts`): a count over 1,000 or a price below zero used to be shown when the backup reader failed too (and always while learning). Now the seller sees "Could not read the numbers. Say again, or tap." The step is still logged.
+- **A zero or minus count, a zero price, pesos' worth of a sack** (`lib/voice-card.ts`): refused on the card ("how many?", "which price?", "₱100 worth?") instead of becoming a cart line of 0, a free sack, or one silent sack. Free sacks and returns stay tap only.
+- **A customer made on another phone a moment ago**: the server knows her, this screen's list does not yet. The card used to offer "New customer: Kay Aling Pacing" (the same person twice). It now says she is not on this screen's list yet and lets the seller choose. A new customer said with "kay" / "si" in front is named without it.
+- **Only the login that spoke** can report what was kept for its voice step (learning scores and learned words).
+- **The Inventory manager** cannot use voice on POS or Pre-order (stock screens only, as by tapping).
+- **"Haiku is slipping"** is now watched on word rules too (Haiku still reads what the rules leave).
+- **The test list on a small Claude account**: "busy" (too many requests a minute) used to stop the whole run. It now waits and tries the sentence again (15, 30, 45, 60 s), and only stops after four waits in a row. The test list that re-runs by itself goes two at a time, so it leaves room for real orders.
+- **Clearer words**: no money left on the Claude account now says so ("Add credits on platform.claude.com"), instead of "busy or ran out".
+- Tests: `voice/voice-pos-db.test.ts` (1 new: unsafe numbers, kept by another login), `voice/voice.test.ts` (1 new: busy, still busy, no money), web `lib/voice-card.test.ts` (2 new). Word rules tried with 47 more tricky sentences (corrections, prices, "libre", "utang", count after the rice): right or silent on all. New rows checked in the real app at 5 sizes × 2 text sizes.

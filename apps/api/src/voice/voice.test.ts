@@ -6,7 +6,9 @@ import assert from "node:assert/strict";
 import { buildCatalog, customerTown, readableAnswer, riceOf, sizeOf, spokenName, storeTown } from "./voice-catalog.js";
 import { gradeAnswer } from "./voice-grade.js";
 import { baseMime, hintWords, listenAll, listenWith, setListenFetchForTests } from "./voice-listen.js";
-import { readSentence, readerModel, setClaudeForTests, systemBlocks } from "./voice-read.js";
+import Anthropic from "@anthropic-ai/sdk";
+import { CLAUDE_BUSY, readSentence, readerModel, setClaudeForTests, systemBlocks } from "./voice-read.js";
+import { startTestList } from "./voice-test-list.js";
 import { VOICE_RULES } from "./voice-rules.js";
 import { manilaMidnight, mainHeard } from "./voice.service.js";
 import type { VoiceAnswer } from "./voice-answer.js";
@@ -157,6 +159,36 @@ describe("voice reading (Claude)", () => {
     setClaudeForTests(null);
     const noKey = await readSentence("fast", {}, input, {});
     assert.match(noKey.error ?? "", /No Claude key/);
+  });
+
+  it("the test list waits and tries again when Claude is busy; a money or key problem stops it", async () => {
+    const good = TEST_SCENARIOS[0]!;
+    let calls = 0;
+    // Busy twice, then an answer: the sentence is read on the third try and the run finishes.
+    setClaudeForTests({ beta: { messages: { parse: async () => {
+      calls++;
+      if (calls <= 2) throw new Anthropic.RateLimitError(429, undefined, "rate limited", new Headers());
+      return { stop_reason: "end_turn", usage: {}, parsed_output: good.expected };
+    } } } } as never);
+    const done = async (run: { finishedAt: string | null }) => { for (let i = 0; i < 200 && !run.finishedAt; i++) await new Promise((r) => setTimeout(r, 5)); };
+    const run = startTestList("busy-test", "fast", { only: [good.id], concurrency: 1, busyWaitMs: 0 });
+    await done(run);
+    assert.equal(calls, 3);
+    assert.equal(run.stopped, null);
+    assert.equal(run.done, 1);
+    // Still busy after every wait: the run stops with the words, instead of marking 257 sentences wrong.
+    setClaudeForTests({ beta: { messages: { parse: async () => { throw new Anthropic.RateLimitError(429, undefined, "rate limited", new Headers()); } } } } as never);
+    const stuck = startTestList("busy-test", "fast", { only: [good.id], concurrency: 1, busyWaitMs: 0 });
+    await done(stuck);
+    assert.equal(stuck.stopped, CLAUDE_BUSY);
+    assert.equal(stuck.done, 0);
+    // No money left comes back as a refused request: plain words, and the run stops at once.
+    let asked = 0;
+    setClaudeForTests({ beta: { messages: { parse: async () => { asked++; throw new Anthropic.BadRequestError(400, undefined, "Your credit balance is too low to access the Anthropic API.", new Headers()); } } } } as never);
+    const broke = startTestList("busy-test", "fast", { only: [good.id], concurrency: 1, busyWaitMs: 0 });
+    await done(broke);
+    assert.match(broke.stopped ?? "", /money on the Claude account ran out/);
+    assert.equal(asked, 1);
   });
 
   it("lets the server change the models without a code change", () => {

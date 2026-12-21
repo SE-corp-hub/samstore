@@ -54,17 +54,22 @@ export function setClaudeForTests(c: Pick<Anthropic, "beta"> | null): void {
 }
 function claude(): Pick<Anthropic, "beta"> {
   if (clientForTests) return clientForTests;
-  // timeout in ms; the SDK retries twice by itself on 429/5xx/connection errors.
+  // timeout in ms; the SDK retries once by itself on 429/5xx/connection errors.
   if (!client) client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY?.trim(), timeout: 20_000, maxRetries: 1 });
   return client;
 }
+
+/** Too many requests in a minute (or the account's limit): waiting helps, so the test list waits and tries again. */
+export const CLAUDE_BUSY = "Claude is busy (too many requests in a minute, or the account's limit). Try again in a minute.";
 
 /** Plain words for an error, never the key or the raw body. */
 export function claudeErrorWords(e: unknown): string {
   if (e instanceof Anthropic.AuthenticationError) return "Claude did not accept the key on the server. Check ANTHROPIC_API_KEY on Render.";
   if (e instanceof Anthropic.PermissionDeniedError) return "The Claude key may not use this model.";
   if (e instanceof Anthropic.NotFoundError) return "Claude does not know this model name. Check VOICE_FAST_MODEL / VOICE_STRONG_MODEL.";
-  if (e instanceof Anthropic.RateLimitError) return "Claude is busy or the money on the Claude account ran out. Try again in a minute.";
+  if (e instanceof Anthropic.RateLimitError) return CLAUDE_BUSY;
+  // No money left on the Claude account comes back as a refused request, not as "busy".
+  if (e instanceof Anthropic.BadRequestError && /credit balance/i.test(e.message)) return "The money on the Claude account ran out. Add credits on platform.claude.com (Billing).";
   if (e instanceof Anthropic.BadRequestError) return `Claude refused the request: ${e.message.slice(0, 160)}`;
   if (e instanceof Anthropic.APIConnectionTimeoutError) return "Claude took too long (over 20 seconds).";
   if (e instanceof Anthropic.APIConnectionError) return "Could not reach Claude. Check the server's internet.";

@@ -296,6 +296,10 @@ export function buildCard(ans: PosAnswer, ctx: CardContext): VoiceCard {
           break;
         }
         if (item.loose && ctx.screen === "preorder") { rows.push(no(a, `${item.name}: kilo rice is not on Pre-order`, "Sell kilos on POS.")); break; }
+        // A count of zero or less, a price of zero or less, pesos' worth of a sack: never a line (libre and returns are tapped).
+        if (a.qty !== null && a.qty <= 0) { rows.push(no(a, `${item.name}: how many?`, "Say the count, for example “dalawang Alsa”.")); break; }
+        if (a.price !== null && a.price <= 0) { rows.push(no(a, `${item.name}: which price?`, "Say the price, for example “presyo 1150”. A free sack is tapped, not said.")); break; }
+        if (!item.loose && a.pesoAmount !== null && a.qty === null) { rows.push(no(a, `${item.name}: ${pesoText(Math.round(a.pesoAmount * 100))} worth?`, "Only kilo rice is sold by pesos. Say how many sacks or packs.")); break; }
         if (!item.loose && a.qty !== null && !Number.isInteger(a.qty)) { rows.push(no(a, `${item.name} ×\u00a0${a.qty}: half a sack?`, `Only kilo rice can be halves. Tap the count on the ${cartW}.`)); break; }
         const row = addRow(a, item);
         rows.push(item.loose ? placeRow(row, item, 0, a.sourceStoreId) : placeRow(row, item, (row.qty ?? 1) + inCart(item.id, a.sourceStoreId), a.sourceStoreId));
@@ -331,7 +335,7 @@ export function buildCard(ans: PosAnswer, ctx: CardContext): VoiceCard {
         break;
       }
       case "set_price": {
-        if (a.price === null) { rows.push(no(a, "Which price?", "Say the price, for example “presyo 1150”.")); break; }
+        if (a.price === null || a.price <= 0) { rows.push(no(a, "Which price?", "Say the price, for example “presyo 1150”. A free sack is tapped, not said.")); break; }
         if (!line) {
           if (!item) { rows.push(no(a, `Price ${pesoText(Math.round(a.price * 100))}: which rice?`, "Say the rice name too.")); break; }
           // A price for a rice not in the cart: add 1 at that price (this sale or pre-order only).
@@ -486,12 +490,18 @@ function customerRow(ans: PosAnswer, ctx: CardContext, cartEmpty: boolean): Cust
   if (c.match === "found" && c.customerId && name(c.customerId)) {
     return { tone: "sure", kind: "found", title: `Customer: ${changing(withTown(name(c.customerId)))}`, customerId: c.customerId, heard: c.heard };
   }
+  // The server knows this customer but this screen's list does not yet (made on another phone a moment ago):
+  // never offered as a new customer, which would make the same person twice.
+  if (c.match === "found" && c.customerId) {
+    return { tone: "choose", kind: "ask", title: `“${c.heard.replace(NAME_LEAD, "") || "?"}” is not on this screen's list yet`, sub: "A customer made on another phone shows after you reload the page. Choose below for now.", customerId: null, choices: [], heard: c.heard, ...(pre ? { noWalkIn: true } : {}) };
+  }
   if (c.match === "choose") {
     const choices = c.options.map((id) => name(id)).filter((x): x is VCustomer => !!x).map((x) => ({ id: x.id, label: x.name ?? "?", sub: x.town ?? undefined }));
     return { tone: "choose", kind: "choose", title: `Who is “${c.heard.replace(/^(kay|para kay|si|kina|for)\s+/i, "") || "?"}”?`, sub: "Tap one, or make a new customer.", customerId: null, choices, newName: c.newName ?? titleCase(c.heard.replace(/^(kay|para kay|si|kina|for)\s+/i, "")), town: c.town ?? ctx.townHere, phone: c.phone ?? undefined, heard: c.heard };
   }
   // New: close names already on the list come first, so nobody is added twice.
-  const newName = (c.newName ?? titleCase(c.heard)).trim();
+  // The name as said, without "kay" / "si" in front (the server sends the words heard when it has no name).
+  const newName = (c.newName && c.newName !== c.heard ? c.newName : titleCase(c.heard.replace(NAME_LEAD, ""))).trim();
   const close = closeNames(newName, ctx.customers).map((x) => ({ id: x.id, label: x.name ?? "?", sub: x.town ?? undefined }));
   return {
     tone: close.length ? "choose" : "sure", kind: "new", title: `New customer: ${newName}`, sub: close.length ? "Close names are on the list. Tap one, or keep the new name." : "Made when you tap OK.",
@@ -499,6 +509,8 @@ function customerRow(ans: PosAnswer, ctx: CardContext, cartEmpty: boolean): Cust
   };
 }
 
+/** "kay Nena", "para kay Nena", "si Nena": the words in front of a name. */
+const NAME_LEAD = /^(kay|para kay|si|kina|for)\s+/i;
 const titleCase = (s: string) => s.trim().replace(/\s+/g, " ").replace(/\b\p{L}/gu, (x) => x.toUpperCase());
 
 /** Names one or two letters apart (Nena / Nenna), or one inside the other. */

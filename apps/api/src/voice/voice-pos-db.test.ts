@@ -298,3 +298,30 @@ test("own command words: saved per business, and both readers get them after the
   for (const x of ofA) assert.match(x.system[2]!.text, /"kapital" = the cost \(puhunan\) of a rice/);
   for (const x of systems.slice(2)) assert.equal(x.system.length, 2, "B's readers get the rules and the list only");
 });
+
+test("numbers that fail the app checks never reach a card; only the login that spoke says what was kept", async () => {
+  const a = await business();
+  // Both readers answer 5,000 sacks: nothing is shown, the seller is told to say it again (the step is still logged).
+  const wild = (qty: number, price: number | null) => setClaudeForTests({ beta: { messages: { parse: async () => ({
+    stop_reason: "end_turn", usage: {},
+    parsed_output: { intent: "sale", customer: null, actions: [{ op: "add", heard: "limang libong Alsa", product_id: "P1", options: [], line_id: null, qty, price, reason: null, peso_amount: null, store_id: null, to_store_id: null, source_store_id: null }], ignored: [], not_allowed: null },
+  }) } } } as never);
+  wild(5000, null);
+  const big = (await voiceStep({ storeId: a.store.id, userId: "u1", locationId: a.s1.id, screen: "pos", typed: "limang libong Alsa kay Nena po" }, ENV))!;
+  await shadowsDone();
+  assert.equal(big.answer, null);
+  assert.equal(big.error, "Could not read the numbers. Say again, or tap.");
+  wild(2, -5);
+  const minus = (await voiceStep({ storeId: a.store.id, userId: "u1", locationId: a.s1.id, screen: "pos", typed: "dalawang Alsa presyo minus five kay Nena po" }, ENV))!;
+  await shadowsDone();
+  assert.equal(minus.answer, null);
+  // A plain answer still shows.
+  wild(2, null);
+  const fine = (await voiceStep({ storeId: a.store.id, userId: "u1", locationId: a.s1.id, screen: "pos", typed: "dalawang Alsa kay Nena po" }, ENV))!;
+  await shadowsDone();
+  assert.equal(fine.answer?.actions[0]?.qty, 2);
+  // Another login of the same business cannot mark this step (the screen sends "kept" for its own step only).
+  const kept = { outcome: "ok" as const, rows: [{ op: "add", productId: a.alsa.id, lineKey: null, qty: 2, price: null, sourceStoreId: null }] };
+  assert.equal(await saveKept(a.store.id, fine.id, kept, [], "u2"), false);
+  assert.equal(await saveKept(a.store.id, fine.id, kept, [], "u1"), true);
+});
