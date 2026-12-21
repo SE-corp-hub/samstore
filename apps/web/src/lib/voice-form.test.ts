@@ -128,15 +128,15 @@ test("Products: a price over 20% away asks Are you sure?; a cost at or above the
 });
 
 test("Inventory: stock questions only; with all stores on screen “running low” adds every place together", () => {
-  const all = formCard(ans([act({ op: "ask_low", heard: "ano ang paubos" })], { intent: "ask" }), ctx({ kind: "inventory", here: "" }));
+  const all = formCard(ans([act({ op: "ask_low", heard: "ano ang paubos" })], { intent: "question" }), ctx({ kind: "inventory", here: "" }));
   assert.equal(all.kind, "answer");
   assert.equal(all.rows[0]!.title, "Running low, all stores together");
   // Dinorado 25kg has 3 in all, Samrice Dinorado 5kg 10, Planters 16: never "0" for a rice that has stock.
   assert.match(all.rows[0]!.sub!, /^Riz Dinorado 25kg: 3 · Samrice Dinorado 5kg: 10 · Planters 25kg: 16/);
-  const one = formCard(ans([act({ op: "ask_low", heard: "ano ang paubos sa lipa", storeId: "s3" })], { intent: "ask" }), ctx({ kind: "inventory", here: "" }));
+  const one = formCard(ans([act({ op: "ask_low", heard: "ano ang paubos sa lipa", storeId: "s3" })], { intent: "question" }), ctx({ kind: "inventory", here: "" }));
   assert.equal(one.rows[0]!.title, "Running low at Lipa");
   // No prices here, and nothing is changed from this screen.
-  const price = formCard(ans([act({ op: "ask_price", heard: "magkano ang alsa", productId: "alsa" })], { intent: "ask" }), ctx({ kind: "inventory", items: items.map((i) => ({ ...i, priceMinor: 0 })) }));
+  const price = formCard(ans([act({ op: "ask_price", heard: "magkano ang alsa", productId: "alsa" })], { intent: "question" }), ctx({ kind: "inventory", items: items.map((i) => ({ ...i, priceMinor: 0 })) }));
   assert.equal(price.rows[0]!.title, "No prices on this screen");
   assert.equal(formCard(ans([act({ op: "set_price", heard: "presyo alsa 1200", productId: "alsa", price: 1200 })]), ctx({ kind: "inventory" })).rows[0]!.tone, "no");
 });
