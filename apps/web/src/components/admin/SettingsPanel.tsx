@@ -41,6 +41,8 @@ interface StoreSettings {
   timezone: string;
   status: string;
   publicLink: { slug: string; token: string; status: string } | null;
+  /** The stores whose counter uses SE Corp Hub's price list (names): no quota promo there. */
+  hubPricesAt?: string[];
   settings: {
     allowGuestOrders: boolean;
     orderingPaused: boolean;
@@ -344,7 +346,7 @@ export default function SettingsPanel({ role = "", onNavigate }: { role?: string
       case "printer": { const p = getPrinterSettings(); return `${p.widthMm} mm · ${p.autoPrint ? "prints after each sale" : "print by hand"}${p.bluetooth ? " · Bluetooth" : ""}`; }
       case "keys": { const k = readPosKeys(); return k.on ? `On for POS on this PC · ${k.keys.search} search, ${k.keys.next} pay` : "Off on this PC"; }
       case "store": return "Each store's Open day and Z-read, drawer, per kilo, receipt details";
-      case "counter": return saved.promoOn ? `On · ${saved.promoMin} sacks or more, ${peso(toMinor(saved.promoOff))} less each` : "Off";
+      case "counter": return saved.promoOn ? `On · ${saved.promoMin} sacks or more, ${peso(toMinor(saved.promoOff))} less each${data?.hubPricesAt?.length ? ` · not at ${data.hubPricesAt.join(", ")}` : ""}` : "Off";
       case "credit": return toMinor(saved.creditLimit) > 0 ? `New customers ${peso(toMinor(saved.creditLimit))} · ${saved.creditTermDays} days to pay` : `No default limit · ${saved.creditTermDays} days to pay`;
       case "receipt": return `${saved.vatEnabled ? `VAT ${saved.vatRate}%${saved.pricesIncludeVat ? " included" : " added"}` : "No VAT"}${saved.tin ? " · TIN set" : ""}${saved.seniorPwd ? " · Senior/PWD 20%" : ""}`;
       case "shop": return saved.paused ? "Closed for now" : `${saved.allowGuest ? "Open to guests" : "Open"} · ${[saved.deliveryEnabled && "delivery", saved.pickupEnabled && "pickup"].filter(Boolean).join(" and ") || "no delivery or pickup"}`;
@@ -431,6 +433,9 @@ export default function SettingsPanel({ role = "", onNavigate }: { role?: string
             <p className="text-muted mb-3">Open day and Z-read, the cash drawer, pre-order prices and the daily target are now set for each store in <button type="button" className="btn btn-link p-0 align-baseline fw-semibold" onClick={() => void openGroup("store")}>This store</button>.</p>
             <SwitchRow id="st-promo" label="Quota promo" checked={form.promoOn} onChange={(v) => set({ promoOn: v })}
               help="On: when one sale or pre-order has enough sacks of the groups below, each of those sacks is cheaper. It shows as a price change with the reason Quota promo." />
+            {!!data?.hubPricesAt?.length && (
+              <div className="alert alert-info py-2 ms-md-4">Not used at {data.hubPricesAt.join(", ")}: the counter there uses the Wholesale prices from SE Corp Hub.</div>
+            )}
             {form.promoOn && (
               <div className="ms-md-4 mb-3">
                 <div className="d-flex flex-wrap gap-3">

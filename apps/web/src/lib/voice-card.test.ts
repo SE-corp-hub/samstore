@@ -304,3 +304,17 @@ test("gap check 21 Dec: a customer the server knows but this screen does not is 
   const fresh = buildCard(ans({ customer: { heard: "kay maria santos", match: "new", customerId: null, options: [], newName: "kay maria santos", town: null, phone: null } }), ctx());
   assert.equal(fresh.customer?.newName, "Maria Santos");
 });
+
+test("the card's total has SE Corp Hub's prices, as the cart will: Wholesale from 10 sacks, Special for a Suki, a said price stays", () => {
+  const listed = items.map((i) => (i.id === "alsa" ? { ...i, levels: { wholesaleMinor: 112000, specialMinor: 110000 } } : i));
+  const hub = { items: listed, hubPrices: { page: "Samrice", wholesaleFrom: 10, discountFrom: null }, getsSpecial: (id: string) => id === "nena" };
+  const total = (qty: number, x: Partial<PosAnswer> = {}, price: number | null = null, c = ctx(hub)) =>
+    cardTotal(buildCard(ans({ actions: [act({ productId: "alsa", qty, price, reason: price ? "Discount" : null })], ...x }), c), emptyState(), c);
+  const nena = { customer: { heard: "kay Nena", match: "found" as const, customerId: "nena", options: [], newName: null, town: null, phone: null } };
+  assert.equal(total(9), 9 * 120000);
+  assert.equal(total(10), 10 * 112000);
+  assert.equal(total(1, nena), 110000, "a Suki said on the card");
+  assert.equal(total(1, {}, null, ctx({ ...hub, who: "nena" })), 110000, "a Suki already chosen");
+  assert.equal(total(10, {}, 1150), 10 * 115000, "a said price stays");
+  assert.equal(total(10, {}, null, ctx()), 10 * 120000, "no list here");
+});

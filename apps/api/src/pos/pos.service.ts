@@ -40,6 +40,8 @@ import { LoyaltyService } from "../loyalty/loyalty.service.js";
 import { ensureMethods, prepareTenders, writeTenders } from "../payments/tenders.js";
 import type { ApiError, PosSellRequest, PosSellResponse, PosHoldRequest, PosHoldItemsRequest, PosHoldCompleteRequest, PosSellItem, PosTender, PreOrderCreateRequest, PreOrderFinalizeRequest, PreOrderFinalizeResponse } from "@sam-store/contracts";
 import { txOptions } from "../persistence/tx-options.js";
+import { hubListAt } from "../integrations/hub-prices.js";
+import { checkListPrices } from "../selling/hub-list-price.js";
 import { lowestPriceRefusal } from "../selling/lowest-price.js";
 
 export type PosResult<T> = { ok: true; value: T } | { ok: false; error: ApiError };
@@ -89,7 +91,7 @@ export class PosService {
 
   /** Load fresh products for a store (active) + validate availability. P2b: variant lines
  *  resolve their own price + stock (variant must belong to the product and be active). */
-  private async loadProducts(storeId: string, items: PosSellItem[], opts: { allowRemote?: boolean; allowShort?: boolean; /** The store that sells (a pre-order's store): its own price and its own shelf. Empty = the main store, main price. */ locationId?: string | null; /** Who is pricing, and the prices already on the order: staff may change a price only down to the lowest price (selling/lowest-price.ts). */ pricedBy?: { role: string | undefined; kept?: Map<string, number> } } = {}): Promise<PosResult<{ products: any[]; lines: LoadedLine[]; totals: any }>> {
+  private async loadProducts(storeId: string, items: PosSellItem[], opts: { allowRemote?: boolean; allowShort?: boolean; /** The store that sells (a pre-order's store): its own price and its own shelf. Empty = the main store, main price. */ locationId?: string | null; /** Who is pricing, and the prices already on the order: staff may change a price only down to the lowest price (selling/lowest-price.ts). */ pricedBy?: { role: string | undefined; kept?: Map<string, number> }; /** Checks the prices of SE Corp Hub's list: does the buyer get the Special price, and was this written earlier, with no internet? */ hubList?: { special: boolean; happened: boolean } } = {}): Promise<PosResult<{ products: any[]; lines: LoadedLine[]; totals: any }>> {
     const ids = items.map((i) => i.productId);
     // Rice Ops M3: a line may be served from another location — immediate sales, and the owner's pre-orders (2026-11-30).
     const remoteIds = [...new Set(items.map((i) => i.sourceLocationId).filter((x): x is string => typeof x === "string" && x.length > 0))];
@@ -196,10 +198,26 @@ export class PosService {
       });
     }
 
+    let ours: boolean[] = [];
+    if (opts.hubList) {
+      const list = await hubListAt(prisma, storeId, opts.locationId ?? defaultLocation?.id);
+      const checked = checkListPrices(list, lines.map((l) => {
+        const p = products.find((x) => x.id === l.productId)!;
+        const size = p.stockBaseUnit === "g" ? p.stockBaseQuantity : null;
+        return {
+          name: l.name, loose: size === 1, gramsPerUnit: size, quantity: l.quantity, prices: list?.items[p.sku], variant: !!l.variantId,
+          usualMinor: l.catalogUnitPriceMinor, unitPriceMinor: l.unitPriceMinor, overridden: l.priceOverridden, reason: l.priceOverrideReason, keptMinor: opts.pricedBy?.kept?.get(l.productId),
+        };
+      }), opts.hubList.special, opts.hubList.happened);
+      if (checked.refusal) return { ok: false, error: { type: "validation", errors: [checked.refusal] } };
+      for (const [i, l] of lines.entries()) l.priceOverrideReason = checked.reasons[i]!;
+      ours = checked.ours;
+    }
+
     if (opts.pricedBy) {
       const tooLow = await lowestPriceRefusal(prisma, {
         storeId, role: opts.pricedBy.role, locationId: opts.locationId ?? defaultLocation?.id ?? null, kept: opts.pricedBy.kept,
-        lines: lines.filter((l) => !l.variantId).map((l) => ({ productId: l.productId, name: l.name, unitPriceMinor: l.unitPriceMinor, overridden: l.priceOverridden })),
+        lines: lines.filter((l, i) => !l.variantId && !ours[i]).map((l) => ({ productId: l.productId, name: l.name, unitPriceMinor: l.unitPriceMinor, overridden: l.priceOverridden })),
       });
       if (tooLow) return { ok: false, error: { type: "validation", errors: [tooLow] } };
     }
@@ -273,6 +291,11 @@ export class PosService {
     if (home && home.type !== "BUFFER") return { ok: true, value: { id: home.id, name: home.name } };
     const main = await mainLocation(prisma, storeId);
     return { ok: true, value: main };
+  }
+
+  /** Is this customer a Reseller or a Suki in SE Corp Hub? */
+  private async getsSpecial(storeId: string, storeCustomerId: string | null | undefined): Promise<boolean> {
+    return !!storeCustomerId && !!(await prisma.storeCustomer.findFirst({ where: { storeId, id: storeCustomerId }, select: { hubTag: true } }))?.hubTag;
   }
 
   /** May this login work on a pre-order that belongs to `locationId`? (Owner: any store; everyone else: their own.) */
@@ -731,12 +754,13 @@ export class PosService {
     if (fromRefusal) return fromRefusal;
     // 2026-12-01: rice the owner hid at this store (Products, "Shows at") is not ordered here.
     // An order written earlier, while the tablet had no signal, is kept (its start time is in the past).
-    if (loc && !offlineSoldAt(input.startAt, new Date())) {
+    const happened = !!offlineSoldAt(input.startAt, new Date());
+    if (loc && !happened) {
       const ids = [...new Set(input.items.map((i) => i.productId).filter((x): x is string => typeof x === "string"))];
       const hid = ids.length ? await prisma.productHiddenAt.findMany({ where: { storeId, warehouseId: loc.id, productId: { in: ids } }, select: { product: { select: { name: true } } } }) : [];
       if (hid.length) return { ok: false, error: { type: "validation", errors: [`${hid.map((h) => h.product.name).join(", ")} is not sold at ${loc.name}. The owner chooses this in Products, "Shows at".`] } };
     }
-    const loaded = await this.loadProducts(storeId, input.items, { allowShort: true, allowRemote: true, locationId: loc?.id ?? null, pricedBy: { role: actor.role } });
+    const loaded = await this.loadProducts(storeId, input.items, { allowShort: true, allowRemote: true, locationId: loc?.id ?? null, pricedBy: { role: actor.role }, hubList: { special: await this.getsSpecial(storeId, input.customerId), happened } });
     if (!loaded.ok) return loaded;
     const { storeCustomerId: custId, displayName } = await this.resolveCustomer(storeId, input, { locationId: loc?.id ?? null, userId: actorId, via: "PREORDER" });
     if (!custId) {
@@ -960,7 +984,7 @@ export class PosService {
       const fromRefusal = await this.preorderFromRefusal(storeId, actor, loc, input.items, new Set(before.map((i) => i.sourceLocationId).filter((x): x is string => !!x)));
       if (fromRefusal) return fromRefusal;
     }
-    const loaded = await this.loadProducts(storeId, input.items, { allowShort: hold.source === "PRE_ORDER", allowRemote: hold.source === "PRE_ORDER", locationId: preLoc, pricedBy: { role: actor.role, kept } });
+    const loaded = await this.loadProducts(storeId, input.items, { allowShort: hold.source === "PRE_ORDER", allowRemote: hold.source === "PRE_ORDER", locationId: preLoc, pricedBy: { role: actor.role, kept }, ...(hold.source === "PRE_ORDER" ? { hubList: { special: await this.getsSpecial(storeId, hold.storeCustomerId), happened: false } } : {}) });
     if (!loaded.ok) return loaded;
     const { lines, totals } = loaded.value;
     // M4: a re-price changes the VAT base — re-freeze it instead of keeping the

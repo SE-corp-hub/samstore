@@ -6,6 +6,8 @@
 //
 // Card words are English only (the owner's rule, 2026-12-19); only the voice is Taglish.
 
+import { levelSale, type LevelLine, type LevelPrices, type LevelRules } from "./price-levels";
+
 /** Bahay Tindahan (the big stock) first, then the rest in their order (the owner's rule, 2026-11-30). */
 function bigStockFirstIds(list: { id: string; name: string; code: string | null }[]): string[] {
   const big = (l: { name: string; code: string | null }) => l.code === "S2" || /bahay\s*tindahan/i.test(l.name);
@@ -55,7 +57,7 @@ export interface PosAnswer {
 // ─────────────────────────────── the screen ───────────────────────────────
 
 export type Mode = "PIECE" | "KILO" | "PESO";
-export interface VItem { id: string; name: string; loose: boolean; gramsPerUnit: number | null; priceMinor: number; stock: Record<string, number>; tracked: boolean }
+export interface VItem { id: string; name: string; loose: boolean; gramsPerUnit: number | null; priceMinor: number; stock: Record<string, number>; tracked: boolean; /** SE Corp Hub's prices for it, where its list is used. */ levels?: LevelPrices | null }
 export interface VLine { key: string; productId: string; mode: Mode; value: string; sourceLocationId: string | null; price?: number; reason?: string }
 export interface VLoc { id: string; name: string; code: string | null; type: string }
 export interface VCustomer { id: string; name: string | null; town: "Lipa" | "Bauan" | null }
@@ -82,6 +84,10 @@ export interface CardContext {
   whoFixed?: string;
   /** The store hides each rice's price on Pre-order. */
   hidePrices?: boolean;
+  /** SE Corp Hub's price list is used here: the card's total has its Wholesale and Special prices, as the cart will. */
+  hubPrices?: LevelRules | null;
+  /** Reseller or Suki: this customer gets the list's Special price. */
+  getsSpecial?: (customerId: string) => boolean;
 }
 
 // ─────────────────────────────── the card ───────────────────────────────
@@ -721,5 +727,13 @@ export function planOf(card: VoiceCard, st: CardState, ctx: CardContext, newKey:
 export function cardTotal(card: VoiceCard, st: CardState, ctx: CardContext): number {
   const plan = planOf(card, st, ctx, () => "preview");
   const byId = new Map(ctx.items.map((i) => [i.id, i]));
-  return plan.lines.reduce((s, l) => s + lineTotal(byId.get(l.productId), l), 0);
+  const chosen = plan.customer && plan.customer.kind !== "keep" ? (plan.customer.kind === "id" ? plan.customer.id : "") : ctx.who;
+  const each = ctx.hubPrices ? levelSale(ctx.hubPrices, plan.lines.map((l): LevelLine => {
+    const it = byId.get(l.productId);
+    const n = Number(l.value) || 0;
+    // Loose rice counts in grams (as on POS); "₱100 worth" is turned into grams at its own price.
+    const grams = l.mode === "PESO" ? Math.floor((Math.round(n * 100) * 1000) / Math.max(1, l.price ?? it?.priceMinor ?? 1)) : Math.round(n * 1000);
+    return { name: it?.name ?? "", loose: !!it?.loose, gramsPerUnit: it?.gramsPerUnit ?? null, quantity: it?.loose ? grams : n, usualMinor: it?.priceMinor ?? 0, prices: it?.levels, fixed: l.price !== undefined };
+  }), !!chosen && !!ctx.getsSpecial?.(chosen)).each : [];
+  return plan.lines.reduce((s, l, i) => s + lineTotal(byId.get(l.productId), each[i] != null ? { ...l, price: each[i]! } : l), 0);
 }

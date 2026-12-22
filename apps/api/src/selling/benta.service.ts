@@ -36,6 +36,8 @@ import { applyReceipt, loadOpenOrder } from "../purchase-orders/receive.js";
 import { coverShortage, deductWithBuffer } from "../domain/buffer.js";
 import { formatOrderNumber } from "../domain/order-number.js";
 import { resolveLinePrice, PriceOverrideError } from "../domain/price-override.js";
+import { hubListAt } from "../integrations/hub-prices.js";
+import { checkListPrices } from "./hub-list-price.js";
 import { lowestPriceRefusal } from "./lowest-price.js";
 import { taxColumnsFor } from "../domain/tax-store.js";
 import { cashTimeFor, dayGate } from "../day/day-gate.js";
@@ -265,6 +267,8 @@ export class BentaService {
       const refusal = locationRefusal(actor, found.id);
       if (refusal) throw new StepError(forbidden(refusal));
       const loc = { id: found.id, name: found.name, type: found.type };
+      // SE Corp Hub's price list for this location, so the tablet picks the price by itself, with no internet too.
+      const hubList = await hubListAt(prisma, storeId, loc.id);
       const priceBy = new Map(prices.filter((p) => p.warehouseId === loc.id).map((p) => [p.productId, p.priceMinor]));
       // The cost a sale here is measured against (a consignment store: the main store's cost), so the
       // tablet can warn about a price below cost with no internet. Staff get the number only to compare
@@ -295,6 +299,7 @@ export class BentaService {
           lowestMinor: typeof p.floorPriceMinor === "number" ? p.floorPriceMinor : effectiveCost(costMode, shelfCost.get(p.id), p.costMinor ?? 0),
           /** This shelf counts its own cost: changing the product cost would not move it. */
           ownShelfCost: shelfCost.has(p.id),
+          ...(hubList?.items[p.sku] ? { levels: hubList.items[p.sku] } : {}),
         }))
         .sort((a, b) => b.sold30d - a.sold30d || a.name.localeCompare(b.name));
       // A kilo item stands right after its sack on the list ("Sinandomeng 25kg", then "Sinandomeng · per kilo").
@@ -303,11 +308,13 @@ export class BentaService {
       for (const i of items) if (i.kiloOfId && listed.has(i.kiloOfId)) kiloOf.set(i.kiloOfId, [...(kiloOf.get(i.kiloOfId) ?? []), i]);
       const ordered = items.flatMap((i) => (i.kiloOfId && listed.has(i.kiloOfId) ? [] : [i, ...(kiloOf.get(i.id) ?? [])]));
       const locations = warehouses.filter((w) => w.isActive).map((w) => ({ id: w.id, name: w.name, code: w.code, type: w.type, isMain: w.isDefault, consignment: w.consignment }));
-      // The quota promo travels with the price list, so the tablet applies it with no internet too.
-      const quotaPromo = promo ? { quotaPromoEnabled: promo.quotaPromoEnabled, quotaPromoMinSacks: promo.quotaPromoMinSacks, quotaPromoOffMinor: promo.quotaPromoOffMinor, quotaPromoCategoryIds: promo.quotaPromoCategoryIds } : null;
+      // The quota promo travels with the price list, so the tablet applies it with no internet too. Where the hub's
+      // list is used it is not: one price list, not two that both go by the number of sacks.
+      const quotaPromo = promo && !hubList ? { quotaPromoEnabled: promo.quotaPromoEnabled, quotaPromoMinSacks: promo.quotaPromoMinSacks, quotaPromoOffMinor: promo.quotaPromoOffMinor, quotaPromoCategoryIds: promo.quotaPromoCategoryIds } : null;
       // Where this store may take rice from, itself first (null = no rule yet, any place).
       const takeFrom = await shelvesFor(prisma, storeId, loc.id);
-      return { location: { ...loc, sellPerKilo: found.sellPerKilo }, locations, takeFrom, products: ordered, seesCost: seesCost(actor.role), quotaPromo };
+      return { location: { ...loc, sellPerKilo: found.sellPerKilo }, locations, takeFrom, products: ordered, seesCost: seesCost(actor.role), quotaPromo,
+        hubPrices: hubList ? { page: hubList.page, wholesaleFrom: hubList.wholesaleFrom, discountFrom: hubList.discountFrom } : null };
     });
   }
 
@@ -406,11 +413,14 @@ export class BentaService {
       if (!input.customerId && input.newCustomerName?.trim()) input = { ...input, customerId: (await findOrMakeQuickCustomer(storeId, input.newCustomerName, input.newCustomerPhone, { locationId: loc.id, userId: actor.userId, via: "POS" }, input.newCustomerAddress)) ?? undefined };
       const pcust = input.customerId ? await prisma.storeCustomer.findFirst({ where: { storeId, id: input.customerId }, include: { customer: { select: { name: true } } } }) : null;
       const special = pcust ? new Map((await prisma.customerPrice.findMany({ where: { storeId, storeCustomerId: pcust.id, productId: { in: ids } }, select: { productId: true, priceMinor: true } })).map((x) => [x.productId, x.priceMinor])) : new Map<string, number>();
+      // SE Corp Hub's price list for this store (none = this store's own prices only). With it, the lower price wins.
+      const hubList = await hubListAt(prisma, storeId, loc.id);
       const priced: (PricedLine & { product: P; catalogUnitPriceMinor: number; overridden: boolean; overrideReason: string | null; sourceLocationId: string | null })[] = [];
       for (const l of lines) {
         const p = products.get(l.productId ?? "");
         if (!p || !p.isActive || p.reviewStatus === "MERGED") throw new SellingError("Product not found — refresh the page");
-        const catalog = special.get(p.id) ?? priceAt(p.priceMinor, prices.get(p.id));
+        const storePrice = priceAt(p.priceMinor, prices.get(p.id));
+        const catalog = hubList ? Math.min(special.get(p.id) ?? storePrice, storePrice) : special.get(p.id) ?? storePrice;
         let override: number | null = null;
         if (l.unitPriceMinorOverride !== undefined && l.unitPriceMinorOverride !== null) {
           if (typeof l.unitPriceMinorOverride !== "number") throw new SellingError("Wrong price");
@@ -427,8 +437,16 @@ export class BentaService {
         }
         priced.push({ ...line, product: p, catalogUnitPriceMinor: catalog, overridden: price.overridden, overrideReason: price.reason, sourceLocationId: from });
       }
+      const listed = checkListPrices(hubList, priced.map((l) => ({
+        name: l.product.name, loose: isLoose(l.product), gramsPerUnit: l.product.stockBaseUnit === "g" ? l.product.stockBaseQuantity : null, quantity: l.stockQty, prices: hubList?.items[l.product.sku],
+        usualMinor: l.catalogUnitPriceMinor, unitPriceMinor: l.unitPriceMinor, overridden: l.overridden, reason: l.overrideReason,
+      })), !!pcust?.hubTag, happened);
+      if (listed.refusal) throw new SellingError(listed.refusal);
+      if (listed.older.length) passed.push(`sold at an older SE Corp Hub price: ${listed.older.join(", ")}`);
+      for (const [i, l] of priced.entries()) l.overrideReason = listed.reasons[i]!;
       // Staff may change a price only down to the lowest price (the owner's, else the cost). The owner and a manager: any price.
-      const tooLow = await lowestPriceRefusal(prisma, { storeId, role: actor.role, locationId: loc.id, lines: priced.map((l) => ({ productId: l.product.id, name: l.product.name, unitPriceMinor: l.unitPriceMinor, overridden: l.overridden })) });
+      // A price from the hub's list is the owner's own.
+      const tooLow = await lowestPriceRefusal(prisma, { storeId, role: actor.role, locationId: loc.id, lines: priced.map((l, i) => ({ productId: l.product.id, name: l.product.name, unitPriceMinor: l.unitPriceMinor, overridden: l.overridden && !listed.ours[i] })) });
       if (tooLow) throw new SellingError(tooLow);
       const subtotal = priced.reduce((s, l) => s + l.lineTotalMinor, 0);
       if (subtotal <= 0) throw new SellingError("The sale has no amount");

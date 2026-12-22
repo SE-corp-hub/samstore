@@ -41,6 +41,9 @@ import { cachedGet, offlineRef, savedCopy, savedThenFresh, useOffline } from "..
 import { heldSteps, QUEUE_EVENT, queuedSteps, sendStep } from "../../lib/offlineQueue";
 import { takeOffShelf, waitingShelf } from "../../lib/offline-stock";
 import { PROMO_OFF, PROMO_REASON, promoFrom, promoPrices, promoSacks, type QuotaPromo } from "../../lib/quota-promo";
+import { levelSale, nextLevel, priceAtLevel, type LevelLine, type LevelPrices, type LevelRules } from "../../lib/price-levels";
+import { pagePriceLevel, pagePriceReason } from "../../lib/page-price";
+import PriceLevelNote, { tagWords } from "./PriceLevelNote";
 import { newSaleKey } from "../../lib/saleKey";
 import OrderCheck, { bigStockFirst, FromButtons, type CheckLine, type FromChoice } from "./OrderCheck";
 import Steps from "./Steps";
@@ -72,12 +75,12 @@ interface PosProduct {
   /** 2026-11-30: the stores where it is hidden (Products → Where it sells): not offered at those stores. */
   hiddenAtIds?: string[];
 }
-interface PosCustomer { id: string; name: string | null; email: string | null; phone: string | null; address?: string | null; addedAt?: { id: string; name: string } | null; }
+interface PosCustomer { id: string; name: string | null; email: string | null; phone: string | null; address?: string | null; addedAt?: { id: string; name: string } | null; /** "Reseller" or "Suki" in SE Corp Hub: gets the Special price. */ hubTag?: string | null }
 interface CartLine { product: PosProduct; quantity: number; variantId?: string | null; /** The store the rice is taken from (owner, 2026-11-30); empty = the pre-order's own store. */ from?: string | null; /** The owner chose `from` on Check. */ fromPicked?: boolean; /** What is typed in the price box, kept while typing. */ priceText?: string; /** Manual price (centavos each) when it differs from the list price. */ price?: number; reason?: string; /** Voice ordering: the line's own key, so "isa pa" names this line (2026-12-19). */ vid?: string }
 /** The owner's steps on a new pre-order (2026-11-30), like POS with Save in place of Pay. */
 const OWNER_PRE_STEPS = ["Customer", "Items", "Check", "Save", "Done"];
 const unitOf = (l: CartLine) => l.price ?? l.product.priceMinor;
-const priceMissingReason = (l: CartLine) => l.price !== undefined && l.price !== l.product.priceMinor && !reasonOk(l.reason);
+const priceMissingReason = (l: CartLine) => l.price !== undefined && l.price !== l.product.priceMinor && !reasonOk(l.reason) && !pagePriceLevel(l.reason);
 
 const toPesos = peso;
 const localToday = () => {
@@ -214,7 +217,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
   /** The receipt of the pre-order just completed online: "Print receipt" prints it in one tap. */
   const [doneReceipt, setDoneReceipt] = useState<Slip | null>(null);
   // Changing a waiting pre-order opens the same screen as a new one, with its lines loaded.
-  const [editingPre, setEditingPre] = useState<{ id: string; orderNumber: string; customerName: string; locationName?: string | null } | null>(null);
+  const [editingPre, setEditingPre] = useState<{ id: string; orderNumber: string; customerName: string; customerId: string | null; locationName?: string | null } | null>(null);
   // Delete/void modal
   const [confirmVoid, setConfirmVoid] = useState<{ id: string; orderNumber: string } | null>(null);
   const [voidReason, setVoidReason] = useState("");
@@ -284,6 +287,10 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
   // Hide item prices: each store's own switch ("This store" in Settings), else the business's.
   const [hideRule, setHideRule] = useState<{ business: boolean; byStore: Record<string, { hidePricePreOrder?: boolean }> }>({ business: false, byStore: {} });
   const [promo, setPromo] = useState<QuotaPromo>(PROMO_OFF); // quota promo (Settings), from the saved price list
+  // SE Corp Hub's price list, where this store uses it (then there is no quota promo), and what it needs of each item.
+  const [hubPrices, setHubPrices] = useState<LevelRules | null>(null);
+  const hubPricesRef = useRef<LevelRules | null>(null);
+  const [levelInfo, setLevelInfo] = useState<Map<string, { loose: boolean; gramsPerUnit: number | null; levels?: LevelPrices }>>(new Map());
   const [promoInfo, setPromoInfo] = useState<Map<string, { categoryId: string | null; isSack: boolean }>>(new Map());
   const wide = useMediaQuery(SELL_WIDE);
   // Tablet or PC: the screen is exactly the space between the bars (no page scroll); the list and the products scroll in their own boxes.
@@ -304,6 +311,8 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
   /** ₱— when store hides per-product prices (subtotal/total still shown). */
   const hidePrice = hideRule.byStore[locationId]?.hidePricePreOrder ?? hideRule.business;
   const maybePrice = (minor: number) => (hidePrice ? "—" : toPesos(minor));
+  /** "₱1,480": a whole price beside another one, where the centavos only take room. */
+  const shortPrice = (minor: number) => maybePrice(minor).replace(/\.00$/, "");
 
   /** `first`: opening the screen shows the list saved on this tablet at once (later refreshes wait for the server, so a just-finished pre-order does not flash back). */
   const loadPreorders = useCallback(async (first = false) => {
@@ -346,8 +355,8 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
    */
   const loadBuilder = useCallback(async (loc: string | undefined = locRef.current): Promise<Map<string, number> | null> => {
     type Cat = {
-      location?: { id: string }; locations?: (StoreOption & { consignment?: boolean; isMain?: boolean })[]; takeFrom?: string[] | null; seesCost?: boolean; quotaPromo?: Parameters<typeof promoFrom>[0];
-      products?: { id: string; priceMinor?: number; tracked?: boolean; stock?: Record<string, number>; floorMinor?: number; lowestMinor?: number; ownShelfCost?: boolean; loose?: boolean; gramsPerUnit?: number | null; categoryId?: string | null }[];
+      location?: { id: string }; locations?: (StoreOption & { consignment?: boolean; isMain?: boolean })[]; takeFrom?: string[] | null; seesCost?: boolean; quotaPromo?: Parameters<typeof promoFrom>[0]; hubPrices?: LevelRules | null;
+      products?: { id: string; priceMinor?: number; tracked?: boolean; stock?: Record<string, number>; floorMinor?: number; lowestMinor?: number; ownShelfCost?: boolean; loose?: boolean; gramsPerUnit?: number | null; categoryId?: string | null; levels?: LevelPrices }[];
     };
     const ask = ++catalogAsk.current;
     let prices: Map<string, number> | null = null;
@@ -365,6 +374,8 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
       setAtStore({ price: prices, stock: new Map(shelf.map((x) => [x.id, Math.max(0, x.stock[at] ?? 0)])) });
       setStockAll(new Map(shelf.map((x) => [x.id, x.stock])));
       setPromo(promoFrom(cat.quotaPromo));
+      setHubPrices(hubPricesRef.current = cat.hubPrices ?? null);
+      setLevelInfo(new Map(cat.products.map((x) => [x.id, { loose: !!x.loose, gramsPerUnit: x.gramsPerUnit ?? null, levels: x.levels }])));
       setPromoInfo(new Map(cat.products.map((x) => [x.id, { categoryId: x.categoryId ?? null, isSack: !x.loose && !!x.gramsPerUnit }])));
       setFloors(new Map(cat.products.map((x) => [x.id, { floorMinor: x.floorMinor ?? 0, lowestMinor: x.lowestMinor, ownShelfCost: !!x.ownShelfCost, unit: x.loose ? "kilo" : x.gramsPerUnit ? "sack" : "piece" }])));
       setSeesCost(cat.seesCost === true);
@@ -448,14 +459,16 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
         name: i.variantName ? `${i.productName} · ${i.variantName}` : i.productName,
         priceMinor: list,
       } as PosProduct;
-      // A quota promo price is worked out again from the lines (it goes if the order drops under the sacks needed).
-      const changed = i.unitPriceMinor !== list && i.priceOverrideReason !== PROMO_REASON;
+      // A quota promo price is worked out again from the lines (it goes if the order drops under the sacks needed). So is
+      // a price from the hub's list, while this store uses it; once it does not, the price the customer was told stays.
+      const byItself = i.priceOverrideReason === PROMO_REASON || (!!hubPricesRef.current && !!pagePriceLevel(i.priceOverrideReason));
+      const changed = i.unitPriceMinor !== list && !byItself;
       // A line taken from another store keeps that store when the pre-order is changed.
       return { product, quantity: i.quantity, variantId: i.variantId ?? null, price: changed ? i.unitPriceMinor : undefined, reason: changed ? i.priceOverrideReason ?? undefined : undefined, from: i.sourceLocationId ?? null, fromPicked: !!i.sourceLocationId };
     });
     clearBuild();
     setBuildCart(lines);
-    setEditingPre({ id: p.id, orderNumber: p.orderNumber, customerName: p.customerName, locationName: p.locationName ?? null });
+    setEditingPre({ id: p.id, orderNumber: p.orderNumber, customerName: p.customerName, customerId: p.storeCustomerId ?? null, locationName: p.locationName ?? null });
     setSubTab("build");
   };
 
@@ -561,7 +574,17 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
   });
   const promoAt = promoPrices(promoLines, promo);
   const sacksForPromo = promoSacks(promoLines, promo);
-  const pricedCart: CartLine[] = buildCart.map((l, i) => (promoAt[i] != null ? { ...l, price: promoAt[i]!, reason: PROMO_REASON } : l));
+  // SE Corp Hub's price list: enough sacks, or a Reseller or Suki, and the lower price goes on by itself (as on POS).
+  const buyerId = editingPre ? editingPre.customerId : buildCustomerId;
+  const buyerTag = (hubPrices && buildCustomers.find((c) => c.id === buyerId)?.hubTag) || null;
+  const levelLines: LevelLine[] = buildCart.map((l) => {
+    const info = levelInfo.get(l.product.id);
+    return { name: l.product.name, loose: !!info?.loose, gramsPerUnit: info?.gramsPerUnit ?? null, quantity: l.quantity, usualMinor: l.product.priceMinor, prices: info?.levels, fixed: l.price !== undefined || !!l.variantId };
+  });
+  const byList = hubPrices ? levelSale(hubPrices, levelLines, !!buyerTag) : null;
+  const nextPrice = hubPrices ? nextLevel(hubPrices, levelLines, !!buyerTag) : null;
+  const listAt = buildCart.map((_, i) => byList?.each[i] ?? null);
+  const pricedCart: CartLine[] = buildCart.map((l, i) => (promoAt[i] != null ? { ...l, price: promoAt[i]!, reason: PROMO_REASON } : listAt[i] != null ? { ...l, price: listAt[i]!, reason: pagePriceReason(byList!.level) } : l));
   const buildSubtotal = pricedCart.reduce((s, l) => s + unitOf(l) * l.quantity, 0);
   const lineKey = (l: CartLine) => `${l.product.id}|${l.variantId ?? ""}`;
   // Voice ordering: every line gets its own key, so a spoken follow-up acts on the right one.
@@ -580,7 +603,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
   const setQty = (l: CartLine, qty: number) => changeLine(lineKey(l), (x) => (qty <= 0 ? null : { ...x, quantity: qty }));
   const setLinePrice = (l: CartLine, v: string) => {
     const m = v === "" ? undefined : Math.round(Number(v) * 100);
-    const same = m === undefined || m === l.product.priceMinor;
+    const same = m === undefined || m === l.product.priceMinor || m === listAt[buildCart.findIndex((x) => lineKey(x) === lineKey(l))];
     // A new price starts with a reason already chosen (the one picked last on this tablet), so Save works straight away.
     changeLine(lineKey(l), (x) => ({ ...x, priceText: v, price: same || !Number.isFinite(m) ? undefined : m, reason: same ? undefined : reasonOk(x.reason) ? x.reason : lastReason() }));
   };
@@ -594,9 +617,18 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
   const floorOf = (l: CartLine) => (l.variantId ? 0 : floors.get(l.product.id)?.floorMinor ?? 0);
   const lineBelow = (l: CartLine) => isBelowCost(unitOf(l), floorOf(l));
 
+  /** Why the server did not save it. The hub's prices changed since this tablet read them: read them again, and show the order at the new ones. */
+  const refused = (why: string) => {
+    setError(why);
+    if (!/prices changed/i.test(why)) return;
+    void loadBuilder();
+    void savedThenFresh<{ customers?: PosCustomer[] }>("/admin/customers", (c) => { if (c?.customers) setBuildCustomers(c.customers); });
+  };
+
   /** Below cost: one popup per line before saving. False = stop (the person went back or is fixing a price). */
   const passesCost = async (): Promise<boolean> => {
-    for (const l of pricedCart) {
+    for (const [i, l] of pricedCart.entries()) {
+      if (listAt[i] != null) continue; // a price from the hub's list is the owner's own: nothing to ask
       let floor = floorOf(l);
       const unit = unitOf(l);
       // A NEW pre-order by staff: a changed price may go down to the lowest price only (the server refuses lower).
@@ -658,7 +690,8 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
         // A new name's town: the one chosen on the start card, else the Lipa / Bauan button that is on (staff typing a name).
         const town = buildNewTown && buildNewTown.name === name ? buildNewTown.town : areaLabel(area as Area);
         const who = buildCustomerId ? { customerId: buildCustomerId } : { customerName: name, customerPhone: buildNewPhone.trim() || undefined, customerAddress: town || undefined };
-        const body = { items: pricedCart.map((l) => ({ productId: l.product.id, quantity: l.quantity, ...overridePart(l), ...fromPart(l) })), ...who, idempotencyKey: key, ...(locationId ? { locationId } : {}) };
+        // startAt: a pre-order that waits with no internet keeps the time, and the prices, of when it was made.
+        const body = { startAt: new Date().toISOString(), items: pricedCart.map((l) => ({ productId: l.product.id, quantity: l.quantity, ...overridePart(l), ...fromPart(l) })), ...who, idempotencyKey: key, ...(locationId ? { locationId } : {}) };
         const customerName = buildCustomerId ? (buildCustomers.find((c) => c.id === buildCustomerId)?.name ?? "") : name;
         const view: Preorder = {
           id: key, orderNumber: offlineRef(key), customerName, storeCustomerId: buildCustomerId || null, status: "ON_HOLD",
@@ -675,7 +708,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
           else setSubTab("list");
           return;
         }
-        if (!sent.ok) { setError(sent.data?.errors?.join(", ") ?? sent.data?.message ?? SLOW_SERVER); return; }
+        if (!sent.ok) { refused(sent.data?.errors?.join(", ") ?? sent.data?.message ?? SLOW_SERVER); return; }
         toast(`Pre-order saved — ${String(sent.data?.orderNumber ?? "")}`);
         clearBuild();
         if (done) setSavedPre({ ...done, orderNumber: String(sent.data?.orderNumber ?? ""), queued: false });
@@ -685,7 +718,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
       }
       const data = await readJson(res);
       if (!data) { setError(SLOW_SERVER); await loadPreorders(); return; }
-      if (!res.ok) { setError(data?.errors?.join(", ") ?? data?.message ?? "Could not save the pre-order"); return; }
+      if (!res.ok) { refused(data?.errors?.join(", ") ?? data?.message ?? "Could not save the pre-order"); return; }
       toast(`Saved — ${editingPre.orderNumber}`);
       clearBuild();
       await loadPreorders();
@@ -884,7 +917,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
     return {
       screen: "preorder",
       // Kilo rice is listed too, so the card can say "kilo rice is not on Pre-order" in place of "not found".
-      items: sellable.map((p) => ({ id: p.id, name: p.name, loose: !!p.soldByWeight, gramsPerUnit: null, priceMinor: atStore.price.get(p.id) ?? p.priceMinor, stock: stockAll.get(p.id) ?? (atStore.stock.has(p.id) ? { [locationId]: atStore.stock.get(p.id)! } : {}), tracked: stockAll.has(p.id) || atStore.stock.has(p.id) })),
+      items: sellable.map((p) => ({ id: p.id, name: p.name, loose: !!p.soldByWeight, gramsPerUnit: levelInfo.get(p.id)?.gramsPerUnit ?? null, levels: levelInfo.get(p.id)?.levels, priceMinor: atStore.price.get(p.id) ?? p.priceMinor, stock: stockAll.get(p.id) ?? (atStore.stock.has(p.id) ? { [locationId]: atStore.stock.get(p.id)! } : {}), tracked: stockAll.has(p.id) || atStore.stock.has(p.id) })),
       lines: buildCart.map((l, i) => ({ key: l.vid ?? `i${i}`, productId: l.product.id, mode: "PIECE", value: String(l.quantity), sourceLocationId: l.from && l.from !== locationId ? l.from : null, price: l.price, reason: l.reason })),
       customers: buildCustomers.map((c) => ({ id: c.id, name: c.name, town: preTown(customerArea(c)) })),
       locations: allLocs.map((l) => ({ id: l.id, name: l.name, code: l.code ?? null, type: l.type ?? "STORE" })),
@@ -896,6 +929,8 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
       soldCount: (id) => counts[id] ?? 0,
       whoFixed: editingPre ? editingPre.customerName : undefined,
       hidePrices: hidePrice,
+      hubPrices,
+      getsSpecial: (id) => !!buildCustomers.find((c) => c.id === id)?.hubTag,
     };
   };
   /** OK on the card: the plan goes in like taps. Prices are checked against cost on Save, as for a tapped price. */
@@ -983,7 +1018,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
           {!buildCustomerId && <CustomerAreaFilter compact customers={buildCustomers} area={area} onArea={setArea} />}
           <select aria-label="Customer" className="form-select" style={whoOneRow ? { flex: "2 1 12rem" } : { flex: "1 1 14rem", maxWidth: "26rem" }} value={buildCustomerId} onChange={(e) => { setBuildCustomerId(e.target.value); if (e.target.value) { setBuildNewName(""); setBuildNewPhone(""); } }}>
             <option value="">{whoOneRow ? "Who is it for? Choose…" : "Choose a customer…"}</option>
-            {byArea(buildCustomers, area, buildCustomerId).map((c) => <option key={c.id} value={c.id}>{nameWithTown(c, c.email ?? c.phone ?? "Customer")}</option>)}
+            {byArea(buildCustomers, area, buildCustomerId).map((c) => <option key={c.id} value={c.id}>{nameWithTown(c, c.email ?? c.phone ?? "Customer")}{tagWords(c, !!hubPrices)}</option>)}
           </select>
         </>)}
         {whoOneRow && !editingPre && !buildCustomerId && newCustomerInputs}
@@ -1016,7 +1051,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
         renderTile={(p, view) => {
           const n = inOrder(p.id);
           return (
-            <PickTile layout={view === "list" ? "row" : "tile"} name={p.name} photoKey={p.photoKey} price={maybePrice(p.priceMinor)} countText={n > 0 ? `${n} in order` : undefined}
+            <PickTile layout={view === "list" ? "row" : "tile"} name={p.name} photoKey={p.photoKey} price={maybePrice(byList && !levelInfo.get(p.id)?.loose ? priceAtLevel(p.priceMinor, levelInfo.get(p.id)?.levels, byList.level) : p.priceMinor)} countText={n > 0 ? `${n} in order` : undefined}
               stock={p.shelf === null ? undefined : p.shelf <= 0 ? (view === "list" ? "No stock yet" : "None in stock yet") : `${p.shelf} in stock`}
               ariaLabel={`Add ${p.name}${n > 0 ? `, ${n} in this order` : ""}`} onClick={() => { const q = buildProducts.find((x) => x.id === sameSpot(p.id)) ?? p; noteUse("preorder", q.id); addProduct(q); }} />
           );
@@ -1029,9 +1064,10 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
   const orderSection = (
     <section className={`sale-card fit-card${upright ? " fit-bottom" : ""}${orderBig ? " order-big" : ""} mb-2`} aria-labelledby="po-check">
       <div className="card-body">
-        <div className="d-flex align-items-center gap-2 mb-2">
+        <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
           {/* The owner's steps are Customer · Items · Check · Save (2026-11-22): this card is the order so far, the check comes on Save. */}
           <h2 id="po-check" className="h5 mb-0 d-flex align-items-center">{isOwner && !homeLocationId && !editingPre ? <><i className="bi bi-basket me-2" aria-hidden="true"></i>This order</> : <><Num n={3} />Check the order</>}</h2>
+          <PriceLevelNote sale={byList} next={nextPrice} />
           {/* Speak (2026-12-19): on the order's title row sideways and upright; a phone has it above Save. */}
           {(wide || fit) && !asking && voice.speak("title")}
           {upright && (orderBig || buildCart.length > 3) && (
@@ -1049,11 +1085,12 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
           const onPromo = promoAt[idx] != null;
           const nameCell = (
             <div className="fw-semibold po-line-name">{l.product.name}{onPromo && <span className="badge text-bg-success ms-1">promo</span>}
+              {listAt[idx] != null && <span className="text-muted fw-normal small text-nowrap"> · usual {shortPrice(l.product.priceMinor)}</span>}
               {changed && (lineOneRow
                 ? <div className="text-muted fw-normal small">usual {toPesos(l.product.priceMinor)}</div>
                 : <span className="text-muted fw-normal text-nowrap"> · usual {toPesos(l.product.priceMinor)}</span>)}</div>
           );
-          const amountCell = <div className="fw-bold text-end text-nowrap po-line-amount" style={{ fontVariantNumeric: "tabular-nums" }}>{maybePrice(unitOf(pricedCart[idx]!) * l.quantity)}</div>;
+          const amountCell = <div className="fw-bold text-end text-nowrap flex-shrink-0 po-line-amount" style={{ fontVariantNumeric: "tabular-nums" }}>{maybePrice(unitOf(pricedCart[idx]!) * l.quantity)}</div>;
           const qtyCell = (
             <div className="d-flex align-items-center gap-1" role="group" aria-label={`How many ${l.product.name}`}>
               <button type="button" className={`btn qty-btn ${l.quantity === 1 ? "btn-outline-danger" : "btn-outline-dark"}`}
@@ -1095,8 +1132,10 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
                   {seesCost ? `Below the unit cost of ${toPesos(floorOf(l))}` : "Below cost: check with the owner"}
                 </div>
               )}
+              {/* A price from the hub's list from before this store stopped using it: it stays, and nobody has to say why. */}
+              {changed && pagePriceLevel(l.reason) && <div className="small text-muted mt-1">{pagePriceLevel(l.reason)}, set in SE Corp Hub.</div>}
               {/* A changed price: the reason as three buttons in one row, one already chosen (no drop-down to open). */}
-              {changed && (
+              {changed && !pagePriceLevel(l.reason) && (
                 <div className="mt-2">
                   <ReasonButtons value={reasonOk(l.reason) ? l.reason! : ""} onChange={(v) => changeLine(lineKey(l), (x) => ({ ...x, reason: v }))} />
                 </div>
@@ -1146,7 +1185,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
             <select aria-label="Customer" className={`form-select form-select-lg start-cust${buildCustomerId ? " chosen" : ""}`} value={buildCustomerId}
               onChange={(e) => { setBuildCustomerId(e.target.value); if (e.target.value) { setBuildNewName(""); setBuildNewPhone(""); if (storeKnown) setStartOpen(false); } }}>
               <option value="">Choose a customer…</option>
-              {byArea(buildCustomers, area, buildCustomerId).map((c) => <option key={c.id} value={c.id}>{nameWithTown(c, c.email ?? c.phone ?? "Customer")}</option>)}
+              {byArea(buildCustomers, area, buildCustomerId).map((c) => <option key={c.id} value={c.id}>{nameWithTown(c, c.email ?? c.phone ?? "Customer")}{tagWords(c, !!hubPrices)}</option>)}
             </select>
           </CustomerListPick>
         )}
@@ -1163,7 +1202,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
   );
   // After choosing: one line naming the store and the customer in place of part 1; Change goes back while the order is empty.
   const chosenSection = mustChoose && !asking && (
-    <div className="mb-2"><ChosenRow store={storeHere} who={whoName} compact={!wide} onChange={buildCart.length === 0 ? () => setStartOpen(true) : undefined} /></div>
+    <div className="mb-2"><ChosenRow store={storeHere} who={`${whoName}${tagWords({ hubTag: buyerTag }, !!buyerTag)}`} compact={!wide} onChange={buildCart.length === 0 ? () => setStartOpen(true) : undefined} /></div>
   );
   const whoSection = mustChoose ? chosenSection : customerSection;
 
@@ -1232,7 +1271,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
   // Sideways: the products on the left; who it is for and the order on the right. Upright: the order under the products. A phone keeps a sticky Save bar.
   const checkCard = (
     <OrderCheck wide={wide} money={maybePrice} storeSlot={storeSlot || undefined} allFrom={allFromPre} sellingId={locationId} mustPickFrom={pickFrom} anyStore busy={buildBusy || movingStore} storeName={(editingPre ? editingPre.locationName : storeHere ? `${storeHere.code ? `${storeHere.code} · ` : ""}${storeHere.name}` : null) || null}
-      who={editingPre ? (editingPre.customerName || "—") : whoName} totalMinor={buildSubtotal} itemsText={`${itemsInOrder} item${itemsInOrder === 1 ? "" : "s"}`}
+      who={`${editingPre ? editingPre.customerName || "—" : whoName}${tagWords({ hubTag: buyerTag }, !!buyerTag)}`} totalMinor={buildSubtotal} itemsText={`${itemsInOrder} item${itemsInOrder === 1 ? "" : "s"}`}
       goLabel={editingPre ? "Correct — Save changes" : "Correct — Save pre-order"}
       onBack={() => { setCheckOpen(false); setError(null); }} onGo={() => void savePreorder()}
       note={offline && !editingPre ? "No internet: saved on this tablet and sent later." : null}
@@ -1240,6 +1279,7 @@ export default function PreOrdersPanel({ onNavigate }: { onNavigate?: (tab: stri
         const unit = unitOf(l);
         const notes: CheckLine["notes"] = [];
         if (promoAt[idx] != null) notes.push({ text: "Promo price", tone: "success" });
+        else if (listAt[idx] != null) notes.push({ text: `${byList!.level} price · usual ${shortPrice(l.product.priceMinor)}`, tone: "success" });
         else if (l.price !== undefined && l.price !== l.product.priceMinor) notes.push({ text: `New price · usual ${maybePrice(l.product.priceMinor)}`, tone: "warning" });
         if (lineBelow(l)) notes.push({ text: "Below cost", tone: "danger" });
         const orig = buildCart[idx]!;

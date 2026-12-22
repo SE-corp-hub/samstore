@@ -12,6 +12,7 @@ import { checkPromos } from "./integrations/hub-promo-check.js";
 import { discountPartsOf } from "./domain/order-discounts.js";
 import { hubBuys } from "./integrations/hub-buys.js";
 import { hubExtras, hubOrderCost, hubShelves } from "./integrations/hub-extras.js";
+import { hubPrices } from "./integrations/hub-prices.js";
 import { hubTapApplier } from "./integrations/hub-taps.js";
 import { hubTruckApplier } from "./integrations/hub-truck.js";
 import { OrderAdminService } from "./admin/order-admin.service.js";
@@ -337,7 +338,7 @@ const CLAIM_SECRET = claimSecret(); // M11: no committed fallback (see security/
           hubTruckApplier(prisma),
           // Customers, changed prices, price changes from the hub and selling days (integrations/hub-extras.ts).
           // … and what each customer bought here, for the hub's customer cards (integrations/hub-buys.ts).
-          { ...hubExtras(prisma, (storeId, orderId, items, actorId, role) => new OrderAdminService().replaceOrderItems(storeId, orderId, items, actorId, role), (storeId, orderId) => checkPromos(prisma, askHubCheck, storeId, orderId)), buys: hubBuys(prisma) },
+          { ...hubExtras(prisma, (storeId, orderId, items, actorId, role) => new OrderAdminService().replaceOrderItems(storeId, orderId, items, actorId, role), (storeId, orderId) => checkPromos(prisma, askHubCheck, storeId, orderId)), buys: hubBuys(prisma), ...hubPrices(prisma) },
         ),
     },
   ],

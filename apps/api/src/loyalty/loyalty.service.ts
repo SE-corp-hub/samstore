@@ -31,6 +31,8 @@ export type AdminCustomerRow = {
   creditAvailableMinor: number | null;
   creditBalanceMinor: number;
   joinedAt: Date;
+  /** "Reseller" or "Suki" in SE Corp Hub: gets the Special price where the hub's price list is used. */
+  hubTag: string | null;
 };
 
 /** DI token. */
@@ -40,7 +42,7 @@ export const LOYALTY_SERVICE = Symbol("LOYALTY_SERVICE");
 interface AdminCustomerWithProfile {
   id: string; storeId: string; customerId: string; approvalStatus: string; loyaltyBalancePoints: number;
   creditApproved: boolean; creditLimitMinor: number; creditUnlimited: boolean; creditBalanceMinor: number; createdAt: Date; updatedAt: Date;
-  addedAtId: string | null; addedById: string | null; addedVia: string | null;
+  addedAtId: string | null; addedById: string | null; addedVia: string | null; hubTag: string | null;
   customer: { id: string; email: string | null; name: string | null; phone: string | null; address: string | null };
 }
 
@@ -321,6 +323,7 @@ export class LoyaltyService implements LoyaltyGateway {
       creditUnlimited?: boolean;
       creditBalanceMinor: number;
       createdAt: Date;
+      hubTag?: string | null;
       customer: { name: string | null; email: string | null; phone: string | null; address: string | null };
     }): AdminCustomerRow {
       const unlimited = sc.creditUnlimited === true;
@@ -345,6 +348,7 @@ export class LoyaltyService implements LoyaltyGateway {
         creditAvailableMinor: st.availableMinor,
         creditBalanceMinor: sc.creditBalanceMinor,
         joinedAt: sc.createdAt,
+        hubTag: sc.hubTag ?? null,
       };
     }
 

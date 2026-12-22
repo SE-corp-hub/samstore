@@ -112,6 +112,8 @@ export class StoreSettingsService {
       // 2026-11-20: each store's own switches ("This store"), by location id. Saved on the tablet with the
       // rest of this answer, so the Pre-order and POS screens know their store's rules offline.
       storeSwitches: Object.fromEntries([...(await switchesOfAll(prisma, store.id)).entries()].map(([id, sw]) => [id, { dayOpenClose: sw.dayOpenClose, requireOpenShift: sw.requireOpenShift, hidePricePreOrder: sw.hidePricePreOrder }])),
+      // 2026-12-22: the stores whose counter uses SE Corp Hub's price list. The quota promo is not used there.
+      hubPricesAt: (await prisma.hubPriceList.findMany({ where: { storeId: store.id }, select: { warehouse: { select: { name: true } } } })).map((l) => l.warehouse.name).sort(),
     };
   }
 
