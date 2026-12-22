@@ -1,6 +1,6 @@
 {
   "about": "Sample messages of the link between Sam Store and SE Corp Hub. The SAME file is kept in both repositories (Sam Store: docs/hub-link/samples.json, the hub: test/hub-link-samples.json) and read by the tests of both. Change it in both, in the same step, and raise the link number when a field is added to an order.",
-  "link": 9,
+  "link": 10,
   "goods": {
     "store": "sam-store",
     "location": "S3",
@@ -573,5 +573,56 @@
     },
     "taken": { "id": 4212, "ok": true },
     "refused": { "id": 4212, "error": "This order has no customer in Sam Store to put the credit under" }
+  },
+  "drop": {
+    "about": "A counter sale that is brought to the customer (link 10). A hub that takes them sends `dropTaps` on every GET, empty or not. On a full beat Sam Store sends in `drops` the WHOLE list of counter deliveries still open (with `dropsWhole`: false when the list was cut), and the hub makes its Deliveries list match: new ones are added, changed ones changed, and an open one that is not listed is closed as taken back. The hub never counts them as sales. A tap on one is offered in `dropTaps` and answered there: { id, ok: true } or { id, error }.",
+    "sent": {
+      "store": "sam-store",
+      "location": "S1",
+      "orderNumber": "SAM-000012",
+      "name": "Aling Rosa",
+      "phone": "0917 555 0101",
+      "address": "Purok 2, San Roque",
+      "note": "Blue gate",
+      "items": [
+        {
+          "name": "Dinorado 25 kg",
+          "quantity": 2
+        },
+        {
+          "name": "Jasmine (loose)",
+          "quantity": 1,
+          "grams": 2500
+        }
+      ],
+      "totalMinor": 262500,
+      "paid": true,
+      "soldAt": "2026-12-23T02:10:00.000Z"
+    },
+    "delivered": {
+      "id": 31,
+      "store": "sam-store",
+      "orderNumber": "SAM-000012",
+      "step": "delivered",
+      "by": "jun",
+      "at": "2026-12-23T05:40:00.000Z"
+    },
+    "missed": {
+      "id": 30,
+      "store": "sam-store",
+      "orderNumber": "SAM-000012",
+      "step": "missed",
+      "why": "Nobody was home",
+      "by": "jun",
+      "at": "2026-12-23T03:15:00.000Z"
+    },
+    "kept": {
+      "id": 31,
+      "ok": true
+    },
+    "refused": {
+      "id": 31,
+      "error": "This sale was not sent for delivery in Sam Store"
+    }
   }
 }

@@ -174,7 +174,7 @@ export function hubExtras(
   replaceItems: ReplaceItems,
   /** Works out a changed order's prices and discounts again (hub-promo-check.ts). */
   recheck: (storeId: string, orderId: string) => Promise<unknown> = async () => {},
-): Omit<HubExtras, "buys" | "lists" | "specials" | "rewards" | "codes" | "short"> {
+): Omit<HubExtras, "buys" | "lists" | "specials" | "rewards" | "codes" | "short" | "drops"> {
   /** This store's customer for a hub order: the one the hub named, else the one with this mobile number, else a new one. */
   async function customerFor(storeId: string, info: PlacedInfo, locationId: string | null): Promise<string | null> {
     if (info.customerRef) {
