@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CheckoutService } from "../checkout/checkout.service.js";
-import { HUB_LINK_VERSION, HUB_PRICE_LEVELS, HubOrderService, hubLinkStatus, hubSecretOk, syncWithHub, underLowest, type HubItemAbout, type HubOrderRequest, type PlacedInfo } from "./hub-orders.service.js";
+import { HUB_LINK_VERSION, HUB_PRICE_LEVELS, HubOrderService, askHubCheck, hubLinkStatus, hubPromosToday, hubSecretOk, readHubCheck, startHubSync, syncWithHub, underLowest, type HubItemAbout, type HubOrderRequest, type PlacedInfo } from "./hub-orders.service.js";
+import type { HubCheckAsk } from "./hub-promo-check.js";
 import { checkDto, HUB_ORDER_DTO } from "../security/validate.js";
 import {
   InMemoryStoreRepository,
@@ -187,9 +188,9 @@ test("each beat fetches the hub's waiting orders, places them, and reports each 
   await syncWithHub(svc, "https://hub.example/", "h".repeat(40), hub);
   await syncWithHub(svc, "https://hub.example/", "h".repeat(40), hub);
   assert.deepEqual(calls.map((c) => `${c.method} ${c.url} ${c.secret === "h".repeat(40)}`), [
-    "GET https://hub.example/api/samstore true",
+    "GET https://hub.example/api/samstore?promos=1 true",
     "POST https://hub.example/api/samstore true",
-    "GET https://hub.example/api/samstore true",
+    "GET https://hub.example/api/samstore?promos=1 true",
     "POST https://hub.example/api/samstore true",
   ]);
   assert.equal(orders.exportedForTests().orders.length, 1, "the same order fetched twice is placed once");
@@ -480,7 +481,7 @@ test("every call says what this Sam Store understands, so a newer hub sends an o
     return Response.json(init.method === "POST" ? { ok: true } : { stores: ["sam-store"], orders: [] });
   }) as unknown as typeof fetch;
   await syncWithHub(svc, "https://hub.example", "h".repeat(40), hub);
-  assert.deepEqual(seen, ["4", "4"]);
+  assert.deepEqual(seen, ["5", "5"]);
 });
 
 /** A service with the database parts of the link (integrations/hub-extras.ts) replaced by what the test gives. */
@@ -643,15 +644,19 @@ test("a hub that asks for buys gets each changed customer's buying line after it
 });
 
 // ---- Link version 4: held items, the lowest price, the sack size, who changed a price, the price level's name ----
+// ---- Link version 5: each discount by its name, free items that come off the stock, today's promos, the check ----
 
 /** The messages both systems test against (the hub keeps the same file as test/hub-link-samples.json). */
 const SAMPLES = JSON.parse(readFileSync(new URL("../../../../docs/hub-link/samples.json", import.meta.url), "utf8")) as {
   link: number;
   goods: { store: string; location: string; products: Record<string, unknown>[]; held: { sku: string; name: string; why: string }[] };
   order: HubOrderRequest;
+  kilos: unknown[];
+  promos: { store: string; location: string; page: string; list: unknown[] }[];
+  check: { ask: HubCheckAsk; answer: unknown };
 };
 
-/** The store of the sample messages: two items for sale, one hidden at S3, one still for review. */
+/** The store of the sample messages: two items for sale, one by the kilo, one hidden at S3, one still for review. */
 function sampleStore(over: { about?: Map<string, HubItemAbout> } = {}) {
   const b = build();
   const catalog = new InMemoryCatalogRepository();
@@ -660,6 +665,7 @@ function sampleStore(over: { about?: Map<string, HubItemAbout> } = {}) {
     product({ id: "prod-jas-5", sku: "JAS-5", name: "Samrice Jasmine", categoryName: "Small packs", priceMinor: 32000, quantityOnHand: 12 }),
     product({ id: "prod-sina-25", sku: "SINA-25", name: "Samrice Sinandomeng 25kg", quantityOnHand: 9 }),
     product({ id: "prod-new", sku: "M-0001", name: "Bagong Bigas 25kg", quantityOnHand: 3 }),
+    product({ id: "prod-dino-k", sku: "DINO-K", name: "Samrice Dinorado · per kilo", priceMinor: 6200, quantityOnHand: 30_000 }),
   );
   const parts = b.svc as unknown as { carts: InMemoryCartRepository };
   const orders = new InMemoryOrderRepository();
@@ -675,20 +681,21 @@ function sampleStore(over: { about?: Map<string, HubItemAbout> } = {}) {
     async (_s, code) => (code === "S3" ? "wh-s3" : null),
     async (_s, loc) => new Map(loc === "wh-s3" ? [["prod-dino-25", 145000]] : []),
     undefined, undefined, undefined, undefined,
-    { about: async () => about, costs: async () => new Map([["prod-dino-25", 125000]]), afterPlace: async (_s, _n, info) => void placed.push(info) },
+    { about: async () => about, kiloIds: async () => new Set(["prod-dino-k"]), costs: async () => new Map([["prod-dino-25", 125000]]), afterPlace: async (_s, _n, info) => void placed.push(info) },
   );
-  return { svc, orders, placed };
+  return { svc, orders, placed, catalog };
 }
 
 test("the sample messages: the list sent to the hub is the one the hub's own tests read", async () => {
   const { svc } = sampleStore();
-  let body: { products?: unknown[] } = {};
+  let body: { products?: unknown[]; kilos?: unknown[] } = {};
   const hub = (async (_url: string, init: RequestInit = {}) => {
     if (init.method === "POST") body = JSON.parse(String(init.body));
     return Response.json(init.method === "POST" ? { ok: true } : { stores: ["sam-store"], links: [{ store: "sam-store", location: "S3" }], orders: [] });
   }) as unknown as typeof fetch;
   await syncWithHub(svc, "https://hub.example", "h".repeat(40), hub);
   assert.deepEqual(body.products, [SAMPLES.goods]);
+  assert.deepEqual(body.kilos, SAMPLES.kilos, "what is sold by the kilo goes on its own: the Page never sells it, a promo can give it");
   assert.equal(HUB_LINK_VERSION, SAMPLES.link);
 });
 
@@ -698,10 +705,13 @@ test("the sample messages: the hub's order is read, placed, and its wholesale pr
   assert.ok(dto.ok, dto.ok ? "" : dto.errors.join("; "));
   const r = await svc.place(SAMPLES.order);
   assert.ok(r.ok);
-  if (r.ok) assert.equal(r.value.totalMinor, 10 * 140000);
+  if (r.ok) assert.equal(r.value.totalMinor, 10 * 140000 - 50000);
   assert.deepEqual(placed[0]?.repriced, [{ productId: "prod-dino-25", catalogUnitPriceMinor: 145000, level: "Wholesale" }]);
   assert.equal(orders.exportedForTests().orders[0]?.notes ?? null, null, "a normal wholesale sale leaves no note");
   assert.equal(checkDto(({ ...SAMPLES.order, priceLevel: "Retail" }), HUB_ORDER_DTO).ok, false, "Retail is never sent");
+  const [o] = orders.exportedForTests().orders;
+  assert.deepEqual([o?.discountMinor, o?.discountParts], [50000, [{ kind: "code", name: "Rice Week (RICEWEEK)", amountMinor: 50000 }]]);
+  assert.deepEqual(o?.items.map((i) => [i.sku, i.quantity, i.unitPriceMinor, i.lineTotalMinor, i.giftNote ?? null]), [["DINO-25", 10, 140000, 1400000, null], ["JAS-5", 1, 0, 0, "Free for a new customer"]]);
   assert.deepEqual(HUB_ORDER_DTO.fields.priceLevel, { kind: "string", values: [...HUB_PRICE_LEVELS] }, "the door knows every level");
 });
 
@@ -741,4 +751,75 @@ test("under the lowest price: staff are told by item, or by what the discount ta
   const r = await svc.place({ ...SAMPLES.order, items: [{ sku: "DINO-25", quantity: 10, unitPriceMinor: 130000 }], priceLevel: "Special" });
   assert.ok(r.ok);
   assert.match(orders.exportedForTests().orders[0]?.notes ?? "", /₱1,300 is under the lowest price \(₱1,350\)/);
+});
+
+test("a free item: one kilo for a per-kilo item; out of stock or not sold here, staff are told to give it by hand", async () => {
+  const freed = async (sku: string, name: string, stock?: (c: InMemoryCatalogRepository) => void) => {
+    const b = sampleStore();
+    stock?.(b.catalog);
+    const r = await b.svc.place({ ...SAMPLES.order, freeItems: [{ sku, name, quantity: 1, why: "Free for a new customer" }] });
+    assert.ok(r.ok, "the customer's order goes on, whatever happens to the free item");
+    if (r.ok) assert.equal(r.value.totalMinor, 10 * 140000 - 50000, "a free item costs nothing");
+    const [o] = b.orders.exportedForTests().orders;
+    return { gift: o?.items.filter((i) => i.giftNote).map((i) => [i.sku, i.quantity, i.lineTotalMinor]), notes: o?.notes ?? "" };
+  };
+  const kilo = await freed("DINO-K", "1 kg Samrice Dinorado");
+  assert.deepEqual([kilo.gift, kilo.notes], [[["DINO-K", 1000, 0]], ""]);
+  const none = await freed("JAS-5", "Samrice Jasmine", (c) => c.seed(product({ id: "prod-jas-5", sku: "JAS-5", name: "Samrice Jasmine", quantityOnHand: 0 })));
+  assert.deepEqual(none.gift, []);
+  assert.match(none.notes, /FREE ITEM, give by hand: Samrice Jasmine \(out of stock\)\./);
+  const gone = await freed("OLD-1", "Old rice");
+  assert.match(gone.notes, /FREE ITEM, give by hand: Old rice \(not sold here now\)\./);
+});
+
+test("discounts by name that do not add up to the order's discount are fitted to it, and a bad one is refused at the door", async () => {
+  const { svc, orders } = sampleStore();
+  await svc.place({ ...SAMPLES.order, discountMinor: 60000 });
+  assert.deepEqual(orders.exportedForTests().orders[0]?.discountParts, [{ kind: "code", name: "Rice Week (RICEWEEK)", amountMinor: 50000 }, { kind: "other", name: "Discount", amountMinor: 10000 }]);
+  for (const discounts of [[{ kind: "points", name: "x", amountMinor: 1 }], [{ kind: "code", name: "x", amountMinor: -1 }], [{ kind: "code", name: "x", amountMinor: 1, extra: 1 }]])
+    assert.equal(checkDto({ ...SAMPLES.order, discounts }, HUB_ORDER_DTO).ok, false);
+});
+
+test("today's promos: asked every few minutes and not on every beat, and each store sees its own", async () => {
+  const { svc } = sampleStore();
+  const asked: string[] = [];
+  const hub = (async (url: string, init: RequestInit = {}) => {
+    if (init.method !== "POST") asked.push(url.split("?")[1] ?? "");
+    const other = { store: "other-store", location: "S1", page: "Other", list: [{ name: "x", gives: "y" }, { name: "" }, null] };
+    return Response.json(init.method === "POST" ? { ok: true } : { stores: ["sam-store"], orders: [], ...(url.includes("promos=1") ? { promos: [...SAMPLES.promos, other, null] } : {}) });
+  }) as unknown as typeof fetch;
+  assert.equal(hubPromosToday("sam-store").at, null);
+  await syncWithHub(svc, "https://hub.example", "h".repeat(40), hub, { full: false });
+  await syncWithHub(svc, "https://hub.example", "h".repeat(40), hub);
+  await syncWithHub(svc, "https://hub.example", "h".repeat(40), hub);
+  assert.deepEqual(asked, ["", "promos=1", ""]);
+  const { store: _, ...mine } = SAMPLES.promos[0]!;
+  assert.deepEqual(hubPromosToday("sam-store").pages, [mine]);
+  assert.deepEqual(hubPromosToday("other-store").pages, [{ location: "S1", page: "Other", list: [{ name: "x", gives: "y", rules: "", until: "" }] }]);
+  assert.deepEqual(hubPromosToday("no-such-store").pages, []);
+});
+
+test("the sample messages: a changed order is asked about, and only a real answer is taken", async () => {
+  const sent: unknown[] = [];
+  let answer: unknown = { check: SAMPLES.check.answer };
+  const hub = (async (_url: string, init: RequestInit = {}) => {
+    sent.push(JSON.parse(String(init.body)));
+    return Response.json(answer);
+  }) as unknown as typeof fetch;
+  assert.equal(await askHubCheck(SAMPLES.check.ask, hub), null, "the link is off: nobody to ask");
+  assert.deepEqual(sent, []);
+  const { svc } = sampleStore();
+  const quiet = globalThis.fetch;
+  globalThis.fetch = (async () => Response.json({ stores: [], orders: [] })) as unknown as typeof fetch;
+  try {
+    startHubSync(svc, "https://hub.example/", "h".repeat(40), 3_600_000);
+    assert.deepEqual(await askHubCheck(SAMPLES.check.ask, hub), SAMPLES.check.answer);
+    assert.deepEqual(sent, [{ check: SAMPLES.check.ask }]);
+    answer = { ok: true };
+    assert.equal(await askHubCheck(SAMPLES.check.ask, hub), null, "an older hub knows no check");
+  } finally {
+    globalThis.fetch = quiet;
+  }
+  assert.equal(readHubCheck({ error: "The hub has no open order with this number." }), null);
+  assert.equal(readHubCheck({ level: "Retail", items: [{ sku: "DINO-25", name: "x", unitPriceMinor: 0 }], discounts: [], why: [] }), null, "no price of nothing");
 });

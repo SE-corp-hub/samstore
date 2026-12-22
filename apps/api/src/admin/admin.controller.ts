@@ -51,7 +51,8 @@ import { CartRecoveryService } from "../cart/recovery.service.js";
 import { PrivacyRetentionService } from "../privacy/retention.service.js";
 import { NOTIFICATIONS_SERVICE, type NotificationsService } from "../notifications/notifications.service.js";
 import { type OrderState, ORDER_STATES } from "../domain/order-state.js";
-import { hubLinkStatus, hubSyncNow } from "../integrations/hub-orders.service.js";
+import { askHubCheck, hubLinkStatus, hubPromosToday, hubSyncNow } from "../integrations/hub-orders.service.js";
+import { checkPromos, decidePromos } from "../integrations/hub-promo-check.js";
 
 /**
  * Refuse a product change this login may not make (the owner sets up products; a manager changes the name,
@@ -463,12 +464,12 @@ export class AdminController {
                         // Which store the order belongs to (null: none named yet): the store tag on the row.
                         sellingLocationId: true,
                         // What to pack, on the row: name and how many (no money, so it stays small).
-                        items: { select: { productName: true, quantity: true, soldBy: true } }, // soldBy: kilo rice is grams, shown in kg
+                        items: { select: { productName: true, quantity: true, soldBy: true, giftNote: true } }, // soldBy: kilo rice is grams, shown in kg
                                                 // signatureData (a picture, often 10+ KB) only comes with one order (GET orders/:id):
                                                 // up to 200 of them made every list load slow and filled the tablet's saved copies.
-                                                paymentMethod: true, signatureAt: true,
+                                                paymentMethod: true, signatureAt: true, promoCheck: true,
                       },
-          });
+          }).then((rows) => rows.map(({ promoCheck, ...o }) => ({ ...o, checkDiscount: promoCheck !== null }))); // the row shows a mark; the details say what
           await cacheSet(cacheKeyStr, list, 5_000);
                   return { orders: list, storeId };
             }
@@ -549,6 +550,27 @@ export class AdminController {
     await hubSyncNow();
     const store = await prisma.store.findUnique({ where: { id: storeId }, select: { slug: true } });
     return hubLinkStatus(store?.slug ?? "");
+  }
+
+  /**
+   * GET /admin/hub/promos — the promos running today on the stores' Facebook Pages, so the counter can answer a
+   * customer who asks. From SE Corp Hub's last beat (kept in memory); each Page with the store that sells for it.
+   */
+  @Get("hub/promos")
+  async hubPromos(@Req() req: Request & { user?: AuthPrincipal }, @Headers("x-store-id") headerStoreId?: string) {
+    const user = req.user;
+    requireUser(user);
+    const { storeId } = await resolveTenant(user, headerStoreId, TENANT_ROLES.VIEW);
+    const store = await prisma.store.findUnique({ where: { id: storeId }, select: { slug: true } });
+    const today = hubPromosToday(store?.slug ?? "");
+    const places = await prisma.warehouse.findMany({ where: { storeId, isActive: true }, select: { id: true, code: true, name: true } });
+    return {
+      ...today,
+      pages: today.pages.map(({ location, ...p }) => {
+        const at = location ? places.find((w) => w.code?.toLowerCase() === location.toLowerCase()) : undefined;
+        return { ...p, locationId: at?.id ?? null, store: at?.name ?? null };
+      }),
+    };
   }
 
   /**
@@ -1686,7 +1708,7 @@ export class AdminController {
   async orderItems(
     @Req() req: Request & { user?: AuthPrincipal },
     @Param("id") id: string,
-    @Body() body: { items: OrderEditLine[] },
+    @Body() body: { items: OrderEditLine[]; dropGifts?: boolean },
     @Headers("x-store-id") headerStoreId?: string,
   ) {
     const user = req.user;
@@ -1701,9 +1723,47 @@ export class AdminController {
       await cacheBust(cacheKey("orders", storeId));
       return { id, status: "ON_HOLD", totalMinor: edited.value.totalMinor, storeId };
     }
-    const result = await this.ordersAdmin.replaceOrderItems(storeId, id, body?.items ?? [], user.sub, role);
+    const result = await this.ordersAdmin.replaceOrderItems(storeId, id, body?.items ?? [], user.sub, role, { dropGifts: body?.dropGifts === true });
     if (!result.ok) throw new HttpException(result.error, statusFor(result.error));
-    return { ...result.value, storeId };
+    // A Facebook order: do its prices and discounts still fit what is on it now? (The change is saved either way.)
+    const promoCheck = await checkPromos(prisma, askHubCheck, storeId, id);
+    if (promoCheck) await cacheBust(cacheKey("orders", storeId));
+    return { ...result.value, storeId, promoCheck };
+  }
+
+  /**
+   * POST /admin/orders/:id/promo-check — a changed Facebook order whose prices or discounts should now be different.
+   * "again" asks SE Corp Hub once more (anyone who may change the order); "apply" takes the new amounts and "keep"
+   * the old ones: the owner or a manager only.
+   */
+  @Post("orders/:id/promo-check")
+  @HttpCode(200)
+  async orderPromoCheck(
+    @Req() req: Request & { user?: AuthPrincipal },
+    @Param("id") id: string,
+    @Body() body: { action?: string },
+    @Headers("x-store-id") headerStoreId?: string,
+  ) {
+    const user = req.user;
+    requireUser(user);
+    const action = body?.action;
+    if (action !== "again" && action !== "apply" && action !== "keep") {
+      throw new HttpException({ type: "validation", errors: ["action must be again, apply or keep"] }, HttpStatus.UNPROCESSABLE_ENTITY);
+    }
+    const { storeId, role } = await resolveTenant(user, headerStoreId, action === "again" ? TENANT_ROLES.VIEW : TENANT_ROLES.OWNER_MANAGER);
+    // Step 6: a store login works on its own store's orders only.
+    const order = await prisma.order.findFirst({ where: { id, storeId, AND: [orderWall()] }, select: { totalMinor: true } });
+    if (!order) throw new HttpException({ type: "not_found", message: "Order not found" }, HttpStatus.NOT_FOUND);
+    let totalMinor = order.totalMinor;
+    let promoCheck = null;
+    if (action === "again") promoCheck = await checkPromos(prisma, askHubCheck, storeId, id);
+    else {
+      const done = await decidePromos(prisma, (...args) => this.ordersAdmin.replaceOrderItems(...args), storeId, id, action, { id: user.sub, role });
+      if (!done.ok) throw new HttpException(done.error, statusFor(done.error));
+      totalMinor = done.value.totalMinor;
+    }
+    await cacheBust(cacheKey("orders", storeId));
+    return { id, storeId, totalMinor, promoCheck };
   }
 
   /** POST /admin/orders/:id/send-for-delivery — W1: one-tap advance to OUT_FOR_DELIVERY. */

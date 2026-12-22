@@ -1,6 +1,6 @@
 {
   "about": "Sample messages of the link between Sam Store and SE Corp Hub. The SAME file is kept in both repositories (Sam Store: docs/hub-link/samples.json, the hub: test/hub-link-samples.json) and read by the tests of both. Change it in both, in the same step, and raise the link number when a field is added to an order.",
-  "link": 4,
+  "link": 5,
   "goods": {
     "store": "sam-store",
     "location": "S3",
@@ -27,8 +27,16 @@
       }
     ],
     "held": [
-      { "sku": "SINA-25", "name": "Samrice Sinandomeng 25kg", "why": "hidden" },
-      { "sku": "M-0001", "name": "Bagong Bigas 25kg", "why": "review" }
+      {
+        "sku": "SINA-25",
+        "name": "Samrice Sinandomeng 25kg",
+        "why": "hidden"
+      },
+      {
+        "sku": "M-0001",
+        "name": "Bagong Bigas 25kg",
+        "why": "review"
+      }
     ]
   },
   "order": {
@@ -41,11 +49,101 @@
     "customerPhone": "09171234567",
     "deliveryType": "delivery",
     "address": "123 Rizal St, Brgy. Sabang, Lipa City",
-    "items": [{ "sku": "DINO-25", "name": "Samrice Dinorado 25kg", "quantity": 10, "unitPriceMinor": 140000 }],
+    "items": [
+      {
+        "sku": "DINO-25",
+        "name": "Samrice Dinorado 25kg",
+        "quantity": 10,
+        "unitPriceMinor": 140000
+      }
+    ],
     "priceLevel": "Wholesale",
     "locationCode": "S3",
     "paymentMethod": "cod",
-    "discountMinor": 0,
+    "discountMinor": 50000,
+    "discounts": [
+      {
+        "kind": "code",
+        "name": "Rice Week (RICEWEEK)",
+        "amountMinor": 50000
+      }
+    ],
+    "freeItems": [
+      {
+        "sku": "JAS-5",
+        "name": "Samrice Jasmine",
+        "quantity": 1,
+        "why": "Free for a new customer"
+      }
+    ],
     "deliveryFeeMinor": 0
+  },
+  "kilos": [
+    {
+      "store": "sam-store",
+      "items": [
+        {
+          "sku": "DINO-K",
+          "name": "Samrice Dinorado · per kilo"
+        }
+      ]
+    }
+  ],
+  "promos": [
+    {
+      "store": "sam-store",
+      "location": "S3",
+      "page": "Samrice Lipa",
+      "list": [
+        {
+          "name": "Rice Week",
+          "gives": "₱50 off every sack with the code RICEWEEK",
+          "rules": "Any order · once per customer",
+          "until": "Until Dec 31"
+        },
+        {
+          "name": "Free item for new customers",
+          "gives": "FREE Samrice Jasmine with a new customer's first order",
+          "rules": "",
+          "until": ""
+        }
+      ]
+    }
+  ],
+  "check": {
+    "ask": {
+      "store": "sam-store",
+      "orderNumber": "SAM-000001",
+      "items": [
+        {
+          "sku": "DINO-25",
+          "name": "Samrice Dinorado 25kg",
+          "quantity": 2,
+          "unitPriceMinor": 140000,
+          "from": "page"
+        }
+      ]
+    },
+    "answer": {
+      "level": "Retail",
+      "items": [
+        {
+          "sku": "DINO-25",
+          "name": "Samrice Dinorado 25kg",
+          "unitPriceMinor": 145000
+        }
+      ],
+      "discounts": [
+        {
+          "kind": "code",
+          "name": "Rice Week (RICEWEEK)",
+          "amountMinor": 10000
+        }
+      ],
+      "why": [
+        "The Wholesale price starts at 5 sacks. This order has 2 sacks now.",
+        "Rice Week (RICEWEEK) gives ₱50 off every sack."
+      ]
+    }
   }
 }

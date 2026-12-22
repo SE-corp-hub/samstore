@@ -5,7 +5,7 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { ApiError, CheckoutResponse } from "@sam-store/contracts";
-import type { CheckoutService } from "../checkout/checkout.service.js";
+import type { CheckoutService, TrustedOrderExtras } from "../checkout/checkout.service.js";
 import type { CartRepository, CatalogRepository, StoreRepository } from "../persistence/repositories.js";
 import { randomId } from "../persistence/repositories.js";
 import { checkDto, HUB_ORDER_DTO } from "../security/validate.js";
@@ -13,9 +13,11 @@ import type { ChangedBuys, HubBuys } from "./hub-buys.js";
 import type { HubShelf } from "./hub-extras.js";
 import type { HubTap, HubTapApplier } from "./hub-taps.js";
 import { readTruckMove, type HubTruckApplier, type HubTruckMove } from "./hub-truck.js";
+import type { HubCheckAnswer, HubCheckAsk } from "./hub-promo-check.js";
+import { type DiscountPart, readDiscountParts } from "../domain/order-discounts.js";
 
 /** What this Sam Store understands of the hub link; sent on every call (see syncWithHub). */
-export const HUB_LINK_VERSION = 4;
+export const HUB_LINK_VERSION = 5;
 
 export const HUB_CHANNELS = ["messenger", "order_form", "comment", "live", "agent", "counter"] as const;
 
@@ -50,6 +52,10 @@ export interface HubOrderRequest {
   priceBy?: string;
   /** The hub's price level the order got (by its sacks, or for a Reseller or Suki). Left out for Retail. */
   priceLevel?: HubPriceLevel;
+  /** What discountMinor is made of, by name: the promo code, the bulk discount, a suki reward … */
+  discounts?: DiscountPart[];
+  /** Items given free with the order. `quantity` is pieces, or kilos for a per-kilo item. */
+  freeItems?: { sku: string; name: string; quantity: number; why: string }[];
 }
 
 /** The price levels the owner sets on the hub's Prices page, under Retail (which is this store's own price). */
@@ -82,6 +88,17 @@ export interface HubProduct {
   /** Who set this price and why, when it was changed lately. */
   priceWhy?: string;
   priceBy?: string;
+}
+
+/** A promo running today, as the hub words it for the store's staff. */
+export interface HubPromo {
+  name: string;
+  /** What it gives, e.g. "₱50 off every sack with the code RICE50". */
+  gives: string;
+  /** Its rules in a few words, or "". */
+  rules: string;
+  /** "Until Dec 31", or "". */
+  until: string;
 }
 
 /** What the door does after an order is placed: put it under its customer, and mark the lines sold at another price. */
@@ -176,6 +193,8 @@ export interface HubOrderUpdate {
   totalMinor: number;
   deliveryFeeMinor: number;
   discountMinor: number;
+  /** What discountMinor is made of, for an order that has it by name: the hub keeps the same parts. */
+  discounts?: DiscountPart[];
   /** PENDING | COLLECTED | … : whether the money is in, so the hub can show "Paid". */
   paymentStatus?: string;
   /** What the order's items cost this store (frozen with the sale once handed over, else today's cost). Null when
@@ -237,6 +256,8 @@ export function underLowest(lines: { name: string; quantity: number; unitPriceMi
   return kept.length && under > 0 ? [`The discount brings this order ${peso(under)} under the lowest prices.`] : [];
 }
 
+const giveByHand = (name: string, why: string) => `FREE ITEM, give by hand: ${name} (${why}).`;
+
 export const HUB_ORDER_SERVICE = Symbol("HUB_ORDER_SERVICE");
 
 export class HubOrderService {
@@ -295,6 +316,14 @@ export class HubOrderService {
   async tap(storeSlug: string, tap: HubTap): Promise<string | null> {
     const store = await this.stores.findBySlug(storeSlug);
     return store ? this.applyTap(store.id, tap) : "Store not found";
+  }
+
+  /** The store's per-kilo items, for the hub's "free item with the first order": the Page never sells them. */
+  async kiloItems(storeSlug: string): Promise<{ sku: string; name: string }[]> {
+    const store = await this.stores.findBySlug(storeSlug);
+    if (!store) return [];
+    const [kilo, about] = [await this.extras.kiloIds(store.id), await this.extras.about(store.id, null)];
+    return (await this.catalog.listActiveProducts(store.id)).filter((p) => kilo.has(p.id) && !about.get(p.id)?.held).map((p) => ({ sku: p.sku, name: p.name }));
   }
 
   /** Up to 200 customers whose own orders here changed after the hub's last copy, oldest change first. */
@@ -456,12 +485,20 @@ export class HubOrderService {
       }
     }
 
-    const notes = [req.notes ?? "", ...told]
-      .filter(Boolean)
-      .join(" ")
-      .slice(0, 500);
+    // A free item is its own line at ₱0 and comes off the stock. One that cannot be put on the order never holds the
+    // order back: the customer was promised it, so staff are told to give it by hand.
+    const gifts: NonNullable<TrustedOrderExtras["gifts"]> = [];
+    const byHand: string[] = [];
+    for (const f of cart.status === "OPEN" ? req.freeItems ?? [] : []) {
+      const p = products.find((x) => norm(x.sku) === norm(f.sku));
+      const quantity = p && kilo.has(p.id) ? f.quantity * 1000 : f.quantity;
+      const sold = lines.find((l) => l.productId === p?.id)?.quantity ?? 0;
+      const free = p ? (reach ? reach.get(p.id) ?? 0 : p.quantityOnHand - p.quantityReserved) - sold : 0;
+      if (p && !about.get(p.id)?.held && free >= quantity) gifts.push({ productId: p.id, productName: p.name, sku: p.sku, quantity, note: f.why, kilo: kilo.has(p.id) });
+      else byHand.push(giveByHand(f.name, p && !about.get(p.id)?.held ? "out of stock" : "not sold here now"));
+    }
     const pickup = req.deliveryType === "pickup";
-    const placed = await this.checkout.checkout(
+    const send = (gifts: NonNullable<TrustedOrderExtras["gifts"]>, byHand: string[]) => this.checkout.checkout(
       {
         cartToken,
         idempotencyKey: `hub:${store.id}:${req.idempotencyKey}`.slice(0, 128),
@@ -472,7 +509,8 @@ export class HubOrderService {
         deliveryType: pickup ? "pickup" : "delivery",
         ...(req.address ? { deliveryAddressLine1: req.address } : {}),
         ...(req.landmark ? { landmark: req.landmark } : {}),
-        ...(notes ? { notes } : {}),
+        // What staff must do by hand comes first, so a long note never cuts it off.
+        ...(byHand.length + told.length || req.notes ? { notes: [...byHand, req.notes && told.length ? req.notes.trim().replace(/([^.!?])$/, "$1.") : (req.notes ?? ""), ...told].filter(Boolean).join(" ").slice(0, 500) } : {}),
       },
       {
         source: "hub",
@@ -480,12 +518,17 @@ export class HubOrderService {
         sourcePage: req.pageName,
         externalRef: req.externalRef ?? null,
         ...(req.discountMinor ? { discountMinor: req.discountMinor } : {}),
+        ...(req.discounts ? { discounts: req.discounts } : {}),
+        ...(gifts.length ? { gifts } : {}),
         ...(req.deliveryFeeMinor !== undefined ? { deliveryFeeMinor: req.deliveryFeeMinor } : {}),
         ...(sellingLocationId ? { sellingLocationId } : {}),
         unitPrices: Object.fromEntries(lines.map((l) => [l.productId, l.unitPriceMinor])),
         ...(req.paymentMethod === "gcash" ? { gcash: true } : {}),
       },
     );
+    let placed = await send(gifts, byHand);
+    // Refused with a free item on it (the last one was taken a moment ago): the order goes in without it.
+    if (!placed.ok && gifts.length) placed = await send([], [...byHand, ...gifts.map((g) => giveByHand(g.productName, "out of stock"))]);
     // The order is in. It is then put under its customer and its changed prices are marked. If that misses (the
     // database blinked), the hub is told to offer the order again: checkout hands back this same order, and the
     // step is tried again, so no hub order is left without its customer.
@@ -539,6 +582,30 @@ export function hubLinkStatus(storeSlug: string): HubLinkState {
   return { ...link, stuck: link.stuck.filter((o) => o.store === storeSlug) };
 }
 
+/** The promos running today at each linked store, as the hub last listed them (kept in memory, like the link's state). */
+let promos: { store: string; location: string; page: string; list: HubPromo[] }[] = [];
+let promosAt: string | null = null;
+/** Promos change a few times a week, and the hub reads many tables to list them: every five minutes is often enough. */
+const PROMOS_EVERY_MS = 270_000;
+
+/** Today's promos for one store's staff: its Pages, each with the location that sells for it. `at` null = not heard yet. */
+export function hubPromosToday(storeSlug: string): { on: boolean; at: string | null; pages: { location: string; page: string; list: HubPromo[] }[] } {
+  return { on: link.on, at: promosAt, pages: promos.filter((p) => p.store === storeSlug).map(({ location, page, list }) => ({ location, page, list })) };
+}
+
+/** The promos the hub sent, read with care: one that is not a promo is left out. */
+function readPromos(v: unknown): typeof promos {
+  const str = (x: unknown, max: number) => (typeof x === "string" ? x.trim().slice(0, max) : "");
+  return (Array.isArray(v) ? (v as Record<string, unknown>[]) : []).slice(0, 40).map((p) => ({
+    store: str(p?.store, 120),
+    location: str(p?.location, 20),
+    page: str(p?.page, 120),
+    list: (Array.isArray(p?.list) ? (p.list as Record<string, unknown>[]) : []).slice(0, 60)
+      .map((x) => ({ name: str(x?.name, 120), gives: str(x?.gives, 200), rules: str(x?.rules, 200), until: str(x?.until, 60) }))
+      .filter((x) => x.name && x.gives),
+  })).filter((p) => p.store);
+}
+
 /** Plain words for why the hub couldn't be reached, for the owner. */
 function linkError(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
@@ -567,13 +634,19 @@ export async function syncWithHub(
   const door = `${hubUrl.replace(/\/+$/, "")}/api/samstore`;
   // x-samstore-link: what this Sam Store understands, so a newer hub never sends an older Sam Store a field it
   // would refuse (the order check turns away keys it does not know). 2 = customer reference, price reason,
-  // price changes from the hub, selling days. 4 = the price level's name on an order.
+  // price changes from the hub, selling days. 4 = the price level's name on an order. 5 = each discount by name, free
+  // items, and today's promos (asked for on a full beat, every five minutes).
   const headers = { "x-hub-secret": secret, "content-type": "application/json", "x-samstore-link": String(HUB_LINK_VERSION) };
   link.lastTryAt = new Date().toISOString();
   try {
-    const res = await send(door, { headers, signal: AbortSignal.timeout(20_000) });
+    const askPromos = opts.full !== false && (!promosAt || Date.now() - Date.parse(promosAt) >= PROMOS_EVERY_MS);
+    const res = await send(askPromos ? `${door}?promos=1` : door, { headers, signal: AbortSignal.timeout(20_000) });
     if (!res.ok) throw new Error(`hub answered ${res.status}`);
-    const got = (await res.json()) as { stores?: unknown; orders?: unknown; taps?: unknown; truck?: unknown };
+    const got = (await res.json()) as { stores?: unknown; orders?: unknown; taps?: unknown; truck?: unknown; promos?: unknown };
+    if (Array.isArray(got.promos)) {
+      promos = readPromos(got.promos);
+      promosAt = new Date().toISOString();
+    }
     const offered = Array.isArray(got.orders) ? got.orders.slice(0, 50) : [];
     // Delivery taps the hub is holding for orders that live here (see hub-taps.ts).
     const tapped = Array.isArray(got.taps) ? got.taps.slice(0, 50) : [];
@@ -713,6 +786,8 @@ export async function syncWithHub(
       products.push({ store: l.store, ...(l.location ? { location: l.location } : {}), products: goods?.products ?? [], ...(goods?.held.length ? { held: goods.held } : {}) });
     }
     for (const store of stores) updates.push(...(await hub.updates(store)).map((u) => ({ store, ...u })));
+    const kilos = [];
+    for (const store of stores) kilos.push({ store, items: await hub.kiloItems(store) });
     // Customers: only a hub that asks (it says where its copy stands) gets them, oldest change first.
     const customers = [];
     const after = Array.isArray((got as { customersAfter?: unknown }).customersAfter) ? ((got as { customersAfter: unknown[] }).customersAfter as Record<string, unknown>[]) : [];
@@ -743,7 +818,7 @@ export async function syncWithHub(
     const answer = await send(door, {
       method: "POST",
       headers,
-      body: JSON.stringify({ results, products, updates: updates.slice(0, 200), ...(customers.length ? { customers } : {}), ...(buys.length ? { buys } : {}), ...(refusedTaps.length ? { taps: refusedTaps } : {}), ...(truckAnswers.length ? { truck: truckAnswers } : {}), ...(changeAnswers.length ? { changes: changeAnswers } : {}), ...(days.length ? { days } : {}) }),
+      body: JSON.stringify({ results, products, kilos, updates: updates.slice(0, 200), ...(customers.length ? { customers } : {}), ...(buys.length ? { buys } : {}), ...(refusedTaps.length ? { taps: refusedTaps } : {}), ...(truckAnswers.length ? { truck: truckAnswers } : {}), ...(changeAnswers.length ? { changes: changeAnswers } : {}), ...(days.length ? { days } : {}) }),
       signal: AbortSignal.timeout(20_000),
     });
     if (!answer.ok) throw new Error(`hub answered ${answer.status}`);
@@ -755,6 +830,38 @@ export async function syncWithHub(
   }
 }
 
+/**
+ * Asks the hub what a changed order should cost now (hub-promo-check.ts). Someone waits on the screen for the save, so
+ * it is given 4 seconds. Null when the link is off, the hub does not answer, or it is an older hub.
+ */
+export async function askHubCheck(ask: HubCheckAsk, send = fetch): Promise<HubCheckAnswer | null> {
+  if (!linkTo) return null;
+  const res = await send(`${linkTo.hubUrl.replace(/\/+$/, "")}/api/samstore`, {
+    method: "POST",
+    headers: { "x-hub-secret": linkTo.secret, "content-type": "application/json", "x-samstore-link": String(HUB_LINK_VERSION) },
+    body: JSON.stringify({ check: ask }),
+    signal: AbortSignal.timeout(4_000),
+  });
+  if (!res.ok) return null;
+  return readHubCheck(((await res.json()) as { check?: unknown }).check);
+}
+
+/** The hub's answer to a check, or null when it is not one (an older hub, or an order it does not know). */
+export function readHubCheck(v: unknown): HubCheckAnswer | null {
+  const c = v as { level?: unknown; items?: unknown; discounts?: unknown; why?: unknown } | null;
+  if (!c || typeof c !== "object" || !Array.isArray(c.items) || !Array.isArray(c.discounts)) return null;
+  const items = (c.items as Record<string, unknown>[]).map((i) => ({ sku: String(i?.sku ?? ""), name: String(i?.name ?? ""), unitPriceMinor: i?.unitPriceMinor as number }));
+  if (items.some((i) => !Number.isSafeInteger(i.unitPriceMinor) || i.unitPriceMinor <= 0 || i.unitPriceMinor > 100_000_000)) return null;
+  return {
+    level: typeof c.level === "string" ? c.level.slice(0, 40) : "",
+    items,
+    discounts: readDiscountParts(c.discounts).map((d) => ({ ...d, name: d.name.slice(0, 80) })),
+    why: (Array.isArray(c.why) ? c.why : []).filter((w): w is string => typeof w === "string" && !!w.trim()).map((w) => w.trim().slice(0, 200)),
+  };
+}
+
+/** Where the hub is, once the link is on: for a question outside the beat. */
+let linkTo: { hubUrl: string; secret: string } | null = null;
 let runBeat: ((full: boolean) => Promise<void>) | null = null;
 
 /**
@@ -763,6 +870,7 @@ let runBeat: ((full: boolean) => Promise<void>) | null = null;
  */
 export function startHubSync(hub: HubOrderService, hubUrl: string, secret: string, everyMs: number): void {
   link.on = true;
+  linkTo = { hubUrl, secret };
   const fullEvery = Math.max(1, Math.round(60_000 / everyMs));
   let n = 0;
   let running: Promise<void> | null = null;

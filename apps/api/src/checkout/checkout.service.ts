@@ -16,6 +16,7 @@ import { formatOrderNumber } from "../domain/order-number.js";
 import { InsufficientStockError } from "../domain/movements.js";
 import { statutoryDiscountMinor, validateStatutoryClaim, normalizeStatutoryId } from "../domain/statutory-discount.js";
 import { signClaimToken } from "../domain/claim-token.js";
+import { fitDiscountParts, type DiscountPart } from "../domain/order-discounts.js";
 import type {
   CartRepository,
   CatalogRepository,
@@ -87,6 +88,10 @@ export interface TrustedOrderExtras {
   sourcePage?: string | null;
   externalRef?: string | null;
   discountMinor?: number;
+  /** What that discount is made of, by name. Left out: it is kept as a plain "Discount". */
+  discounts?: DiscountPart[];
+  /** Items given free with the order (₱0): each is its own line, and comes off the stock with the rest. */
+  gifts?: { productId: string; productName: string; sku: string; quantity: number; note: string; kilo: boolean }[];
   deliveryFeeMinor?: number;
   /** The location that sells it: its stock is held first (the hub link names it, e.g. S2). */
   sellingLocationId?: string | null;
@@ -344,6 +349,7 @@ export class CheckoutService {
 
     // 6b. Voucher (optional, P3a v2): validate against the order context, then apply.
     let discountMinor = 0;
+    const parts: DiscountPart[] = [];
     let voucherId: string | null = null;
     let voucherStackable = true;
     if (request.voucherCode && this.voucher) {
@@ -358,6 +364,7 @@ export class CheckoutService {
         return { ok: false, error: { type: "conflict", message: voucherResult.message } };
       }
       discountMinor = Math.min(voucherResult.discountMinor, totals.totalMinor);
+      parts.push({ kind: "voucher", name: `Voucher ${request.voucherCode.toUpperCase()}`, amountMinor: discountMinor });
       voucherId = voucherResult.voucherId;
       voucherStackable = voucherResult.stackable;
     }
@@ -379,6 +386,7 @@ export class CheckoutService {
       }
       loyaltyPoints = request.loyaltyPoints;
       discountMinor += redeemResult.discountMinor;
+      parts.push({ kind: "points", name: "Loyalty points", amountMinor: redeemResult.discountMinor });
     }
 
     // 6c-2. P3b statutory 20% discount (Senior Citizen / PWD): applies to the SUBTOTAL
@@ -403,6 +411,7 @@ export class CheckoutService {
       const cap = Math.max(0, totals.subtotalMinor - discountMinor);
       const applied = Math.min(claim, cap);
       discountMinor += applied;
+      parts.push({ kind: request.statutoryType, name: request.statutoryType === "senior" ? "Senior Citizen discount" : "PWD discount", amountMinor: applied });
       statutory = {
         type: request.statutoryType,
         id: normalizeStatutoryId(request.statutoryId!),
@@ -411,7 +420,9 @@ export class CheckoutService {
     }
     // 6c2. A trusted caller's agreed discount comes off last, never below zero.
     if (trusted?.discountMinor) {
-      discountMinor += Math.min(trusted.discountMinor, totals.totalMinor - discountMinor);
+      const applied = Math.min(trusted.discountMinor, totals.totalMinor - discountMinor);
+      discountMinor += applied;
+      parts.push(...fitDiscountParts(trusted.discounts ?? [], applied));
     }
     const finalTotal = totals.totalMinor - discountMinor;
 
@@ -435,7 +446,7 @@ export class CheckoutService {
     const orderNumber = formatOrderNumber(store.slug, seq, { prefix: await orderPrefixAt(prisma, store.id, trusted?.sellingLocationId, store.orderNumberPrefix) });
 
     // 8. Immutable line items (names/SKUs snapshot at purchase time)
-    const items = revalidated.lines.map((line) => {
+    const items: OrderRecord["items"] = revalidated.lines.map((line) => {
       const product = freshProducts.find((p) => p.id === line.productId);
       const variant = line.variantId ? freshVariants.find((v) => v.id === line.variantId) : null;
       const unit = line.unitPriceMinor;
@@ -453,6 +464,13 @@ export class CheckoutService {
         lineTotalMinor: (unit + addonsTotal) * line.quantity,
       };
     });
+    for (const g of trusted?.gifts ?? []) {
+      items.push({
+        productId: g.productId, productName: g.productName, sku: g.sku, variantId: null, variantName: null, addons: [],
+        unitPriceMinor: 0, quantity: g.quantity, lineTotalMinor: 0, giftNote: g.note,
+        ...(g.kilo ? { soldBy: "KILO", grams: g.quantity } : {}),
+      });
+    }
 
     // 9. Persist order with immutable snapshot + claim token (persisted so an
     //    idempotent retry after a lost response can return the SAME token).
@@ -477,6 +495,7 @@ export class CheckoutService {
       subtotalMinor: totals.subtotalMinor,
       deliveryFeeMinor: totals.deliveryFeeMinor,
       discountMinor: discountMinor, // voucher discount (0 when none)
+      discountParts: fitDiscountParts(parts, discountMinor),
       totalMinor: finalTotal,
       // M4: VAT frozen with the sale — the discount already came off the VATable base, and the
       // delivery fee is excluded from it (decision 2).

@@ -23,7 +23,9 @@ type Tab = "stock" | "sales" | "records" | "compare" | "day" | "buffer";
 interface StockRow { productId: string; name: string; loose: boolean; unit: string; onHand: number; reserved: number; available: number; daysLeft?: number | null; flag: "ZERO" | "LOW" | "OK"; unitPriceMinor: number; valueMinor: number; costValueMinor?: number }
 interface StockData { location: { id: string; name: string }; rows: StockRow[]; totals: { items: number; low: number; empty: number; valueMinor: number; costValueMinor?: number } }
 interface SalesTotals { count: number; totalMinor: number; cashMinor: number; gcashMinor: number; creditMinor: number; otherMinor: number; takenBack?: { count: number; totalMinor: number }; costMinor?: number; grossProfitMinor?: number; profitShareMinor?: number }
-interface SalesData { location: { id: string; name: string }; from: string; to: string; sales: SalesTotals; cashInMinor: number; creditGivenMinor: number; creditCollectedMinor: number; items: { name: string; unit: string; quantity: number; salesMinor: number; profitMinor?: number }[]; days: { date: string; count: number; totalMinor: number }[] }
+/** A promo or discount in these dates; `free` = an item given for free, so many of it (grams when loose). */
+interface PromoRow { name: string; sales: number; amountMinor: number; free?: { quantity: number; loose: boolean } }
+interface SalesData { promos?: PromoRow[]; location: { id: string; name: string }; from: string; to: string; sales: SalesTotals; cashInMinor: number; creditGivenMinor: number; creditCollectedMinor: number; items: { name: string; unit: string; quantity: number; salesMinor: number; profitMinor?: number }[]; days: { date: string; count: number; totalMinor: number }[] }
 interface CompareData { from: string; to: string; stores: { location: { id: string; name: string; type: string }; sales: SalesTotals; cashInMinor: number; creditGivenMinor: number; creditCollectedMinor: number; stock: { items: number; low: number; empty: number; valueMinor: number }; owesMinor: number; expensesMinor?: number; netProfitMinor?: number }[]; business?: { expensesMinor: number }; total: { expensesMinor?: number; netProfitMinor?: number; salesMinor: number; count: number; grossProfitMinor: number; creditGivenMinor: number; stockValueMinor: number; owesMinor: number } }
 interface BufferData { buffer: { id: string; name: string } | null; owed: { productId: string; name: string; unit: string; quantity: number; valueMinor: number; oldestAt: string | null }[]; surplus: { productId: string; name: string; unit: string; quantity: number }[]; totals: { owedMinor: number; owedItems: number }; entries: { at: string; productName: string; unit: string; quantity: number; orderNumber: string | null; store: string | null; by: string | null; what: string }[] }
 interface RecordRow { at: string; kind: "SALE" | "STOCK" | "MONEY"; title: string; detail: string; store: string | null; docNumber: string | null; amountMinor: number | null; qtyText: string | null; balanceText: string | null; by: string | null }
@@ -52,6 +54,7 @@ function groupDays(days: { date: string; count: number; totalMinor: number }[], 
   return [...out.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([, v]) => v);
 }
 
+const promoGiven = (p: PromoRow) => (p.free ? `${p.free.loose ? kg(p.free.quantity) : p.free.quantity} free` : peso(p.amountMinor));
 const qtyText = (r: StockRow) => (r.loose ? kg(r.onHand) : `${r.onHand.toLocaleString("en-PH")} pcs`);
 const flagBadge = (f: StockRow["flag"]) => (f === "ZERO" ? <span className="badge text-bg-danger">Out</span> : f === "LOW" ? <span className="badge text-bg-warning">Low</span> : null);
 
@@ -162,7 +165,8 @@ export default function StoreReportPanel({ role, onNavigate }: { role?: string; 
       storeName: sales.location.name, title: "SALES", when: sales.from === sales.to ? sales.from : `${sales.from} to ${sales.to}`, a4,
       lines: [{ label: "Sales", value: String(sales.sales.count) }, ...(sales.sales.takenBack?.count ? [{ label: "Taken back", value: `${sales.sales.takenBack.count} (${peso(sales.sales.takenBack.totalMinor)})` }] : [])],
       rows: rankedItems(sales.items, sortBy).map((i) => ({ name: i.name, qty: i.unit === "kg" ? `${i.quantity} kg` : String(i.quantity), note: peso(i.salesMinor) })),
-      totals: [{ label: "Cash", value: peso(sales.sales.cashMinor) }, { label: "GCash", value: peso(sales.sales.gcashMinor) }, { label: "Credit", value: peso(sales.sales.creditMinor) }, { label: "Maya/bank/other", value: peso(sales.sales.otherMinor) }, { label: "Total", value: peso(sales.sales.totalMinor) }],
+      totals: [{ label: "Cash", value: peso(sales.sales.cashMinor) }, { label: "GCash", value: peso(sales.sales.gcashMinor) }, { label: "Credit", value: peso(sales.sales.creditMinor) }, { label: "Maya/bank/other", value: peso(sales.sales.otherMinor) }, { label: "Total", value: peso(sales.sales.totalMinor) },
+        ...(sales.promos ?? []).map((p) => ({ label: `${p.name} (${p.sales})`, value: promoGiven(p) }))],
     });
   };
   const printDay = () => {
@@ -272,6 +276,11 @@ export default function StoreReportPanel({ role, onNavigate }: { role?: string; 
             <table className="table table-sm"><thead><tr><th>#</th><th>Item</th><th className="text-end">Sold</th><th className="text-end">Amount</th>{owner && <th className="text-end">Profit</th>}</tr></thead>
               <tbody>{rankedItems(sales.items, sortBy).map((i, n) => <tr key={i.name}><td className="text-muted">{n + 1}</td><td>{i.name}</td><td className="text-end">{i.unit === "kg" ? `${i.quantity.toLocaleString("en-PH", { maximumFractionDigits: 3 })} kg` : i.quantity}</td><td className="text-end">{peso(i.salesMinor)}</td>{owner && <td className="text-end">{i.profitMinor !== undefined ? peso(i.profitMinor) : ""}</td>}</tr>)}</tbody></table>
           )}
+          {(sales.promos?.length ?? 0) > 0 && (<>
+            <h6 className="mb-1">Promos and discounts</h6>
+            <p className="small text-muted mb-1">Already taken off the sales above.</p>
+            <table className="table table-sm"><thead><tr><th>Name</th><th className="text-end">Sales</th><th className="text-end">Given</th></tr></thead>
+              <tbody>{sales.promos!.map((p) => <tr key={`${p.name}${p.free ? " free" : ""}`}><td>{p.name}</td><td className="text-end">{p.sales}</td><td className="text-end text-nowrap">{promoGiven(p)}</td></tr>)}</tbody></table></>)}
           {sales.days.length > 1 && (<>
             <div className="d-flex align-items-center gap-2 mb-1"><h6 className="mb-0 me-auto">Sales by</h6>
               <div className="btn-group btn-group-sm" role="group" aria-label="Group by">

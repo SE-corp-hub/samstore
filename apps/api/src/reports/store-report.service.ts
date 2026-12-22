@@ -8,7 +8,7 @@ import { profitShareByLocation } from "../payable/charges.js";
 import { dayRange, manilaDate, ReportError, stockFlag } from "../domain/reports.js";
 import { isLooseP } from "../domain/counting.js";
 import { SOLD_STATES } from "../domain/order-state.js";
-import { bookLines, bookTotals, mainLocationId, ordersOfStore, paymentsOfStore, salesBook } from "./sales-book.js";
+import { bookLines, bookPromos, bookTotals, mainLocationId, ordersOfStore, paymentsOfStore, salesBook } from "./sales-book.js";
 import { locationRefusal, seesAllStores, seesProfitAt, type Actor } from "../people/people.service.js";
 
 export type StoreReportResult<T> = { ok: true; value: T } | { ok: false; error: ApiError };
@@ -152,6 +152,8 @@ export class StoreReportService {
     const perKilo = { grams: kilos.reduce((a, v) => a + v.quantity, 0), salesMinor: kilos.reduce((a, v) => a + v.salesMinor, 0), ...(owner ? { profitMinor: kilos.reduce((a, v) => a + v.salesMinor - v.costMinor, 0) } : {}) };
     return {
       perKilo,
+      /** Pesos off by promo and discount name, and items given free. */
+      promos: bookPromos(book.entries),
       sales: { count: t.count, totalMinor: t.totalMinor, cashMinor: t.cashMinor, gcashMinor: t.gcashMinor, creditMinor: t.creditMinor, otherMinor: t.otherMinor, takenBack: t.takenBack, ...(owner ? { costMinor: t.costMinor, profitShareMinor: share, grossProfitMinor: t.totalMinor - t.costMinor + share } : {}) },
       cashInMinor: payments.filter((p) => p.method === "cash").reduce((s, p) => s + p.amountMinor, 0),
       creditGivenMinor: credits.reduce((s, c) => s + c.amountMinor, 0),

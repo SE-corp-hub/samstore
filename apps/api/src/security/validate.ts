@@ -9,6 +9,8 @@
 // silently dropped is how client-controlled fields sneak in); business rules stay
 // in the domain services.
 
+import { HUB_DISCOUNT_KINDS } from "../domain/order-discounts.js";
+
 export interface StringRule {
   kind: "string";
   required?: boolean;
@@ -280,6 +282,31 @@ export const HUB_ORDER_DTO: ObjectRule = {
     priceReason: { kind: "string", max: 120 },
     priceBy: { kind: "string", max: 60 },
     priceLevel: { kind: "string", values: ["Wholesale", "Wholesale discount", "Special"] },
+    discounts: {
+      kind: "array",
+      max: 10,
+      item: {
+        kind: "object",
+        fields: {
+          kind: { kind: "string", required: true, values: HUB_DISCOUNT_KINDS },
+          name: { kind: "string", required: true, min: 1, max: 80 },
+          amountMinor: { kind: "int", required: true, min: 1, max: 100_000_000 },
+        },
+      },
+    },
+    freeItems: {
+      kind: "array",
+      max: 5,
+      item: {
+        kind: "object",
+        fields: {
+          sku: { kind: "string", required: true, min: 1, max: 64 },
+          name: { kind: "string", required: true, min: 1, max: 200 },
+          quantity: { kind: "int", required: true, min: 1, max: 99 },
+          why: { kind: "string", required: true, min: 1, max: 60 },
+        },
+      },
+    },
   },
 };
 

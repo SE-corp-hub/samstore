@@ -7,7 +7,9 @@ import { claimSecret, jwtSecret } from "./security/secrets.js";
 import { CHECKOUT_SERVICE, CheckoutService } from "./checkout/checkout.service.js";
 import { CheckoutController } from "./checkout/checkout.controller.js";
 import { HubOrdersController } from "./integrations/hub-orders.controller.js";
-import { HUB_ORDER_SERVICE, HubOrderService } from "./integrations/hub-orders.service.js";
+import { askHubCheck, HUB_ORDER_SERVICE, HubOrderService } from "./integrations/hub-orders.service.js";
+import { checkPromos } from "./integrations/hub-promo-check.js";
+import { discountPartsOf } from "./domain/order-discounts.js";
 import { hubBuys } from "./integrations/hub-buys.js";
 import { hubExtras, hubOrderCost, hubShelves } from "./integrations/hub-extras.js";
 import { hubTapApplier } from "./integrations/hub-taps.js";
@@ -279,10 +281,13 @@ const CLAIM_SECRET = claimSecret(); // M11: no committed fallback (see security/
               totalMinor: o.totalMinor,
               deliveryFeeMinor: o.deliveryFeeMinor,
               discountMinor: o.discountMinor,
+              // Only an order that has them by name: an older one tells the hub just the total.
+              ...(o.discountParts ? { discounts: discountPartsOf(o) } : {}),
               paymentStatus: o.paymentStatus,
               reason: o.statusHistory[0]?.reason ?? null,
               costMinor: hubOrderCost(o.items),
-              items: o.items.map((i) => ({ name: i.productName, sku: i.sku, quantity: i.quantity, unitPriceMinor: i.unitPriceMinor })),
+              // A free item is not something the customer pays for: the hub has it from the start.
+              items: o.items.filter((i) => !i.giftNote).map((i) => ({ name: i.productName, sku: i.sku, quantity: i.quantity, unitPriceMinor: i.unitPriceMinor })),
               ...(shelves.has(o.id) ? { shelves: shelves.get(o.id) } : {}),
             }));
           },
@@ -332,7 +337,7 @@ const CLAIM_SECRET = claimSecret(); // M11: no committed fallback (see security/
           hubTruckApplier(prisma),
           // Customers, changed prices, price changes from the hub and selling days (integrations/hub-extras.ts).
           // … and what each customer bought here, for the hub's customer cards (integrations/hub-buys.ts).
-          { ...hubExtras(prisma, (storeId, orderId, items, actorId, role) => new OrderAdminService().replaceOrderItems(storeId, orderId, items, actorId, role)), buys: hubBuys(prisma) },
+          { ...hubExtras(prisma, (storeId, orderId, items, actorId, role) => new OrderAdminService().replaceOrderItems(storeId, orderId, items, actorId, role), (storeId, orderId) => checkPromos(prisma, askHubCheck, storeId, orderId)), buys: hubBuys(prisma) },
         ),
     },
   ],

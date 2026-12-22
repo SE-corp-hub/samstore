@@ -10,6 +10,8 @@ import { API_URL } from "../../config";
 import { adminHeaders, type AdminOrder, getAdminRole, getHomeLocation, isStoreLogin, roleCan } from "../../lib/admin";
 import ReceiptModal from "./ReceiptModal";
 import OrderEditor from "./OrderEditor";
+import PromoCheckCard from "./PromoCheckCard";
+import { discountRows } from "../../lib/order-discounts";
 import { isKiloLine, lineText } from "../../lib/order-lines";
 import Steps from "./Steps";
 import { markOwnOrderChange, onOrderChanges, OPEN_ORDER_EVENT, OPEN_ORDER_KEY } from "../../lib/order-pulse";
@@ -53,6 +55,9 @@ const TABS: { id: string; label: string; status?: string[]; hint: string }[] = [
   { id: "completed", label: "Completed", status: ["COMPLETED"], hint: "Paid and done. Reprint receipts here." },
   { id: "void", label: "Void", status: ["CANCELLED", "FAILED_DELIVERY"], hint: "Cancelled orders and failed deliveries. A failed delivery can be sent again." },
 ];
+
+/** The steps where an order's items can still be changed (the server's own list: order-admin.service.ts). */
+const CHANGEABLE = new Set(["RECEIVED", "CONFIRMED", "ON_HOLD", "PREPARING", "READY"]);
 
 /** One thing a user can do with an order. "main" is the next step (one per order, shown on its row). */
 interface OrderAction { key: string; label: string; icon: string; tone: "main" | "plain" | "danger"; run: () => void }
@@ -114,7 +119,7 @@ export default function OrdersPanel({ onAgentOrders }: { /** Opens Agent orders 
   const [confirmAction, setConfirmAction] = useState<{ orderId: string; kind: "void" | "refund" | "voidHold" } | null>(null);
   const [orderDetail, setOrderDetail] = useState<AdminOrder | null>(null);
   const [detailSignature, setDetailSignature] = useState<string | null>(null);
-  const [detailItems, setDetailItems] = useState<{ productName: string; quantity: number; soldBy?: string | null; lineTotalMinor: number; unitPriceMinor?: number; priceOverridden?: boolean; priceOverrideReason?: string | null }[] | null>(null);
+  const [detailItems, setDetailItems] = useState<{ productName: string; quantity: number; soldBy?: string | null; giftNote?: string | null; lineTotalMinor: number; unitPriceMinor?: number; priceOverridden?: boolean; priceOverrideReason?: string | null }[] | null>(null);
   const [detailReceived, setDetailReceived] = useState<{ signerName: string; imagePng: string; createdAt: string }[]>([]);
   const [detailHistory, setDetailHistory] = useState<{ fromStatus: string | null; toStatus: string; createdAt: string; reason?: string | null; actorType?: string }[] | null>(null);
   const [detailToken, setDetailToken] = useState<string | null>(null);
@@ -679,6 +684,8 @@ export default function OrdersPanel({ onAgentOrders }: { /** Opens Agent orders 
               {" · "}{placedAt(o.createdAt)}
             </span>
             {itemsLine(o) && <span className="d-block order-items">{itemsLine(o)}</span>}
+            {/* Under the items, not beside the total: three badges there leave no room for the name on a phone. */}
+            {o.checkDiscount && CHANGEABLE.has(o.status) && <span className="badge text-bg-warning mt-1"><i className="bi bi-tag me-1" aria-hidden="true"></i>Check discount</span>}
           </span>
           <span className="text-end flex-shrink-0">
             <span className="d-block fw-bold num">{toPesos(o.totalMinor)}</span>
@@ -737,6 +744,11 @@ export default function OrdersPanel({ onAgentOrders }: { /** Opens Agent orders 
         {o.status === "FAILED_DELIVERY" && <div className="alert alert-danger py-2 mb-2" role="status"><i className="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>Delivery failed. Send it again or cancel it.</div>}
         {o.status === "CANCELLED" && <div className="alert alert-secondary py-2 mb-2" role="status"><i className="bi bi-x-circle me-1" aria-hidden="true"></i>This order was cancelled.</div>}
 
+        {o.promoCheck && CHANGEABLE.has(o.status) && (
+          <PromoCheckCard key={o.id} orderId={o.id} orderNumber={o.orderNumber} check={o.promoCheck} offline={offline}
+            onDone={() => { markOwnOrderChange(o.id); void load(); loadDetail(o); }} />
+        )}
+
         {/* Next step first, then the other things you can do, then the risky ones apart at the bottom. */}
         {main.map((x) => (
           <button key={x.key} type="button" className="btn btn-success btn-lg w-100 mb-2" disabled={busy(o)} onClick={x.run}>
@@ -785,19 +797,20 @@ export default function OrdersPanel({ onAgentOrders }: { /** Opens Agent orders 
                   {/* How many and the price each sit under the name, so the amount never runs off a narrow phone. */}
                   <td>
                     {i.productName}
-                    <span className="d-block">{isKiloLine(i) ? `${kg(i.quantity)} × ` : `${i.quantity} × `}{typeof i.unitPriceMinor === "number" ? <span className="num">{toPesos(i.unitPriceMinor)}{isKiloLine(i) ? "/kg" : ""}</span> : null}</span>
+                    {i.giftNote ? <span className="d-block">{isKiloLine(i) ? kg(i.quantity) : `${i.quantity} ×`} <span className="badge text-bg-success ms-1">Free</span><span className="d-block small text-muted">{i.giftNote}. Comes off the stock.</span></span>
+                    : <span className="d-block">{isKiloLine(i) ? `${kg(i.quantity)} × ` : `${i.quantity} × `}{typeof i.unitPriceMinor === "number" ? <span className="num">{toPesos(i.unitPriceMinor)}{isKiloLine(i) ? "/kg" : ""}</span> : null}</span>}
                     {i.priceOverridden && (pagePriceLevel(i.priceOverrideReason)
                       ? <span className="d-block small text-muted"><i className="bi bi-tag me-1" aria-hidden="true"></i>{pagePriceLevel(i.priceOverrideReason)}</span>
                       : <span className="d-block small price-changed"><i className="bi bi-pencil-square me-1" aria-hidden="true"></i>Price changed{i.priceOverrideReason ? `: ${i.priceOverrideReason}` : ""}</span>)}
                   </td>
-                  <td className="text-end text-nowrap num">{toPesos(i.lineTotalMinor)}</td>
+                  <td className="text-end text-nowrap num">{i.giftNote ? "Free" : toPesos(i.lineTotalMinor)}</td>
                 </tr>
               ))}
             </tbody>
             {typeof o.subtotalMinor === "number" && (
               <tfoot>
                 {o.deliveryFeeMinor ? <tr><td>Delivery fee</td><td className="text-end num">{toPesos(o.deliveryFeeMinor)}</td></tr> : null}
-                {o.discountMinor ? <tr><td>Discount</td><td className="text-end num">−{toPesos(o.discountMinor)}</td></tr> : null}
+                {discountRows(o).map((d) => <tr key={`${d.kind}${d.name}`}><td><i className="bi bi-tag me-1 text-muted" aria-hidden="true"></i>{d.name}</td><td className="text-end text-nowrap num">−{toPesos(d.amountMinor)}</td></tr>)}
                 <tr className="fw-bold"><td>Total</td><td className="text-end text-nowrap num">{toPesos(o.totalMinor)}</td></tr>
               </tfoot>
             )}
@@ -814,7 +827,7 @@ export default function OrdersPanel({ onAgentOrders }: { /** Opens Agent orders 
               {detailHistory.map((h, i) => (
                 <li key={i} className="d-flex justify-content-between align-items-start gap-2 py-1 border-bottom">
                   <span>{STATUS_LABEL[h.toStatus] ?? h.toStatus}{h.reason && <span className="text-muted"> — {h.reason}</span>}</span>
-                  <span className="text-muted text-nowrap">{placedAt(h.createdAt)}</span>
+                  <span className="text-muted text-nowrap flex-shrink-0">{placedAt(h.createdAt)}</span>
                 </li>
               ))}
             </ul>
@@ -1129,11 +1142,11 @@ export default function OrdersPanel({ onAgentOrders }: { /** Opens Agent orders 
           orderNumber={editing.orderNumber}
           customerName={editing.customerName}
           onClose={() => setEditing(null)}
-          onSaved={(totalMinor) => {
+          onSaved={(totalMinor, checkDiscount) => {
             markOwnOrderChange(editing.id);
             const changedId = editing.id;
             setEditing(null);
-            toast(`${editing.orderNumber} updated · ${toPesos(totalMinor)}`);
+            toast(checkDiscount ? `${editing.orderNumber} saved. Check its discount.` : `${editing.orderNumber} updated · ${toPesos(totalMinor)}`);
             void load();
             const open = orderDetail?.id === changedId ? orderDetail : null;
             if (open) loadDetail(open);

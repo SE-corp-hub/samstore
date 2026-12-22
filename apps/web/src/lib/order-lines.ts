@@ -10,5 +10,5 @@ export const isKiloLine = (l: QtyLine) => l.soldBy === "KILO" || l.soldBy === "P
 /** "2×" for sacks and pieces, "1.785 kg" for kilo rice. */
 export const qtyText = (l: QtyLine) => (isKiloLine(l) ? kg(l.quantity) : `${l.quantity}×`);
 
-/** "2× Alsa 25kg" or "1.785 kg Sinandomeng per kilo". */
-export const lineText = (l: QtyLine & { productName: string }) => `${qtyText(l)} ${l.productName}`;
+/** "2× Alsa 25kg", "1.785 kg Sinandomeng per kilo" or "1× Samrice 1kg (free)". */
+export const lineText = (l: QtyLine & { productName: string; giftNote?: string | null }) => `${qtyText(l)} ${l.productName}${l.giftNote ? " (free)" : ""}`;
