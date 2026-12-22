@@ -2,8 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CheckoutService } from "../checkout/checkout.service.js";
-import { HUB_LINK_VERSION, HUB_PRICE_LEVELS, HubOrderService, askHubCheck, hubLinkStatus, hubPromosToday, hubSecretOk, readHubCheck, startHubSync, syncWithHub, underLowest, type HubItemAbout, type HubOrderRequest, type PlacedInfo } from "./hub-orders.service.js";
+import { HUB_LINK_VERSION, HUB_PRICE_LEVELS, HubOrderService, askHubCard, askHubCheck, hubLinkStatus, hubPromosToday, hubSecretOk, readHubCheck, startHubSync, syncWithHub, underLowest, type HubItemAbout, type HubOrderRequest, type PlacedInfo } from "./hub-orders.service.js";
 import type { HubCheckAsk } from "./hub-promo-check.js";
+import { type HubCardAnswer, type HubCardAsk, type HubRewardNews, readHubCard } from "./hub-suki.js";
 import { checkDto, HUB_ORDER_DTO } from "../security/validate.js";
 import {
   InMemoryStoreRepository,
@@ -481,7 +482,7 @@ test("every call says what this Sam Store understands, so a newer hub sends an o
     return Response.json(init.method === "POST" ? { ok: true } : { stores: ["sam-store"], orders: [] });
   }) as unknown as typeof fetch;
   await syncWithHub(svc, "https://hub.example", "h".repeat(40), hub);
-  assert.deepEqual(seen, ["6", "6"]);
+  assert.deepEqual(seen, ["7", "7"]);
 });
 
 /** A service with the database parts of the link (integrations/hub-extras.ts) replaced by what the test gives. */
@@ -656,6 +657,7 @@ const SAMPLES = JSON.parse(readFileSync(new URL("../../../../docs/hub-link/sampl
   check: { ask: HubCheckAsk; answer: unknown };
   prices: { mark: string; lists: unknown[] };
   specials: unknown[];
+  suki: Record<"card" | "none" | "use" | "refused", { ask: HubCardAsk; answer: HubCardAnswer }> & { rewardsAsked: string[]; rewards: HubRewardNews[] };
 };
 
 /** The store of the sample messages: two items for sale, one by the kilo, one hidden at S3, one still for review. */
@@ -827,6 +829,22 @@ test("the price list for the counter: its mark goes back to the hub, and it is a
   assert.deepEqual(kept.filter((k) => (k as unknown[][])[0]!.length === 3), [[["sam-store", "S3", 3]]], "saved once");
 });
 
+test("the sample messages: the hub hears what became of each suki reward, on a full beat only", async () => {
+  const asked: unknown[] = [];
+  const { svc } = withExtras({ rewards: async (keys, stores) => { asked.push([keys, stores]); return SAMPLES.suki.rewards; } });
+  const sent: { rewards?: unknown }[] = [];
+  const hub = (async (_url: string, init: RequestInit = {}) => {
+    if (init.method !== "POST") return Response.json({ stores: ["sam-store"], orders: [], rewardsAsked: [...SAMPLES.suki.rewardsAsked, 5, ""] });
+    sent.push(JSON.parse(String(init.body)));
+    return Response.json({ ok: true });
+  }) as unknown as typeof fetch;
+  await syncWithHub(svc, "https://hub.example", "h".repeat(40), hub, { full: false });
+  assert.deepEqual([asked, sent], [[], []]);
+  await syncWithHub(svc, "https://hub.example", "h".repeat(40), hub);
+  assert.deepEqual(asked, [[SAMPLES.suki.rewardsAsked, ["sam-store"]]]);
+  assert.deepEqual(sent.map((b) => b.rewards), [SAMPLES.suki.rewards]);
+});
+
 test("the sample messages: a changed order is asked about, and only a real answer is taken", async () => {
   const sent: unknown[] = [];
   let answer: unknown = { check: SAMPLES.check.answer };
@@ -850,4 +868,26 @@ test("the sample messages: a changed order is asked about, and only a real answe
   }
   assert.equal(readHubCheck({ error: "The hub has no open order with this number." }), null);
   assert.equal(readHubCheck({ level: "Retail", items: [{ sku: "DINO-25", name: "x", unitPriceMinor: 0 }], discounts: [], why: [] }), null, "no price of nothing");
+});
+
+test("the sample messages: a suki card is asked for, and only a real answer is taken", async () => {
+  for (const { answer } of [SAMPLES.suki.card, SAMPLES.suki.none, SAMPLES.suki.use, SAMPLES.suki.refused]) assert.deepEqual(readHubCard(answer), answer);
+  const { card } = SAMPLES.suki.use.answer as { card: object };
+  for (const bad of [null, {}, { ok: true }, { card: 5 }, { card: { ...card, offMinor: -1 } }, { card: { ...card, every: 0 } }, { card: { ...card, have: "7" } }]) assert.equal(readHubCard(bad), null);
+  const { svc } = sampleStore();
+  const quiet = globalThis.fetch;
+  const sent: unknown[] = [];
+  globalThis.fetch = (async (_url: string, init: RequestInit = {}) => {
+    if (init.method === "POST") sent.push(JSON.parse(String(init.body)));
+    return Response.json(init.method === "POST" ? SAMPLES.suki.card.answer : { stores: [], orders: [] });
+  }) as unknown as typeof fetch;
+  try {
+    startHubSync(svc, "https://hub.example/", "h".repeat(40), 3_600_000);
+    assert.deepEqual(await askHubCard(SAMPLES.suki.card.ask), SAMPLES.suki.card.answer);
+    assert.deepEqual(sent, [{ card: SAMPLES.suki.card.ask }]);
+    globalThis.fetch = (async () => Response.json({ message: "No" }, { status: 500 })) as unknown as typeof fetch;
+    assert.equal(await askHubCard(SAMPLES.suki.card.ask), null);
+  } finally {
+    globalThis.fetch = quiet;
+  }
 });

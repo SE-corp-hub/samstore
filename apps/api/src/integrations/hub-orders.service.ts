@@ -15,10 +15,11 @@ import { type HubListIn, type HubSpecialsIn, readHubLists, readHubSpecials } fro
 import type { HubTap, HubTapApplier } from "./hub-taps.js";
 import { readTruckMove, type HubTruckApplier, type HubTruckMove } from "./hub-truck.js";
 import type { HubCheckAnswer, HubCheckAsk } from "./hub-promo-check.js";
+import { type AskHubCard, type HubRewardNews, readHubCard } from "./hub-suki.js";
 import { type DiscountPart, readDiscountParts } from "../domain/order-discounts.js";
 
 /** What this Sam Store understands of the hub link; sent on every call (see syncWithHub). */
-export const HUB_LINK_VERSION = 6;
+export const HUB_LINK_VERSION = 7;
 
 export const HUB_CHANNELS = ["messenger", "order_form", "comment", "live", "agent", "counter"] as const;
 
@@ -178,6 +179,8 @@ export interface HubExtras {
   /** The hub's price list for the counter, and who gets its Special price (integrations/hub-prices.ts). */
   lists: (lists: HubListIn[]) => Promise<void>;
   specials: (stores: HubSpecialsIn[]) => Promise<void>;
+  /** What became of the sales that took a suki reward, by the sale's key, in the linked stores (integrations/hub-suki.ts). */
+  rewards: (keys: string[], stores: string[]) => Promise<HubRewardNews[]>;
 }
 const NO_EXTRAS: HubExtras = {
   kiloIds: async () => new Set(),
@@ -189,6 +192,7 @@ const NO_EXTRAS: HubExtras = {
   buys: async () => [],
   lists: async () => {},
   specials: async () => {},
+  rewards: async () => [],
 };
 
 /** Where a hub order stands in Sam Store now: the hub follows it, since orders are changed here, not there. */
@@ -308,6 +312,11 @@ export class HubOrderService {
   /** Keeps who is a Reseller or a Suki in the hub. */
   async specials(stores: HubSpecialsIn[]): Promise<void> {
     await this.extras.specials(stores);
+  }
+
+  /** What became of the sales that took a suki reward, by key: only orders of these stores are looked at. */
+  async rewards(keys: string[], storeSlugs: string[]): Promise<HubRewardNews[]> {
+    return this.extras.rewards(keys, storeSlugs);
   }
 
   /** The store's last selling days (sales, cost, expenses, profit), for the hub's owner. */
@@ -675,7 +684,8 @@ export async function syncWithHub(
   // would refuse (the order check turns away keys it does not know). 2 = customer reference, price reason,
   // price changes from the hub, selling days. 4 = the price level's name on an order. 5 = each discount by name, free
   // items, and today's promos (asked for on a full beat, every five minutes). 6 = the price list for the counter
-  // (asked for on every full beat, sent only when it changed), and with the promos who gets the Special price.
+  // (asked for on every full beat, sent only when it changed), and with the promos who gets the Special price. 7 = the
+  // suki card at the counter (askHubCard), and what became of the sales that took its reward.
   const headers = { "x-hub-secret": secret, "content-type": "application/json", "x-samstore-link": String(HUB_LINK_VERSION) };
   link.lastTryAt = new Date().toISOString();
   try {
@@ -858,10 +868,13 @@ export async function syncWithHub(
     if (typeof wanted === "number" && wanted > 0) {
       for (const store of stores) days.push(...(await hub.days(store, wanted)).map((d) => ({ store, ...d })));
     }
+    // Suki rewards given at a counter here: what became of each sale. On a full beat only, like everything that can wait.
+    const rewardKeys = (Array.isArray((got as { rewardsAsked?: unknown }).rewardsAsked) ? (got as { rewardsAsked: unknown[] }).rewardsAsked : []).filter((k): k is string => typeof k === "string" && !!k).slice(0, 200);
+    const rewards = rewardKeys.length ? await hub.rewards(rewardKeys, stores) : [];
     const answer = await send(door, {
       method: "POST",
       headers,
-      body: JSON.stringify({ results, products, kilos, updates: updates.slice(0, 200), ...(customers.length ? { customers } : {}), ...(buys.length ? { buys } : {}), ...(refusedTaps.length ? { taps: refusedTaps } : {}), ...(truckAnswers.length ? { truck: truckAnswers } : {}), ...(changeAnswers.length ? { changes: changeAnswers } : {}), ...(days.length ? { days } : {}) }),
+      body: JSON.stringify({ results, products, kilos, updates: updates.slice(0, 200), ...(customers.length ? { customers } : {}), ...(buys.length ? { buys } : {}), ...(rewards.length ? { rewards } : {}), ...(refusedTaps.length ? { taps: refusedTaps } : {}), ...(truckAnswers.length ? { truck: truckAnswers } : {}), ...(changeAnswers.length ? { changes: changeAnswers } : {}), ...(days.length ? { days } : {}) }),
       signal: AbortSignal.timeout(20_000),
     });
     if (!answer.ok) throw new Error(`hub answered ${answer.status}`);
@@ -878,15 +891,23 @@ export async function syncWithHub(
  * it is given 4 seconds. Null when the link is off, the hub does not answer, or it is an older hub.
  */
 export async function askHubCheck(ask: HubCheckAsk, send = fetch): Promise<HubCheckAnswer | null> {
+  const got = (await askHub({ check: ask }, send)) as { check?: unknown } | null;
+  return got && readHubCheck(got.check);
+}
+
+/** Asks the hub about a customer's suki card at the counter (hub-suki.ts). Someone waits for this answer too. */
+export const askHubCard: AskHubCard = async (ask) => readHubCard(await askHub({ card: ask }));
+
+/** One question to the hub outside the beat. Null when the link is off or the hub said no. */
+async function askHub(body: object, send = fetch): Promise<unknown> {
   if (!linkTo) return null;
   const res = await send(`${linkTo.hubUrl.replace(/\/+$/, "")}/api/samstore`, {
     method: "POST",
     headers: { "x-hub-secret": linkTo.secret, "content-type": "application/json", "x-samstore-link": String(HUB_LINK_VERSION) },
-    body: JSON.stringify({ check: ask }),
+    body: JSON.stringify(body),
     signal: AbortSignal.timeout(4_000),
   });
-  if (!res.ok) return null;
-  return readHubCheck(((await res.json()) as { check?: unknown }).check);
+  return res.ok ? await res.json() : null;
 }
 
 /** The hub's answer to a check, or null when it is not one (an older hub, or an order it does not know). */

@@ -36,7 +36,10 @@ import { applyReceipt, loadOpenOrder } from "../purchase-orders/receive.js";
 import { coverShortage, deductWithBuffer } from "../domain/buffer.js";
 import { formatOrderNumber } from "../domain/order-number.js";
 import { resolveLinePrice, PriceOverrideError } from "../domain/price-override.js";
+import { askHubCard } from "../integrations/hub-orders.service.js";
 import { hubListAt } from "../integrations/hub-prices.js";
+import { type AskHubCard, giveBack, sukiCard, sukiPart, takeReward, type SukiCard } from "../integrations/hub-suki.js";
+import { type DiscountPart, discountPartsOf } from "../domain/order-discounts.js";
 import { checkListPrices } from "./hub-list-price.js";
 import { lowestPriceRefusal } from "./lowest-price.js";
 import { taxColumnsFor } from "../domain/tax-store.js";
@@ -108,6 +111,8 @@ export interface BentaInput {
   paperSlip?: { slipNo?: unknown; occurredAt?: unknown };
   /** When the tablet made the sale; a sale that waited offline keeps its real time (at most 3 days). */
   soldAt?: unknown;
+  /** The customer's full suki card is used on this sale: the money off the customer was told. */
+  sukiOffMinor?: unknown;
 }
 
 export interface BentaSaleView {
@@ -132,9 +137,17 @@ export interface BentaSaleView {
   zeroCheck: { productId: string; name: string }[];
   /** Consignment store: items sold for less than the main store's cost (a warning, not a block). */
   belowCost: string[];
+  /** What came off the items' prices, by name (a suki reward). Empty for most sales. */
+  discounts: DiscountPart[];
 }
 
 const PAY_CODE: Record<PayMethod, string> = { cash: "cash", gcash: "gcash", maya: "maya", bank: "bank_transfer", split: "split", utang: "credit" };
+/** The suki reward asked for, in centavos; 0 = none. */
+function sukiOffOf(v: unknown): number {
+  if (v === undefined || v === null || v === 0) return 0;
+  if (!Number.isSafeInteger(v) || (v as number) < 0) throw new SellingError("Wrong suki reward");
+  return v as number;
+}
 const SPLIT_PARTS: Record<string, string> = { cash: "cash", gcash: "gcash", maya: "maya", bank: "bank_transfer" };
 
 /**
@@ -205,6 +218,9 @@ registerApprovalHandler("UTANG_OVER_LIMIT", async (tx, a) => {
 
 export class BentaService {
   private readonly sequences = new PrismaOrderSequenceRepository();
+
+  /** `askCard`: asks SE Corp Hub about a customer's suki card (a test gives its own). */
+  constructor(private readonly askCard: AskHubCard = askHubCard) {}
 
   private async run<T>(fn: () => Promise<T>): Promise<BentaResult<T>> {
     try {
@@ -335,7 +351,7 @@ export class BentaService {
       locationId: o.sellingLocationId ?? "", occurredAt: (o.occurredAt ?? o.createdAt).toISOString(), encodedLater: o.encodedLater, replayed: true,
       lines: o.items.map((i) => ({ productId: i.productId ?? "", name: i.productName, soldBy: i.soldBy, quantity: i.quantity, grams: i.grams, unitPriceMinor: i.unitPriceMinor, lineTotalMinor: i.lineTotalMinor, enteredAmountMinor: i.enteredAmountMinor, sourceLocationId: i.sourceLocationId })),
       releases: o.stockTransfers.map((t) => ({ id: t.id, docNumber: t.docNumber ?? "" })),
-      zeroCheck: [], belowCost: [],
+      zeroCheck: [], belowCost: [], discounts: discountPartsOf(o),
     };
   }
 
@@ -350,6 +366,14 @@ export class BentaService {
     if (exact) return exact.id;
     if (!optional && (await switchesAt(prisma, storeId, locationId)).requireOpenShift) throw new StepError(conflict("No cash drawer is open here — open the drawer before taking cash"));
     return null;
+  }
+
+  /** The suki card of a customer picked at this counter; null = none to show. */
+  async sukiCard(storeId: string, actor: Actor, locationId: string | undefined, storeCustomerId: string | undefined): Promise<BentaResult<{ card: SukiCard | null }>> {
+    return this.run(async () => {
+      const loc = await this.location(storeId, actor, locationId);
+      return { card: storeCustomerId ? await sukiCard(prisma, this.askCard, storeId, loc.id, storeCustomerId) : null };
+    });
   }
 
   /** `fromCount`: the sale records a count's shortages (see sellCountShorts); only the server sets it. */
@@ -450,6 +474,15 @@ export class BentaService {
       if (tooLow) throw new SellingError(tooLow);
       const subtotal = priced.reduce((s, l) => s + l.lineTotalMinor, 0);
       if (subtotal <= 0) throw new SellingError("The sale has no amount");
+      // A full suki card used on this sale. The hub is asked for it last, once nothing else can refuse the sale.
+      const sukiOff = sukiOffOf(input.sukiOffMinor);
+      if (sukiOff) {
+        if (!pcust) throw new SellingError("Choose the customer first: the suki reward is on their card");
+        if (input.paperSlip || fromCount) throw new SellingError("The suki reward is only for a sale at the counter");
+        if (sukiOff >= subtotal) throw new SellingError(`The suki reward is ${pesoText(sukiOff)}: the sale must be more than that`);
+      }
+      const discounts = sukiOff ? [sukiPart(sukiOff)] : [];
+      const total = subtotal - sukiOff;
 
       // Utang needs a customer on the list and their signature; cash/GCash take the drawer of this location.
       let storeCustomerId: string | null = null;
@@ -464,7 +497,7 @@ export class BentaService {
         if (!sc.creditApproved) throw new SellingError(`${customerName} has no credit limit yet — ask the owner to set one`);
         // A customer with no limit may always buy on credit; with a limit, at the limit they must pay first.
         const limitMinor = await credit.effectiveLimit(storeId, sc);
-        if (limitMinor !== null && !limitCheck(sc.creditBalanceMinor, subtotal, limitMinor).ok) {
+        if (limitMinor !== null && !limitCheck(sc.creditBalanceMinor, total, limitMinor).ok) {
           throw new SellingError(`${customerName} owes ${pesoText(sc.creditBalanceMinor)} of a ${pesoText(limitMinor)} credit limit. This sale would pass the limit — take a payment first, then sell on credit again.`);
         }
       }
@@ -506,14 +539,14 @@ export class BentaService {
           if (t.tenderedMinor !== undefined && (typeof t.tenderedMinor !== "number" || !Number.isInteger(t.tenderedMinor))) throw new SellingError("Enter the cash received");
           return { methodCode: code, amountMinor: t.amountMinor, ...(code === "cash" && t.tenderedMinor !== undefined ? { tenderedMinor: t.tenderedMinor } : {}), ...(t.reference ? { reference: t.reference } : {}) };
         });
-        if (tendersIn.reduce((s, t) => s + t.amountMinor, 0) !== subtotal) throw new SellingError(`The parts must add up to ${pesoText(subtotal)}`);
+        if (tendersIn.reduce((s, t) => s + t.amountMinor, 0) !== total) throw new SellingError(`The parts must add up to ${pesoText(total)}`);
       } else {
-        const tender = { methodCode: PAY_CODE[method], amountMinor: subtotal, ...(method === "cash" && input.payment?.tenderedMinor !== undefined ? { tenderedMinor: input.payment.tenderedMinor as number } : {}), ...(input.payment?.reference ? { reference: input.payment.reference } : {}) };
+        const tender = { methodCode: PAY_CODE[method], amountMinor: total, ...(method === "cash" && input.payment?.tenderedMinor !== undefined ? { tenderedMinor: input.payment.tenderedMinor as number } : {}), ...(input.payment?.reference ? { reference: input.payment.reference } : {}) };
         if (method === "cash" && tender.tenderedMinor !== undefined && !Number.isInteger(tender.tenderedMinor)) throw new SellingError("Enter the cash received");
         tendersIn = [tender];
       }
       // A sale waiting for the owner takes no money yet (the utang is posted on approval).
-      const prepared = waitOwner ? null : await prepareTenders({ storeId, orderId, targetMinor: subtotal, storeCustomerId, tenders: tendersIn, requireFullCoverage: true });
+      const prepared = waitOwner ? null : await prepareTenders({ storeId, orderId, targetMinor: total, storeCustomerId, tenders: tendersIn, requireFullCoverage: true });
       if (prepared && !prepared.ok) throw new StepError(prepared);
       const plan = prepared?.ok ? prepared.value : null;
       const outcome = { approvalId: null as string | null, smsStatus: null as string | null, belowCost: [] as string[] };
@@ -525,7 +558,7 @@ export class BentaService {
         sourceLocationId: l.sourceLocationId, priceOverridden: l.overridden, priceOverrideReason: l.overrideReason, catalogUnitPriceMinor: l.catalogUnitPriceMinor,
         unitCostMinor: shelfCosts[idx],
       }));
-      const taxCols = await taxColumnsFor(storeId, items.map((i) => ({ productId: i.productId, lineTotalMinor: i.lineTotalMinor })), { discountMinor: 0, deliveryFeeMinor: 0 });
+      const taxCols = await taxColumnsFor(storeId, items.map((i) => ({ productId: i.productId, lineTotalMinor: i.lineTotalMinor })), { discountMinor: sukiOff, deliveryFeeMinor: 0 });
       // The receipt number is taken inside the sale's transaction (below): a sale that is refused there,
       // or sent twice, gives its number back, so receipt numbers have no gaps.
       const numberPrefix = await orderPrefixAt(prisma, storeId, loc.id, store.settings?.orderNumberPrefix);
@@ -541,6 +574,11 @@ export class BentaService {
       // Not for the owner's own sale.
       const afterClose = !paper && !fromCount && at.getTime() < now.getTime() && cashAt === now && !ALL_LOCATION_ROLES.includes(actor.role as never);
       const releases: { id: string; docNumber: string }[] = [];
+      const reward = sukiOff ? { locationId: loc.id, storeCustomerId: pcust!.id, key, offMinor: sukiOff } : null;
+      if (reward) {
+        const taken = await takeReward(prisma, this.askCard, storeId, reward);
+        if (!taken.ok) throw new StepError(conflict(taken.why));
+      }
 
       try {
         await prisma.$transaction(async (tx) => {
@@ -548,7 +586,7 @@ export class BentaService {
           await tx.order.create({
             data: {
               id: orderId, orderNumber, storeId, status: waitOwner ? "ON_HOLD" : "COMPLETED", source: waitOwner ? "UTANG_PENDING" : "pos", currencyCode: store.currencyCode,
-              subtotalMinor: subtotal, deliveryFeeMinor: 0, discountMinor: 0, totalMinor: subtotal, ...taxCols,
+              subtotalMinor: subtotal, deliveryFeeMinor: 0, discountMinor: sukiOff, ...(discounts.length ? { discountParts: discounts as object[] } : {}), totalMinor: total, ...taxCols,
               snapshot: { lines: items, source: "benta", paymentMethod: PAY_CODE[method], locationId: loc.id, ...(fromCount ? { fromCount: { countId: fromCount.countId, docNumber: fromCount.countDoc } } : {}), ...(paper ? { paperSlip: { slipNo: paper.slipNo, occurredAt: paper.occurredAt.toISOString() } } : {}) } as Prisma.InputJsonValue,
               paymentMethod: PAY_CODE[method], paymentStatus: method === "utang" ? "PENDING" : "COLLECTED",
               idempotencyKey: key, cartToken: "", customerName, customerPhone: "", deliveryAddressLine1: "",
@@ -584,11 +622,11 @@ export class BentaService {
             for (const l of priced) {
               await reserveForTrip(tx, { storeId, productId: l.product.id, warehouseId: l.sourceLocationId ?? loc.id, actorId: actor.userId, documentType: "SALE", documentId: orderId, note: orderNumber }, l.stockQty);
             }
-            const after = waitOwner.balanceMinor + subtotal;
+            const after = waitOwner.balanceMinor + total;
             outcome.approvalId = (await requestApproval(tx, {
               storeId, kind: "UTANG_OVER_LIMIT", documentType: "SALE", documentId: orderId, locationId: loc.id,
-              summary: `Credit over the limit: ${customerName} — ${pesoText(subtotal)} (${priced.map((l) => (l.soldBy === "PIECE" ? `${l.stockQty} × ${l.product.name}` : `${formatKilos(l.grams ?? l.stockQty)} ${l.product.name}`)).join(", ")}) at ${loc.name}. Owes ${pesoText(waitOwner.balanceMinor)} now, limit ${pesoText(waitOwner.limitMinor)} → will owe ${pesoText(after)} (over by ${pesoText(after - waitOwner.limitMinor)}).`,
-              detail: { orderNumber, totalMinor: subtotal, balanceMinor: waitOwner.balanceMinor, limitMinor: waitOwner.limitMinor, storeCustomerId },
+              summary: `Credit over the limit: ${customerName} — ${pesoText(total)} (${priced.map((l) => (l.soldBy === "PIECE" ? `${l.stockQty} × ${l.product.name}` : `${formatKilos(l.grams ?? l.stockQty)} ${l.product.name}`)).join(", ")}) at ${loc.name}. Owes ${pesoText(waitOwner.balanceMinor)} now, limit ${pesoText(waitOwner.limitMinor)} → will owe ${pesoText(after)} (over by ${pesoText(after - waitOwner.limitMinor)}).`,
+              detail: { orderNumber, totalMinor: total, balanceMinor: waitOwner.balanceMinor, limitMinor: waitOwner.limitMinor, storeCustomerId },
               requestedById: actor.userId,
             })).id;
           } else {
@@ -624,18 +662,18 @@ export class BentaService {
               const bal = await tx.storeCustomer.findUniqueOrThrow({ where: { id: storeCustomerId }, select: { creditBalanceMinor: true } });
               outcome.smsStatus = (await queueSms(tx, {
                 storeId, storeCustomerId, template: "utang_sale", documentType: "SALE", documentId: orderId, createdById: actor.userId,
-                text: saleText({ customerName, amountMinor: subtotal, items: priced.map((l) => l.product.name), locationName: loc.name, at, balanceMinor: bal.creditBalanceMinor }),
+                text: saleText({ customerName, amountMinor: total, items: priced.map((l) => l.product.name), locationName: loc.name, at, balanceMinor: bal.creditBalanceMinor }),
               })).status;
             }
           }
           await tx.auditLog.create({
-            data: { storeId, actorType: "USER", actorId: actor.userId, action: paper ? "benta.paper_slip" : fromCount ? "benta.count_walk_in" : "benta.sell", entityType: "Order", entityId: orderId, after: { orderNumber, totalMinor: subtotal, method, locationId: loc.id, ...(paper ? { slipNo: paper.slipNo, occurredAt: paper.occurredAt.toISOString() } : at !== now ? { soldOfflineAt: at.toISOString() } : {}) } },
+            data: { storeId, actorType: "USER", actorId: actor.userId, action: paper ? "benta.paper_slip" : fromCount ? "benta.count_walk_in" : "benta.sell", entityType: "Order", entityId: orderId, after: { orderNumber, totalMinor: total, ...(sukiOff ? { sukiOffMinor: sukiOff } : {}), method, locationId: loc.id, ...(paper ? { slipNo: paper.slipNo, occurredAt: paper.occurredAt.toISOString() } : at !== now ? { soldOfflineAt: at.toISOString() } : {}) } },
           });
           if (afterClose && !waitOwner) {
             await requestApproval(tx, {
               storeId, kind: "AFTER_CLOSE", documentType: "SALE", documentId: orderId, locationId: loc.id,
-              summary: `After close: sale ${orderNumber}, ${pesoText(subtotal)} ${PAY_WORD[method] ?? method}, at ${loc.name}. Dated ${manilaClock(at)}, sent after the day was closed. Approve if it really waited offline. If not, decline and refund it in Orders.`,
-              detail: { orderNumber, totalMinor: subtotal, soldAt: at.toISOString(), sentAt: now.toISOString(), method, afterClose: true },
+              summary: `After close: sale ${orderNumber}, ${pesoText(total)} ${PAY_WORD[method] ?? method}, at ${loc.name}. Dated ${manilaClock(at)}, sent after the day was closed. Approve if it really waited offline. If not, decline and refund it in Orders.`,
+              detail: { orderNumber, totalMinor: total, soldAt: at.toISOString(), sentAt: now.toISOString(), method, afterClose: true },
               requestedById: actor.userId,
             });
           }
@@ -643,6 +681,7 @@ export class BentaService {
           if (passed.length) await tx.auditLog.create({ data: { storeId, actorType: "USER", actorId: actor.userId, action: "benta.rule_passed", entityType: "Order", entityId: orderId, after: { orderNumber, locationId: loc.id, rules: passed } } });
         }, txOptions());
       } catch (e) {
+        if (reward) await giveBack(prisma, this.askCard, storeId, reward);
         if (e instanceof WalkInTaken) throw new StepError(conflict(e.message));
         if (e instanceof InsufficientStockError) throw new StepError(conflict(await this.shortText(storeId, e.productId, loc, priced.find((l) => l.product.id === e.productId)?.sourceLocationId ?? null)));
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
@@ -662,11 +701,11 @@ export class BentaService {
       const emptied = localIds.length ? await prisma.stockLevel.findMany({ where: { storeId, warehouseId: loc.id, productId: { in: localIds }, quantityOnHand: { lte: 0 } }, select: { productId: true } }) : [];
       const view: BentaSaleView = {
         status: waitOwner ? "WAITING_OWNER" : "COMPLETED", approvalId: outcome.approvalId, smsStatus: outcome.smsStatus,
-        orderId, orderNumber, totalMinor: subtotal, changeMinor: plan?.changeMinor ?? 0, paymentMethod: method, locationId: loc.id,
+        orderId, orderNumber, totalMinor: total, changeMinor: plan?.changeMinor ?? 0, paymentMethod: method, locationId: loc.id,
         occurredAt: (at).toISOString(), encodedLater: !!paper, replayed: false,
         lines: items.map((i) => ({ productId: i.productId, name: i.productName, soldBy: i.soldBy, quantity: i.quantity, grams: i.grams, unitPriceMinor: i.unitPriceMinor, lineTotalMinor: i.lineTotalMinor, enteredAmountMinor: i.enteredAmountMinor, sourceLocationId: i.sourceLocationId })),
         releases,
-        belowCost: outcome.belowCost,
+        belowCost: outcome.belowCost, discounts,
         zeroCheck: emptied.filter((e) => products.get(e.productId)?.trackStock !== false).map((e) => ({ productId: e.productId, name: products.get(e.productId)?.name ?? "" })),
       };
       return view;

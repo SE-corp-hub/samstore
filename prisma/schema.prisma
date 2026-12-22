@@ -328,6 +328,7 @@ model StoreSettings {
   messengerPage             MessengerPage? @relation(fields: [messengerPageId], references: [id])
   // P3h: loyalty config — earn rate (pts per ₱1), one-time welcome bonus,
   // points expiry (months; 0 = never expires).
+  loyaltyOn                 Boolean        @default(true) // off = no new points; points a customer has stay usable
   loyaltyPointsPerPeso      Int            @default(1)
   loyaltyWelcomeBonusPoints Int            @default(0)
   loyaltyExpiryMonths       Int            @default(0)

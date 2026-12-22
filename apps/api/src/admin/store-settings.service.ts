@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { switchesOfAll } from "../day/store-switches.js";
 import { prisma } from "../persistence/prisma-repositories.js";
 import type { ApiError } from "@sam-store/contracts";
+import { LoyaltyService } from "../loyalty/loyalty.service.js";
 
 export type AdminResult<T> = { ok: true; value: T } | { ok: false; error: ApiError };
 
@@ -43,6 +44,7 @@ export interface StoreSettingsInput {
   messengerConnected?: boolean;
   messengerPageId?: string | null;
   // P3h: loyalty config.
+  loyaltyOn?: boolean; // off = no new points
   loyaltyPointsPerPeso?: number;
   loyaltyWelcomeBonusPoints?: number;
   loyaltyExpiryMonths?: number;
@@ -103,6 +105,7 @@ export class StoreSettingsService {
         managersFullProducts: store.settings?.managersFullProducts ?? false,
         messengerConnected: store.settings?.messengerConnected ?? false,
         messengerPageId: store.settings?.messengerPageId ?? null,
+        loyaltyOn: store.settings?.loyaltyOn ?? true,
         loyaltyPointsPerPeso: store.settings?.loyaltyPointsPerPeso ?? 1,
         loyaltyWelcomeBonusPoints: store.settings?.loyaltyWelcomeBonusPoints ?? 0,
         loyaltyExpiryMonths: store.settings?.loyaltyExpiryMonths ?? 0,
@@ -112,6 +115,8 @@ export class StoreSettingsService {
       // 2026-11-20: each store's own switches ("This store"), by location id. Saved on the tablet with the
       // rest of this answer, so the Pre-order and POS screens know their store's rules offline.
       storeSwitches: Object.fromEntries([...(await switchesOfAll(prisma, store.id)).entries()].map(([id, sw]) => [id, { dayOpenClose: sw.dayOpenClose, requireOpenShift: sw.requireOpenShift, hidePricePreOrder: sw.hidePricePreOrder }])),
+      // How many customers have points and how many ever used some, beside the points switch.
+      pointsInUse: await new LoyaltyService().pointsInUse(store.id),
       // 2026-12-22: the stores whose counter uses SE Corp Hub's price list. The quota promo is not used there.
       hubPricesAt: (await prisma.hubPriceList.findMany({ where: { storeId: store.id }, select: { warehouse: { select: { name: true } } } })).map((l) => l.warehouse.name).sort(),
     };
@@ -130,6 +135,9 @@ export class StoreSettingsService {
     }
     if (input.managersFullProducts !== undefined && typeof input.managersFullProducts !== "boolean") {
       return { ok: false, error: { type: "validation", errors: ["Managers have full access to Products: on or off"] } };
+    }
+    if (input.loyaltyOn !== undefined && typeof input.loyaltyOn !== "boolean") {
+      return { ok: false, error: { type: "validation", errors: ["Points: on or off"] } };
     }
     if (input.dayOpenClose !== undefined && typeof input.dayOpenClose !== "boolean") {
       return { ok: false, error: { type: "validation", errors: ["Open and close the day: on or off"] } };
@@ -186,6 +194,7 @@ export class StoreSettingsService {
         ...(input.managersFullProducts !== undefined ? { managersFullProducts: input.managersFullProducts } : {}),
         ...(input.messengerConnected !== undefined ? { messengerConnected: input.messengerConnected } : {}),
         ...(input.messengerPageId !== undefined ? { messengerPageId: input.messengerPageId } : {}),
+        ...(input.loyaltyOn !== undefined ? { loyaltyOn: input.loyaltyOn } : {}),
         ...(input.loyaltyPointsPerPeso !== undefined ? { loyaltyPointsPerPeso: input.loyaltyPointsPerPeso } : {}),
         ...(input.loyaltyWelcomeBonusPoints !== undefined ? { loyaltyWelcomeBonusPoints: input.loyaltyWelcomeBonusPoints } : {}),
         ...(input.loyaltyExpiryMonths !== undefined ? { loyaltyExpiryMonths: input.loyaltyExpiryMonths } : {}),
@@ -220,6 +229,7 @@ export class StoreSettingsService {
         managersFullProducts: input.managersFullProducts ?? false,
         messengerConnected: input.messengerConnected ?? false,
         messengerPageId: input.messengerPageId ?? null,
+        loyaltyOn: input.loyaltyOn ?? true,
         loyaltyPointsPerPeso: input.loyaltyPointsPerPeso ?? 1,
         loyaltyWelcomeBonusPoints: input.loyaltyWelcomeBonusPoints ?? 0,
         loyaltyExpiryMonths: input.loyaltyExpiryMonths ?? 0,

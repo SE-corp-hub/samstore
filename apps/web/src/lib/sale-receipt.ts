@@ -18,11 +18,16 @@ export function saleReceipt(l: {
   status: string; offline?: boolean; customerName?: string | null; orderNumber: string; totalMinor: number; changeMinor: number;
   lines: { name: string; soldBy: string | null; quantity: number; grams: number | null; unitPriceMinor?: number | null; lineTotalMinor: number }[];
   payLabel?: string | null; tenderedMinor?: number | null;
+  /** What came off, by name (a suki reward). */
+  discounts?: { name: string; amountMinor: number }[];
+  /** The customer's suki card after this sale: "8 of 10". */
+  sukiCard?: string | null;
 }, storeName: string, locationId?: string | null, at: Date = new Date()): Slip {
-  const totals: SlipLine[] = [{ label: "TOTAL", value: peso(l.totalMinor), strong: true }];
+  const totals: SlipLine[] = [...(l.discounts ?? []).map((d) => ({ label: d.name, value: `−${peso(d.amountMinor)}` })), { label: "TOTAL", value: peso(l.totalMinor), strong: true }];
   if (l.payLabel) totals.push({ label: "Paid by", value: l.payLabel });
   if (l.tenderedMinor && l.tenderedMinor > 0) totals.push({ label: "Cash given", value: peso(l.tenderedMinor) });
   if (l.changeMinor > 0) totals.push({ label: "Change", value: peso(l.changeMinor) });
+  if (l.sukiCard) totals.push({ label: "Suki card", value: l.sukiCard });
   return {
     storeName, locationId, title: "SALES RECEIPT", reference: l.orderNumber,
     when: at.toLocaleString("en-PH", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }),
