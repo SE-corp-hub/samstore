@@ -36,10 +36,13 @@ import { applyReceipt, loadOpenOrder } from "../purchase-orders/receive.js";
 import { coverShortage, deductWithBuffer } from "../domain/buffer.js";
 import { formatOrderNumber } from "../domain/order-number.js";
 import { resolveLinePrice, PriceOverrideError } from "../domain/price-override.js";
-import { askHubCard } from "../integrations/hub-orders.service.js";
+import { askHubCard, askHubCode, hubTakesCodes } from "../integrations/hub-orders.service.js";
 import { hubListAt } from "../integrations/hub-prices.js";
+import { type AskHubCode, checkCode, codePart, type CodeSale, giveCodeBack, type HubCode, takeCode } from "../integrations/hub-code.js";
 import { type AskHubCard, giveBack, sukiCard, sukiPart, takeReward, type SukiCard } from "../integrations/hub-suki.js";
 import { type DiscountPart, discountPartsOf } from "../domain/order-discounts.js";
+import { isPhMobile } from "../domain/phone.js";
+import { saleSacks } from "../domain/price-levels.js";
 import { checkListPrices } from "./hub-list-price.js";
 import { lowestPriceRefusal } from "./lowest-price.js";
 import { taxColumnsFor } from "../domain/tax-store.js";
@@ -113,6 +116,8 @@ export interface BentaInput {
   soldAt?: unknown;
   /** The customer's full suki card is used on this sale: the money off the customer was told. */
   sukiOffMinor?: unknown;
+  /** A promo code of SE Corp Hub is used on this sale: { code, offMinor: what the customer was told, phone? }. */
+  promoCode?: { code?: unknown; offMinor?: unknown; phone?: unknown } | null;
 }
 
 export interface BentaSaleView {
@@ -137,7 +142,7 @@ export interface BentaSaleView {
   zeroCheck: { productId: string; name: string }[];
   /** Consignment store: items sold for less than the main store's cost (a warning, not a block). */
   belowCost: string[];
-  /** What came off the items' prices, by name (a suki reward). Empty for most sales. */
+  /** What came off the items' prices, by name (a promo code, a suki reward). Empty for most sales. */
   discounts: DiscountPart[];
 }
 
@@ -147,6 +152,15 @@ function sukiOffOf(v: unknown): number {
   if (v === undefined || v === null || v === 0) return 0;
   if (!Number.isSafeInteger(v) || (v as number) < 0) throw new SellingError("Wrong suki reward");
   return v as number;
+}
+/** A promo code as someone types it; "" when it can't be one. */
+const codeOf = (v: unknown): string => (typeof v === "string" ? v.trim().toUpperCase().slice(0, 20) : "");
+/** The promo code asked for, and the money off the customer was told; null = none. */
+function promoCodeOf(v: BentaInput["promoCode"]): { code: string; offMinor: number; phone?: string } | null {
+  if (!v) return null;
+  const code = codeOf(v.code);
+  if (!code || !Number.isSafeInteger(v.offMinor) || (v.offMinor as number) <= 0) throw new SellingError("Wrong promo code");
+  return { code, offMinor: v.offMinor as number, ...(typeof v.phone === "string" && v.phone.trim() ? { phone: v.phone.trim().slice(0, 30) } : {}) };
 }
 const SPLIT_PARTS: Record<string, string> = { cash: "cash", gcash: "gcash", maya: "maya", bank: "bank_transfer" };
 
@@ -219,8 +233,8 @@ registerApprovalHandler("UTANG_OVER_LIMIT", async (tx, a) => {
 export class BentaService {
   private readonly sequences = new PrismaOrderSequenceRepository();
 
-  /** `askCard`: asks SE Corp Hub about a customer's suki card (a test gives its own). */
-  constructor(private readonly askCard: AskHubCard = askHubCard) {}
+  /** `askCard`, `askCode`: ask SE Corp Hub about a customer's suki card and a promo code (a test gives its own). */
+  constructor(private readonly askCard: AskHubCard = askHubCard, private readonly askCode: AskHubCode = askHubCode) {}
 
   private async run<T>(fn: () => Promise<T>): Promise<BentaResult<T>> {
     try {
@@ -329,8 +343,11 @@ export class BentaService {
       const quotaPromo = promo && !hubList ? { quotaPromoEnabled: promo.quotaPromoEnabled, quotaPromoMinSacks: promo.quotaPromoMinSacks, quotaPromoOffMinor: promo.quotaPromoOffMinor, quotaPromoCategoryIds: promo.quotaPromoCategoryIds } : null;
       // Where this store may take rice from, itself first (null = no rule yet, any place).
       const takeFrom = await shelvesFor(prisma, storeId, loc.id);
+      const store = await prisma.store.findUnique({ where: { id: storeId }, select: { slug: true } });
       return { location: { ...loc, sellPerKilo: found.sellPerKilo }, locations, takeFrom, products: ordered, seesCost: seesCost(actor.role), quotaPromo,
-        hubPrices: hubList ? { page: hubList.page, wholesaleFrom: hubList.wholesaleFrom, discountFrom: hubList.discountFrom } : null };
+        hubPrices: hubList ? { page: hubList.page, wholesaleFrom: hubList.wholesaleFrom, discountFrom: hubList.discountFrom } : null,
+        /** A promo code of SE Corp Hub runs here today: the order check offers a place to type it. */
+        takesCodes: hubTakesCodes(store?.slug ?? "", found.code) };
     });
   }
 
@@ -373,6 +390,19 @@ export class BentaService {
     return this.run(async () => {
       const loc = await this.location(storeId, actor, locationId);
       return { card: storeCustomerId ? await sukiCard(prisma, this.askCard, storeId, loc.id, storeCustomerId) : null };
+    });
+  }
+
+  /** Is this promo code good for the sale on the screen? Nothing is counted until the sale is made. */
+  async promoCode(storeId: string, actor: Actor, q: { code?: string; locationId?: string; customerId?: string; phone?: string; sumMinor: number; sacks: number }): Promise<BentaResult<{ code: HubCode } | { why: string; needPhone?: true }>> {
+    return this.run(async () => {
+      const loc = await this.location(storeId, actor, q.locationId);
+      const code = codeOf(q.code);
+      if (!code) throw new SellingError("Type the promo code");
+      if (!Number.isSafeInteger(q.sumMinor) || q.sumMinor <= 0 || !Number.isFinite(q.sacks) || q.sacks < 0) throw new SellingError("The sale is empty");
+      if (q.phone && !isPhMobile(q.phone)) return { why: "Type an 11-digit mobile number, like 0917 123 4567.", needPhone: true as const };
+      const got = await checkCode(prisma, this.askCode, storeId, { locationId: loc.id, storeCustomerId: q.customerId, phone: q.phone, code, sumMinor: q.sumMinor, sacks: q.sacks });
+      return got.ok ? { code: got.code } : { why: got.why, ...(got.needPhone ? { needPhone: true as const } : {}) };
     });
   }
 
@@ -461,8 +491,9 @@ export class BentaService {
         }
         priced.push({ ...line, product: p, catalogUnitPriceMinor: catalog, overridden: price.overridden, overrideReason: price.reason, sourceLocationId: from });
       }
-      const listed = checkListPrices(hubList, priced.map((l) => ({
-        name: l.product.name, loose: isLoose(l.product), gramsPerUnit: l.product.stockBaseUnit === "g" ? l.product.stockBaseQuantity : null, quantity: l.stockQty, prices: hubList?.items[l.product.sku],
+      const sized = priced.map((l) => ({ name: l.product.name, loose: isLoose(l.product), gramsPerUnit: l.product.stockBaseUnit === "g" ? l.product.stockBaseQuantity : null, quantity: l.stockQty }));
+      const listed = checkListPrices(hubList, priced.map((l, i) => ({
+        ...sized[i]!, prices: hubList?.items[l.product.sku],
         usualMinor: l.catalogUnitPriceMinor, unitPriceMinor: l.unitPriceMinor, overridden: l.overridden, reason: l.overrideReason,
       })), !!pcust?.hubTag, happened);
       if (listed.refusal) throw new SellingError(listed.refusal);
@@ -479,10 +510,13 @@ export class BentaService {
       if (sukiOff) {
         if (!pcust) throw new SellingError("Choose the customer first: the suki reward is on their card");
         if (input.paperSlip || fromCount) throw new SellingError("The suki reward is only for a sale at the counter");
-        if (sukiOff >= subtotal) throw new SellingError(`The suki reward is ${pesoText(sukiOff)}: the sale must be more than that`);
       }
-      const discounts = sukiOff ? [sukiPart(sukiOff)] : [];
-      const total = subtotal - sukiOff;
+      // A promo code of the hub, taken last in the same way.
+      const promo = promoCodeOf(input.promoCode);
+      if (promo && (input.paperSlip || fromCount)) throw new SellingError("A promo code is only for a sale at the counter");
+      const off = sukiOff + (promo?.offMinor ?? 0);
+      if (off >= subtotal) throw new SellingError(`${pesoText(off)} comes off: the sale must be more than that`);
+      const total = subtotal - off;
 
       // Utang needs a customer on the list and their signature; cash/GCash take the drawer of this location.
       let storeCustomerId: string | null = null;
@@ -558,7 +592,7 @@ export class BentaService {
         sourceLocationId: l.sourceLocationId, priceOverridden: l.overridden, priceOverrideReason: l.overrideReason, catalogUnitPriceMinor: l.catalogUnitPriceMinor,
         unitCostMinor: shelfCosts[idx],
       }));
-      const taxCols = await taxColumnsFor(storeId, items.map((i) => ({ productId: i.productId, lineTotalMinor: i.lineTotalMinor })), { discountMinor: sukiOff, deliveryFeeMinor: 0 });
+      const taxCols = await taxColumnsFor(storeId, items.map((i) => ({ productId: i.productId, lineTotalMinor: i.lineTotalMinor })), { discountMinor: off, deliveryFeeMinor: 0 });
       // The receipt number is taken inside the sale's transaction (below): a sale that is refused there,
       // or sent twice, gives its number back, so receipt numbers have no gaps.
       const numberPrefix = await orderPrefixAt(prisma, storeId, loc.id, store.settings?.orderNumberPrefix);
@@ -574,10 +608,21 @@ export class BentaService {
       // Not for the owner's own sale.
       const afterClose = !paper && !fromCount && at.getTime() < now.getTime() && cashAt === now && !ALL_LOCATION_ROLES.includes(actor.role as never);
       const releases: { id: string; docNumber: string }[] = [];
+      const discounts: DiscountPart[] = [];
+      const coded: (CodeSale & { key: string; offMinor: number }) | null = promo ? { locationId: loc.id, storeCustomerId: pcust?.id, ...promo, sumMinor: subtotal, sacks: saleSacks(sized), key } : null;
+      if (coded) {
+        const taken = await takeCode(prisma, this.askCode, storeId, coded);
+        if (!taken.ok) throw new StepError(conflict(taken.why));
+        discounts.push(codePart(taken.code));
+      }
       const reward = sukiOff ? { locationId: loc.id, storeCustomerId: pcust!.id, key, offMinor: sukiOff } : null;
       if (reward) {
         const taken = await takeReward(prisma, this.askCard, storeId, reward);
-        if (!taken.ok) throw new StepError(conflict(taken.why));
+        if (!taken.ok) {
+          if (coded) await giveCodeBack(prisma, this.askCode, storeId, coded);
+          throw new StepError(conflict(taken.why));
+        }
+        discounts.push(sukiPart(sukiOff));
       }
 
       try {
@@ -586,7 +631,7 @@ export class BentaService {
           await tx.order.create({
             data: {
               id: orderId, orderNumber, storeId, status: waitOwner ? "ON_HOLD" : "COMPLETED", source: waitOwner ? "UTANG_PENDING" : "pos", currencyCode: store.currencyCode,
-              subtotalMinor: subtotal, deliveryFeeMinor: 0, discountMinor: sukiOff, ...(discounts.length ? { discountParts: discounts as object[] } : {}), totalMinor: total, ...taxCols,
+              subtotalMinor: subtotal, deliveryFeeMinor: 0, discountMinor: off, ...(discounts.length ? { discountParts: discounts as object[] } : {}), totalMinor: total, ...taxCols,
               snapshot: { lines: items, source: "benta", paymentMethod: PAY_CODE[method], locationId: loc.id, ...(fromCount ? { fromCount: { countId: fromCount.countId, docNumber: fromCount.countDoc } } : {}), ...(paper ? { paperSlip: { slipNo: paper.slipNo, occurredAt: paper.occurredAt.toISOString() } } : {}) } as Prisma.InputJsonValue,
               paymentMethod: PAY_CODE[method], paymentStatus: method === "utang" ? "PENDING" : "COLLECTED",
               idempotencyKey: key, cartToken: "", customerName, customerPhone: "", deliveryAddressLine1: "",
@@ -667,7 +712,7 @@ export class BentaService {
             }
           }
           await tx.auditLog.create({
-            data: { storeId, actorType: "USER", actorId: actor.userId, action: paper ? "benta.paper_slip" : fromCount ? "benta.count_walk_in" : "benta.sell", entityType: "Order", entityId: orderId, after: { orderNumber, totalMinor: total, ...(sukiOff ? { sukiOffMinor: sukiOff } : {}), method, locationId: loc.id, ...(paper ? { slipNo: paper.slipNo, occurredAt: paper.occurredAt.toISOString() } : at !== now ? { soldOfflineAt: at.toISOString() } : {}) } },
+            data: { storeId, actorType: "USER", actorId: actor.userId, action: paper ? "benta.paper_slip" : fromCount ? "benta.count_walk_in" : "benta.sell", entityType: "Order", entityId: orderId, after: { orderNumber, totalMinor: total, ...(sukiOff ? { sukiOffMinor: sukiOff } : {}), ...(promo ? { promoCode: promo.code, promoOffMinor: promo.offMinor } : {}), method, locationId: loc.id, ...(paper ? { slipNo: paper.slipNo, occurredAt: paper.occurredAt.toISOString() } : at !== now ? { soldOfflineAt: at.toISOString() } : {}) } },
           });
           if (afterClose && !waitOwner) {
             await requestApproval(tx, {
@@ -682,6 +727,7 @@ export class BentaService {
         }, txOptions());
       } catch (e) {
         if (reward) await giveBack(prisma, this.askCard, storeId, reward);
+        if (coded) await giveCodeBack(prisma, this.askCode, storeId, coded);
         if (e instanceof WalkInTaken) throw new StepError(conflict(e.message));
         if (e instanceof InsufficientStockError) throw new StepError(conflict(await this.shortText(storeId, e.productId, loc, priced.find((l) => l.product.id === e.productId)?.sourceLocationId ?? null)));
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {

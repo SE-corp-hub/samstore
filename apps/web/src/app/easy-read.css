@@ -308,6 +308,11 @@ html[data-text-size] .btn:focus-visible { box-shadow: none; }
 .suki-row i { color: #a86f00; }
 .suki-row .btn { flex: 0 0 auto; min-height: 44px; padding-left: 0.75rem; padding-right: 0.75rem; white-space: nowrap; }
 .suki-row .suki-off { flex: 0 0 auto; margin-left: auto; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Typing a promo code, above the total. */
+.suki-row.full { margin-top: 0.35rem; }
+.code-form { padding: 0.5rem 0.6rem; margin: 0.5rem 0 0.25rem; border-radius: 0.5rem; border: 1px solid #c9bfae; text-align: left; }
+.code-form .form-control, .code-form .btn { min-height: 44px; }
+.code-form .btn { flex: 0 0 auto; white-space: nowrap; }
 .sale-total { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; margin-top: 0.5rem; padding-top: 0.5rem; border-top: 2px solid #1f6f3f; font-variant-numeric: tabular-nums; }
 .sale-total .label { font-size: 1.1rem; font-weight: 700; }
 .sale-total .amount { font-size: 2rem; font-weight: 800; line-height: 1.1; }

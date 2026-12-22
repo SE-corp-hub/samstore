@@ -51,7 +51,7 @@ export function gramsInName(name: string): number | null {
 }
 
 /** The 25 kg sacks in a sale, all items together. The kilos in the name count first, then the size this store has. */
-export function saleSacks(lines: LevelLine[]): number {
+export function saleSacks(lines: Pick<LevelLine, "name" | "loose" | "gramsPerUnit" | "quantity">[]): number {
   const grams = lines.reduce((sum, l) => sum + Math.max(0, l.quantity) * (l.loose ? 1 : gramsInName(l.name) ?? l.gramsPerUnit ?? SACK_GRAMS), 0);
   return grams / SACK_GRAMS;
 }

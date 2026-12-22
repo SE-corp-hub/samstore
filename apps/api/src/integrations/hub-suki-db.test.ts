@@ -3,7 +3,8 @@
 //   * the hub refusing, not answering, or saying another amount stops that sale and nothing is written;
 //   * a sale refused after the reward was taken gives it back; the same sale sent twice takes it once;
 //   * the hub hears what became of each reward, also of a sale taken back or rung up again without it;
-//   * another store's customer or location is never asked about; points stop when the owner turns them off.
+//   * another store's customer or location is never asked about; points stop when the owner turns them off;
+//   * a promo code at the counter (hub-code.ts) goes the same way, alone or together with the suki reward.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -14,6 +15,7 @@ import { BentaService } from "../selling/benta.service.js";
 import { PaymentsService } from "../payments/payments.service.js";
 import { bookPromos, salesBook } from "../reports/sales-book.js";
 import type { Actor } from "../people/people.service.js";
+import type { HubCode, HubCodeAnswer, HubCodeAsk } from "./hub-code.js";
 import { type HubCardAnswer, type HubCardAsk, hubRewards, type SukiCard } from "./hub-suki.js";
 
 const run = `suki${Date.now()}${Math.floor(Math.random() * 1000)}`;
@@ -71,8 +73,31 @@ function hub(card: Partial<SukiCard> = {}) {
   };
 }
 
+/** The hub's side of a promo code: ₱50 off every sack, once per customer; a key keeps the code it took. */
+function codes() {
+  const asks: HubCodeAsk[] = [];
+  let taken: string | null = null;
+  let answer: ((ask: HubCodeAsk) => HubCodeAnswer | null) | null = null;
+  return {
+    asks,
+    get taken() { return taken; },
+    say: (f: typeof answer) => { answer = f; },
+    ask: async (ask: HubCodeAsk): Promise<HubCodeAnswer | null> => {
+      asks.push(ask);
+      if (answer) return answer(ask);
+      if (ask.back) { if (taken === ask.back) taken = null; return null; }
+      if (ask.code !== "RICEWEEK") return { error: `The promo code ${ask.code} isn't valid.` };
+      if (!ask.phone) return { error: "The promo code RICEWEEK works once per customer. Type their mobile number.", need: "phone" };
+      if (taken && taken !== ask.use) return { error: "The promo code RICEWEEK works once per customer, and this mobile number has used it." };
+      if (ask.use) taken = ask.use;
+      const code: HubCode = { code: "RICEWEEK", name: "Rice Week (RICEWEEK)", gives: "₱50 off every sack", offMinor: 5_000, percent: 0, perSack: true, minMinor: 0, amountMinor: Math.round(5_000 * ask.sacks!) };
+      return { code };
+    },
+  };
+}
+
 let seq = 0;
-async function fixture(h = hub()) {
+async function fixture(h = hub(), c = codes()) {
   const slug = `${run}-${++seq}`;
   const { id: storeId } = await prisma.store.create({ data: { slug, name: `Suki ${seq}` } });
   storeIds.push(storeId);
@@ -85,13 +110,13 @@ async function fixture(h = hub()) {
   userIds.push(u.id);
   await prisma.userStore.create({ data: { userId: u.id, storeId, role: "STAFF", homeLocationId: lipa.id } });
   const staff: Actor = { userId: u.id, role: "STAFF", homeLocationId: lipa.id };
-  const c = await prisma.customer.create({ data: { name: "Ana", phone: null } });
-  const ana = await prisma.storeCustomer.create({ data: { storeId, customerId: c.id } });
-  const benta = new BentaService(h.ask);
+  const person = await prisma.customer.create({ data: { name: "Ana", phone: null } });
+  const ana = await prisma.storeCustomer.create({ data: { storeId, customerId: person.id } });
+  const benta = new BentaService(h.ask, c.ask);
   const sell = (more: Record<string, unknown> = {}, quantity = 1, productId = dino.id) =>
     benta.sell(storeId, staff, { idempotencyKey: newKey(), locationId: lipa.id, lines: [{ productId, quantity }], payment: { method: "cash" }, customerId: ana.id, sukiOffMinor: 5_000, ...more } as never);
   const orders = () => prisma.order.findMany({ where: { storeId }, include: { payments: true } });
-  return { h, storeId, slug, lipa, dino, cheap, staff, ana, benta, sell, orders };
+  return { h, c, storeId, slug, lipa, dino, cheap, staff, ana, benta, sell, orders };
 }
 
 test("the counter sees a customer's card, and never asks about another store's customer or location", async () => {
@@ -202,4 +227,68 @@ test("points off: nobody earns new ones, and the owner sees who has and who used
   // The points they have can still be used.
   await loyalty.recordRedemption(next.value.orderId, f.storeId, f.ana.customerId, f.ana.id, 100);
   assert.deepEqual((await settings.get(f.storeId))!.pointsInUse, { have: 1, used: 1 });
+});
+
+const RICEWEEK = { sukiOffMinor: undefined, customerId: undefined, promoCode: { code: " riceweek ", offMinor: 10_000, phone: "0917 123 4567" } };
+
+test("a promo code: good or not for the sale on the screen, and nothing is counted yet", async () => {
+  const a = await fixture();
+  const b = await fixture();
+  const ask = (more: object = {}) => a.benta.promoCode(a.storeId, a.staff, { code: "riceweek", locationId: a.lipa.id, sumMinor: 290_000, sacks: 2, ...more });
+  assert.deepEqual(await ask(), { ok: true, value: { why: "The promo code RICEWEEK works once per customer. Type their mobile number.", needPhone: true } });
+  assert.deepEqual(await ask({ phone: "12345" }), { ok: true, value: { why: "Type an 11-digit mobile number, like 0917 123 4567.", needPhone: true } });
+  const good = await ask({ phone: "0917 123 4567" });
+  assert.ok(good.ok && "code" in good.value && good.value.code.amountMinor === 10_000);
+  assert.deepEqual(a.c.asks.at(-1), { store: a.slug, location: "S3", phone: "+639171234567", code: "RICEWEEK", sumMinor: 290_000, sacks: 2 });
+  // A customer on the list: their own number is used, not one that was typed.
+  await prisma.customer.update({ where: { id: a.ana.customerId }, data: { phone: `+639${String(Date.now()).slice(-9)}` } });
+  const { phone } = await prisma.customer.findUniqueOrThrow({ where: { id: a.ana.customerId } });
+  await ask({ customerId: a.ana.id, phone: "0917 123 4567" });
+  assert.deepEqual([a.c.asks.at(-1)!.id, a.c.asks.at(-1)!.phone], [a.ana.id, phone]);
+  assert.equal(a.c.taken, null);
+
+  const asked = a.c.asks.length;
+  assert.match(JSON.stringify(await ask({ customerId: b.ana.id })), /did not answer/, "another store's customer is never sent");
+  assert.equal((await ask({ locationId: b.lipa.id })).ok, false);
+  for (const bad of [{ code: "  " }, { sumMinor: 0 }, { sacks: Number.NaN }]) assert.equal((await ask(bad)).ok, false);
+  assert.equal(a.c.asks.length, asked, "the hub was not asked");
+});
+
+test("a promo code comes off the sale by name, alone and with the suki reward", async () => {
+  const f = await fixture();
+  const idempotencyKey = newKey();
+  const made = await f.sell({ ...RICEWEEK, idempotencyKey }, 2);
+  assert.ok(made.ok, why(made));
+  const part = { kind: "code", name: "Rice Week (RICEWEEK)", amountMinor: 10_000 };
+  assert.deepEqual([made.value.totalMinor, made.value.discounts], [280_000, [part]]);
+  const [o] = await f.orders();
+  assert.deepEqual([o!.discountMinor, o!.discountParts, o!.payments.map((p) => p.amountMinor)], [10_000, [part], [280_000]]);
+  const { entries } = await salesBook(prisma, f.storeId, { gte: new Date(Date.now() - 86_400_000), lt: new Date(Date.now() + 86_400_000) });
+  assert.deepEqual(bookPromos(entries), [{ name: "Rice Week (RICEWEEK)", sales: 1, amountMinor: 10_000 }]);
+  // The hub asks what became of it: the code was used here, the suki reward was not.
+  const key = o!.idempotencyKey!;
+  assert.deepEqual(await hubRewards(prisma, "code")([key], [f.slug]), [{ key, state: "sold", orderNumber: o!.orderNumber }]);
+  assert.deepEqual(await hubRewards(prisma)([key], [f.slug]), [{ key, state: "none" }]);
+  assert.match(why(await f.sell(RICEWEEK, 2)), /this mobile number has used it/);
+
+  const g = await fixture();
+  const both = await g.sell({ promoCode: { ...RICEWEEK.promoCode, offMinor: 5_000 } });
+  assert.ok(both.ok, why(both));
+  assert.deepEqual([both.value.totalMinor, both.value.discounts.map((d) => d.kind)], [135_000, ["code", "suki"]]);
+});
+
+test("a promo code that is refused, changed or too big stops the sale, and what was taken goes back", async () => {
+  const f = await fixture();
+  assert.match(why(await f.sell({ ...RICEWEEK, promoCode: { ...RICEWEEK.promoCode, offMinor: 9_000 } }, 2)), /RICEWEEK changed/);
+  assert.equal(f.c.taken, null, "taken at another amount: given back");
+  assert.match(why(await f.sell({ ...RICEWEEK, promoCode: { code: "NOPE", offMinor: 5_000 } })), /isn't valid/);
+  assert.match(why(await f.sell({ ...RICEWEEK, promoCode: { ...RICEWEEK.promoCode, offMinor: 145_000 } })), /must be more than that/);
+  for (const bad of [{ code: "", offMinor: 1 }, { code: "RICEWEEK" }, { code: "RICEWEEK", offMinor: -5 }]) assert.equal((await f.sell({ ...RICEWEEK, promoCode: bad })).ok, false);
+  // The suki reward is refused after the code was taken: the code goes back too.
+  f.h.say(() => ({ error: "The suki reward was already used, or the card is not full." }));
+  assert.match(why(await f.sell({ promoCode: { ...RICEWEEK.promoCode, offMinor: 5_000 } })), /suki reward was already used/);
+  assert.equal(f.c.taken, null);
+  f.c.say(() => null);
+  assert.match(why(await f.sell(RICEWEEK, 2)), /did not answer/);
+  assert.equal((await f.orders()).length, 0);
 });

@@ -15,11 +15,12 @@ import { type HubListIn, type HubSpecialsIn, readHubLists, readHubSpecials } fro
 import type { HubTap, HubTapApplier } from "./hub-taps.js";
 import { readTruckMove, type HubTruckApplier, type HubTruckMove } from "./hub-truck.js";
 import type { HubCheckAnswer, HubCheckAsk } from "./hub-promo-check.js";
+import { type AskHubCode, readHubCode } from "./hub-code.js";
 import { type AskHubCard, type HubRewardNews, readHubCard } from "./hub-suki.js";
 import { type DiscountPart, readDiscountParts } from "../domain/order-discounts.js";
 
 /** What this Sam Store understands of the hub link; sent on every call (see syncWithHub). */
-export const HUB_LINK_VERSION = 7;
+export const HUB_LINK_VERSION = 8;
 
 export const HUB_CHANNELS = ["messenger", "order_form", "comment", "live", "agent", "counter"] as const;
 
@@ -101,6 +102,10 @@ export interface HubPromo {
   rules: string;
   /** "Until Dec 31", or "". */
   until: string;
+  /** The code to type, for a promo that needs one. */
+  code?: string;
+  /** It works at the counter here too, not only on Page orders. */
+  counter?: true;
 }
 
 /** What the door does after an order is placed: put it under its customer, and mark the lines sold at another price. */
@@ -181,6 +186,8 @@ export interface HubExtras {
   specials: (stores: HubSpecialsIn[]) => Promise<void>;
   /** What became of the sales that took a suki reward, by the sale's key, in the linked stores (integrations/hub-suki.ts). */
   rewards: (keys: string[], stores: string[]) => Promise<HubRewardNews[]>;
+  /** The same for the sales that used a promo code (integrations/hub-code.ts). */
+  codes: (keys: string[], stores: string[]) => Promise<HubRewardNews[]>;
 }
 const NO_EXTRAS: HubExtras = {
   kiloIds: async () => new Set(),
@@ -193,6 +200,7 @@ const NO_EXTRAS: HubExtras = {
   lists: async () => {},
   specials: async () => {},
   rewards: async () => [],
+  codes: async () => [],
 };
 
 /** Where a hub order stands in Sam Store now: the hub follows it, since orders are changed here, not there. */
@@ -317,6 +325,11 @@ export class HubOrderService {
   /** What became of the sales that took a suki reward, by key: only orders of these stores are looked at. */
   async rewards(keys: string[], storeSlugs: string[]): Promise<HubRewardNews[]> {
     return this.extras.rewards(keys, storeSlugs);
+  }
+
+  /** What became of the sales that used a promo code, by key. */
+  async codes(keys: string[], storeSlugs: string[]): Promise<HubRewardNews[]> {
+    return this.extras.codes(keys, storeSlugs);
   }
 
   /** The store's last selling days (sales, cost, expenses, profit), for the hub's owner. */
@@ -641,6 +654,13 @@ export function hubPromosToday(storeSlug: string): { on: boolean; at: string | n
   return { on: link.on, at: promosAt, pages: promos.filter((p) => p.store === storeSlug).map(({ location, page, list }) => ({ location, page, list })) };
 }
 
+/** Is a promo code running at the business that sells from this location ("S1")? Then the counter offers a place to type it. */
+export function hubTakesCodes(storeSlug: string, location: string | null): boolean {
+  const mine = promos.filter((p) => p.store === storeSlug);
+  const here = (location && mine.find((p) => p.location.toLowerCase() === location.toLowerCase())) || mine.find((p) => !p.location);
+  return link.on && !!here?.list.some((x) => x.code);
+}
+
 /** The promos the hub sent, read with care: one that is not a promo is left out. */
 function readPromos(v: unknown): typeof promos {
   const str = (x: unknown, max: number) => (typeof x === "string" ? x.trim().slice(0, max) : "");
@@ -649,7 +669,10 @@ function readPromos(v: unknown): typeof promos {
     location: str(p?.location, 20),
     page: str(p?.page, 120),
     list: (Array.isArray(p?.list) ? (p.list as Record<string, unknown>[]) : []).slice(0, 60)
-      .map((x) => ({ name: str(x?.name, 120), gives: str(x?.gives, 200), rules: str(x?.rules, 200), until: str(x?.until, 60) }))
+      .map((x) => ({
+        name: str(x?.name, 120), gives: str(x?.gives, 200), rules: str(x?.rules, 200), until: str(x?.until, 60),
+        ...(str(x?.code, 20) ? { code: str(x?.code, 20) } : {}), ...(x?.counter === true ? { counter: true as const } : {}),
+      }))
       .filter((x) => x.name && x.gives),
   })).filter((p) => p.store);
 }
@@ -685,7 +708,8 @@ export async function syncWithHub(
   // price changes from the hub, selling days. 4 = the price level's name on an order. 5 = each discount by name, free
   // items, and today's promos (asked for on a full beat, every five minutes). 6 = the price list for the counter
   // (asked for on every full beat, sent only when it changed), and with the promos who gets the Special price. 7 = the
-  // suki card at the counter (askHubCard), and what became of the sales that took its reward.
+  // suki card at the counter (askHubCard), and what became of the sales that took its reward. 8 = promo codes at the
+  // counter, the same way (askHubCode).
   const headers = { "x-hub-secret": secret, "content-type": "application/json", "x-samstore-link": String(HUB_LINK_VERSION) };
   link.lastTryAt = new Date().toISOString();
   try {
@@ -869,12 +893,16 @@ export async function syncWithHub(
       for (const store of stores) days.push(...(await hub.days(store, wanted)).map((d) => ({ store, ...d })));
     }
     // Suki rewards given at a counter here: what became of each sale. On a full beat only, like everything that can wait.
-    const rewardKeys = (Array.isArray((got as { rewardsAsked?: unknown }).rewardsAsked) ? (got as { rewardsAsked: unknown[] }).rewardsAsked : []).filter((k): k is string => typeof k === "string" && !!k).slice(0, 200);
+    // The same for promo codes.
+    const sales = got as { rewardsAsked?: unknown; codesAsked?: unknown };
+    const keysOf = (v: unknown) => (Array.isArray(v) ? v : []).filter((k): k is string => typeof k === "string" && !!k).slice(0, 200);
+    const [rewardKeys, codeKeys] = [keysOf(sales.rewardsAsked), keysOf(sales.codesAsked)];
     const rewards = rewardKeys.length ? await hub.rewards(rewardKeys, stores) : [];
+    const codes = codeKeys.length ? await hub.codes(codeKeys, stores) : [];
     const answer = await send(door, {
       method: "POST",
       headers,
-      body: JSON.stringify({ results, products, kilos, updates: updates.slice(0, 200), ...(customers.length ? { customers } : {}), ...(buys.length ? { buys } : {}), ...(rewards.length ? { rewards } : {}), ...(refusedTaps.length ? { taps: refusedTaps } : {}), ...(truckAnswers.length ? { truck: truckAnswers } : {}), ...(changeAnswers.length ? { changes: changeAnswers } : {}), ...(days.length ? { days } : {}) }),
+      body: JSON.stringify({ results, products, kilos, updates: updates.slice(0, 200), ...(customers.length ? { customers } : {}), ...(buys.length ? { buys } : {}), ...(rewards.length ? { rewards } : {}), ...(codes.length ? { codes } : {}), ...(refusedTaps.length ? { taps: refusedTaps } : {}), ...(truckAnswers.length ? { truck: truckAnswers } : {}), ...(changeAnswers.length ? { changes: changeAnswers } : {}), ...(days.length ? { days } : {}) }),
       signal: AbortSignal.timeout(20_000),
     });
     if (!answer.ok) throw new Error(`hub answered ${answer.status}`);
@@ -897,6 +925,9 @@ export async function askHubCheck(ask: HubCheckAsk, send = fetch): Promise<HubCh
 
 /** Asks the hub about a customer's suki card at the counter (hub-suki.ts). Someone waits for this answer too. */
 export const askHubCard: AskHubCard = async (ask) => readHubCard(await askHub({ card: ask }));
+
+/** Asks the hub about a promo code at the counter (hub-code.ts), the same way. */
+export const askHubCode: AskHubCode = async (ask) => readHubCode(await askHub({ code: ask }));
 
 /** One question to the hub outside the beat. Null when the link is off or the hub said no. */
 async function askHub(body: object, send = fetch): Promise<unknown> {
