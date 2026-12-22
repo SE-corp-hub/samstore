@@ -1592,3 +1592,18 @@ Owner, 22 Dec 2026, "Next" on the hub's item, price and promo plan: its last ite
 - The hub shows the cost to its owners only (hub `src/sales/earn.ts`). An older hub ignores the new field.
 - Two reads more on the beat (the store's active products and its cost setting; a third only for a location of a store that counts per location).
 - Code: `costs` in `apps/api/src/integrations/hub-extras.ts`, `HubExtras.costs` and `products()` in `hub-orders.service.ts`. Tests: `hub-orders.service.test.ts` (1 new), `hub-extras-db.test.ts` (1 new: shared cost, per location, consignment, another store's costs never in the answer).
+
+## 2026-12-22 — SE Corp Hub link: hidden items leave the Page, and a wholesale price has its name (link number 4)
+
+Owner, 22 Dec 2026, "recommended" on the Sam Store gap plan: its step 1. No database change here; nothing new is written.
+
+- **Held items.** The list each Page gets no longer carries an item hidden at that Page's store (Products, "Shows at") or one still waiting for review (FOR_REVIEW). They go in a new `held` list with why (`hidden` or `review`), so the hub can say it beside the item. A store where every item is held sends an empty `products` and a full `held`, which the hub reads as "offer nothing". Before this, both kinds stayed for sale on the Page.
+- **An order already in is still taken.** The customer was told so before the item was hidden. Staff see "... is hidden at this store now" or "... still waits for the owner's review" in the order's note.
+- **Our own shop page** (`/[slug]`) leaves out items for review and items hidden at the main store, which is the one that sells there.
+- **The lowest price.** `floorMinor` goes with an item when the owner set one (never the cost that stands in for it when none is set). A hub order priced under it, or brought under it by its discount, is taken and says so in its note.
+- **A wholesale price says "Wholesale price".** The hub sends `priceLevel` with an order (Wholesale, Wholesale discount, Special). A line sold under our price because of it is marked with that name, not as "Price changed", on Orders, in Change items (no reason has to be picked again, unless someone types another price) and in the export (Price changed = "price list"). A price typed in the hub keeps its own reason. The words have one fixed shape: `apps/api/src/domain/page-price.ts`, read by the screens through `apps/web/src/lib/page-price.ts`.
+- **More with each item:** `grams` (the sack size, when set) and, for a price changed in the last 7 days, `priceWhy` and `priceBy` for the hub's price history. A store's own price has a name but no reason, since that screen asks for none.
+- **One file of sample messages**, `docs/hub-link/samples.json`, is kept in both repositories and read by the tests of both. A change on one side now fails a test before it is live. Change it in both.
+- `x-samstore-link` is now 4. An older hub ignores the new fields; a newer hub sends `priceLevel` only to a Sam Store that says 4 or more. Either side can go live first.
+- Four small reads more per location on the usual beat (products, hidden, own prices, price history), and names for the people who changed a price.
+- Code: `goods()`, `underLowest()` and `HubExtras.about` in `apps/api/src/integrations/hub-orders.service.ts`, `about` in `hub-extras.ts`, `public-store.service.ts`. Tests: `hub-orders.service.test.ts` (5 new), `hub-extras-db.test.ts` (2 new), `public-store.service.test.ts` (1 new), web `lib/page-price.test.ts` (new).

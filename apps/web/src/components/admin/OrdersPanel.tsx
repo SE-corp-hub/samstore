@@ -21,6 +21,7 @@ import HubLinkCard from "./HubLinkCard";
 import { toast } from "../../lib/toast";
 import { useMediaQuery, WIDE } from "../../lib/use-media-query";
 import { kg, peso } from "../../lib/number-format";
+import { pagePriceLevel } from "../../lib/page-price";
 import { cachedGet, savedThenFresh, useOffline } from "../../lib/offlineCache";
 
 const STATUS_BADGE: Record<string, string> = {
@@ -783,7 +784,9 @@ export default function OrdersPanel({ onAgentOrders }: { /** Opens Agent orders 
                 <tr key={idx}>
                   <td>
                     {i.productName}
-                    {i.priceOverridden && <span className="d-block small price-changed"><i className="bi bi-pencil-square me-1" aria-hidden="true"></i>Price changed{i.priceOverrideReason ? `: ${i.priceOverrideReason}` : ""}</span>}
+                    {i.priceOverridden && (pagePriceLevel(i.priceOverrideReason)
+                      ? <span className="d-block small text-muted"><i className="bi bi-tag me-1" aria-hidden="true"></i>{pagePriceLevel(i.priceOverrideReason)}</span>
+                      : <span className="d-block small price-changed"><i className="bi bi-pencil-square me-1" aria-hidden="true"></i>Price changed{i.priceOverrideReason ? `: ${i.priceOverrideReason}` : ""}</span>)}
                   </td>
                   <td className="text-end text-nowrap">{isKiloLine(i) ? `${kg(i.quantity)} × ` : `${i.quantity} × `}{typeof i.unitPriceMinor === "number" ? <span className="num">{toPesos(i.unitPriceMinor)}{isKiloLine(i) ? "/kg" : ""}</span> : null}</td>
                   <td className="text-end text-nowrap num">{toPesos(i.lineTotalMinor)}</td>

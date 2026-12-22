@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { prisma } from "../persistence/prisma-repositories.js";
 import { OrderAdminService } from "../admin/order-admin.service.js";
 import { manilaDate } from "../domain/reports.js";
+import { pagePriceLevel } from "../domain/page-price.js";
 import { hubExtras, hubShelves } from "./hub-extras.js";
 import type { HubDay } from "./hub-orders.service.js";
 
@@ -30,6 +31,9 @@ after(async () => {
     await prisma.storeCustomer.deleteMany({ where });
     await prisma.customer.deleteMany({ where: { id: { in: [...customerIds, ...mine.map((m) => m.customerId)] } } });
     await prisma.stockLevel.deleteMany({ where });
+    await prisma.priceHistory.deleteMany({ where });
+    await prisma.locationPrice.deleteMany({ where });
+    await prisma.productHiddenAt.deleteMany({ where });
     await prisma.product.deleteMany({ where });
     await prisma.storeSettings.deleteMany({ where });
     await prisma.warehouse.deleteMany({ where });
@@ -277,4 +281,54 @@ test("the hub hears which rice an open order holds on another shelf, and nothing
   // Let go of S2's sacks: nothing away any more.
   await hold(fx.ers.id, 4, "RELEASE_RESERVATION");
   assert.deepEqual((await hubShelves(prisma, fx.storeId, [a])).get(a.id), []);
+});
+
+test("what else the hub knows of an item: held back here, the owner's lowest price, the sack size, who changed the price", async () => {
+  const fx = await fixture();
+  const other = await fixture();
+  const where = (p: { id: string }) => ({ where: { id: p.id } });
+  await prisma.product.update({ ...where(fx.dino), data: { floorPriceMinor: 135_000, stockBaseUnit: "g", stockBaseQuantity: 25_000 } });
+  await prisma.product.update({ ...where(fx.jas), data: { reviewStatus: "FOR_REVIEW" } });
+  await prisma.productHiddenAt.create({ data: { storeId: fx.storeId, productId: fx.dino.id, warehouseId: fx.main.id } });
+  const at = (loc: string | null) => extras.about(fx.storeId, loc);
+  // Hidden at the main store only: the Page that sells from the other store still offers it.
+  assert.deepEqual((await at(fx.ers.id)).get(fx.dino.id), { floorMinor: 135_000, grams: 25_000 });
+  assert.equal((await at(fx.main.id)).get(fx.dino.id)?.held, "hidden");
+  assert.equal((await at(null)).get(fx.dino.id)?.held, "hidden", "no location named: the main store sells");
+  assert.equal((await at(fx.ers.id)).get(fx.jas.id)?.held, "review", "an item for review is held at every store");
+  assert.equal((await at(fx.ers.id)).has(fx.kilo.id), false, "nothing to say: left out, and one gram is not a sack size");
+  assert.equal([...(await at(fx.ers.id)).keys()].includes(other.dino.id), false, "never another store's items");
+  // The main price changed twice, once long ago: the last change is the one told.
+  const user = await prisma.user.create({ data: { name: "Lucy", passwordHash: "x", phone: mobile() } });
+  const change = (newMinor: number, reason: string, days: number) =>
+    prisma.priceHistory.create({ data: { storeId: fx.storeId, productId: fx.dino.id, field: "PRICE", oldMinor: 1, newMinor, reason, changedById: user.id, createdAt: new Date(Date.now() - days * 86_400_000) } });
+  await change(148_000, "Too old to tell", 30);
+  assert.equal((await at(fx.ers.id)).get(fx.dino.id)?.priced, undefined);
+  await change(149_000, "First try", 2);
+  await change(150_000, "New delivery price", 1);
+  assert.deepEqual((await at(fx.ers.id)).get(fx.dino.id)?.priced, { minor: 150_000, why: "New delivery price", by: "Lucy" });
+  // A price of the store's own is the one its Page sells at, so it is the one told about.
+  await prisma.locationPrice.create({ data: { storeId: fx.storeId, productId: fx.dino.id, warehouseId: fx.ers.id, priceMinor: 146_000, updatedBy: user.id } });
+  assert.deepEqual((await at(fx.ers.id)).get(fx.dino.id)?.priced, { minor: 146_000, why: "", by: "Lucy" });
+  assert.equal((await at(null)).get(fx.dino.id)?.priced?.minor, 150_000);
+  await prisma.user.delete({ where: { id: user.id } });
+});
+
+test("a line sold at one of the hub's price levels says so, and an edit of the order leaves it alone", async () => {
+  const fx = await fixture();
+  const o = await fx.order([{ p: fx.dino, quantity: 10, price: 140_000 }, { p: fx.jas, quantity: 1, price: 139_000 }]);
+  await extras.afterPlace(fx.storeId, o.orderNumber, {
+    customerName: "Maria Santos", customerPhone: mobile(),
+    repriced: [{ productId: fx.dino.id, catalogUnitPriceMinor: 150_000, level: "Wholesale" }, { productId: fx.jas.id, catalogUnitPriceMinor: 140_000 }],
+  });
+  const [dino, jas] = (await fx.read(o.id)).items;
+  assert.deepEqual([dino!.priceOverridden, dino!.priceOverrideReason, dino!.catalogUnitPriceMinor], [true, "Wholesale price (SE Corp Hub)", 150_000]);
+  assert.equal(pagePriceLevel(dino!.priceOverrideReason), "Wholesale price");
+  assert.equal(jas!.priceOverrideReason, "Price given on the Page (SE Corp Hub)");
+  assert.equal(pagePriceLevel(jas!.priceOverrideReason), null);
+  // The hub changes the other line's price: the wholesale line keeps its price and its name.
+  assert.equal(await extras.change(fx.storeId, { orderNumber: o.orderNumber, items: [{ sku: fx.jas.sku, unitPriceMinor: 135_000 }], reason: "Damaged sack", by: "lucy", role: "owner" }), null);
+  const after = (await fx.read(o.id)).items;
+  assert.deepEqual([after[0]!.unitPriceMinor, after[0]!.priceOverrideReason], [140_000, "Wholesale price (SE Corp Hub)"]);
+  assert.match(after[1]!.priceOverrideReason ?? "", /^Damaged sack/);
 });

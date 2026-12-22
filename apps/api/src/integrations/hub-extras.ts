@@ -3,6 +3,8 @@
 //
 //   kiloIds     per-kilo rice is weighed at the counter, so the Page is never offered it.
 //   costs       what one of each item costs the store, for the hub owner's "You earn per sack" (owners only there).
+//   about       what else the hub should know of each item: hidden at the Page's store or waiting for review (no Page
+//               offers it then), the owner's lowest price, the sack size, and who changed its price last and why.
 //   afterPlace  a hub order goes under its customer (found by the hub's reference, else by mobile number, else
 //               made), so a Facebook customer earns points and has one history here; and a line the hub sold at
 //               another price than ours is marked as a changed price, with why and who.
@@ -21,7 +23,12 @@ import { MAX_REASON_LENGTH } from "../domain/price-override.js";
 import { dayRange, manilaDate } from "../domain/reports.js";
 import { bookLines, salesBook } from "../reports/sales-book.js";
 import type { OrderEditLine } from "../admin/order-admin.service.js";
-import type { HubDay, HubDayPart, HubExtras, HubPriceChange, PlacedInfo } from "./hub-orders.service.js";
+import { mainLocationId } from "../domain/main-store.js";
+import { pagePriceReason } from "../domain/page-price.js";
+import type { HubDay, HubDayPart, HubExtras, HubItemAbout, HubPriceChange, PlacedInfo } from "./hub-orders.service.js";
+
+/** How far back a price change is still news to the hub, which may have been out of reach for a while. */
+const PRICE_NEWS_DAYS = 7;
 
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
 
@@ -218,6 +225,37 @@ export function hubExtras(prisma: PrismaClient, replaceItems: ReplaceItems): Omi
       return out;
     },
 
+    async about(storeId, locationId) {
+      const at = locationId ?? (await mainLocationId(prisma, storeId));
+      const lately = new Date(Date.now() - PRICE_NEWS_DAYS * 86_400_000);
+      const [products, hidden, own, history] = await Promise.all([
+        prisma.product.findMany({ where: { storeId, isActive: true }, select: { id: true, reviewStatus: true, floorPriceMinor: true, stockBaseUnit: true, stockBaseQuantity: true } }),
+        at ? prisma.productHiddenAt.findMany({ where: { storeId, warehouseId: at }, select: { productId: true } }) : [],
+        // Every own price here, not only the new ones: it is this price that is sent, whoever changed the main one.
+        locationId ? prisma.locationPrice.findMany({ where: { storeId, warehouseId: locationId }, select: { productId: true, priceMinor: true, updatedBy: true, updatedAt: true } }) : [],
+        prisma.priceHistory.findMany({ where: { storeId, field: "PRICE", warehouseId: null, createdAt: { gte: lately } }, orderBy: { createdAt: "asc" }, select: { productId: true, newMinor: true, reason: true, changedById: true } }),
+      ]);
+      const hid = new Set(hidden.map((h) => h.productId));
+      const last = new Map(history.map((h) => [h.productId, { minor: h.newMinor, why: h.reason ?? "", who: h.changedById }]));
+      for (const p of own) {
+        if (p.updatedAt >= lately) last.set(p.productId, { minor: p.priceMinor, why: "", who: p.updatedBy });
+        else last.delete(p.productId);
+      }
+      const ids = [...new Set([...last.values()].map((l) => l.who).filter((x): x is string => !!x))];
+      const names = new Map((ids.length ? await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : []).map((u) => [u.id, u.name?.trim() ?? ""]));
+      const out = new Map<string, HubItemAbout>();
+      for (const p of products) {
+        // Merged items are switched off, so only these two are left to hold back.
+        const held = p.reviewStatus === "FOR_REVIEW" ? "review" : hid.has(p.id) ? "hidden" : undefined;
+        const grams = (p.stockBaseUnit ?? "").toLowerCase() === "g" && (p.stockBaseQuantity ?? 0) > 1 ? p.stockBaseQuantity! : undefined;
+        const l = last.get(p.id);
+        const priced = l ? { minor: l.minor, why: l.why.trim().slice(0, 120), by: (l.who ? names.get(l.who) ?? "" : "").slice(0, 60) } : undefined;
+        if (held || p.floorPriceMinor || grams || priced)
+          out.set(p.id, { ...(held ? { held } : {}), ...(p.floorPriceMinor ? { floorMinor: p.floorPriceMinor } : {}), ...(grams ? { grams } : {}), ...(priced ? { priced } : {}) });
+      }
+      return out;
+    },
+
     async afterPlace(storeId, orderNumber, info) {
       const order = await prisma.order.findFirst({
         where: { storeId, orderNumber, source: "hub" },
@@ -234,7 +272,7 @@ export function hubExtras(prisma: PrismaClient, replaceItems: ReplaceItems): Omi
         if (!line || line.priceOverridden) continue;
         await prisma.orderItem.update({
           where: { id: line.id },
-          data: { priceOverridden: true, priceOverrideReason: hubPriceReason(info.priceReason, info.priceBy), priceOverriddenAt: new Date(), catalogUnitPriceMinor: r.catalogUnitPriceMinor },
+          data: { priceOverridden: true, priceOverrideReason: r.level ? pagePriceReason(r.level) : hubPriceReason(info.priceReason, info.priceBy), priceOverriddenAt: new Date(), catalogUnitPriceMinor: r.catalogUnitPriceMinor },
         });
       }
     },

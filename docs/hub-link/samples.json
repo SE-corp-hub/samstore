@@ -1,0 +1,44 @@
+{
+  "about": "Sample messages of the link between Sam Store and SE Corp Hub. The SAME file is kept in both repositories (Sam Store: docs/hub-link/samples.json, the hub: test/hub-link-samples.json) and read by the tests of both. Change it in both, in the same step, and raise the link number when a field is added to an order.",
+  "link": 4,
+  "goods": {
+    "store": "sam-store",
+    "location": "S3",
+    "products": [
+      {
+        "sku": "DINO-25",
+        "name": "Samrice Dinorado 25kg",
+        "category": "Premium",
+        "priceMinor": 145000,
+        "available": 40,
+        "costMinor": 125000,
+        "floorMinor": 135000,
+        "grams": 25000,
+        "priceWhy": "New delivery price",
+        "priceBy": "Lucy"
+      },
+      { "sku": "JAS-5", "name": "Samrice Jasmine", "category": "Small packs", "priceMinor": 32000, "available": 12, "grams": 5000 }
+    ],
+    "held": [
+      { "sku": "SINA-25", "name": "Samrice Sinandomeng 25kg", "why": "hidden" },
+      { "sku": "M-0001", "name": "Bagong Bigas 25kg", "why": "review" }
+    ]
+  },
+  "order": {
+    "storeSlug": "sam-store",
+    "idempotencyKey": "hub-order-1",
+    "externalRef": "#1",
+    "channel": "messenger",
+    "pageName": "Samrice Lipa",
+    "customerName": "Maria Santos",
+    "customerPhone": "09171234567",
+    "deliveryType": "delivery",
+    "address": "123 Rizal St, Brgy. Sabang, Lipa City",
+    "items": [{ "sku": "DINO-25", "name": "Samrice Dinorado 25kg", "quantity": 10, "unitPriceMinor": 140000 }],
+    "priceLevel": "Wholesale",
+    "locationCode": "S3",
+    "paymentMethod": "cod",
+    "discountMinor": 0,
+    "deliveryFeeMinor": 0
+  }
+}
