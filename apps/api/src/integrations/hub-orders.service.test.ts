@@ -488,6 +488,18 @@ function withExtras(extras: ConstructorParameters<typeof HubOrderService>[11]) {
   return { ...b, svc };
 }
 
+test("the hub gets what an item costs where the store knows it, and nothing for an item with no cost yet", async () => {
+  const asked: (string | null)[] = [];
+  const { svc } = withExtras({ costs: async (_store, loc) => (asked.push(loc), new Map([["prod-dino-25", 125_000]])) });
+  const list = await svc.products("sam-store");
+  assert.equal(list?.find((p) => p.sku === "DINO-25")?.costMinor, 125_000);
+  const jas = list?.find((p) => p.sku === "JAS-25");
+  assert.ok(jas && !("costMinor" in jas), "no cost yet: the field is left out");
+  assert.deepEqual(asked, [null], "the main store's list asks for the main store's cost");
+  // A Sam Store that has no cost part at all sends the list as before.
+  assert.ok((await build().svc.products("sam-store"))?.every((p) => !("costMinor" in p)));
+});
+
 test("rice sold per kilo is never offered to the Page, and an order for it is refused in plain words", async () => {
   const { svc, orders } = withExtras({ kiloIds: async () => new Set(["prod-jas-25"]) });
   assert.deepEqual((await svc.products("sam-store"))?.map((p) => p.sku), ["DINO-25"]);

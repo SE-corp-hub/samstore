@@ -31,6 +31,7 @@ after(async () => {
     await prisma.customer.deleteMany({ where: { id: { in: [...customerIds, ...mine.map((m) => m.customerId)] } } });
     await prisma.stockLevel.deleteMany({ where });
     await prisma.product.deleteMany({ where });
+    await prisma.storeSettings.deleteMany({ where });
     await prisma.warehouse.deleteMany({ where });
     await prisma.store.deleteMany({ where: { id: { in: storeIds } } });
   }
@@ -72,6 +73,31 @@ async function fixture() {
   const read = (id: string) => prisma.order.findUniqueOrThrow({ where: { id }, include: { items: { orderBy: { productName: "asc" } } } });
   return { storeId: store.id, main, ers, dino, jas, kilo, order, read };
 }
+
+test("what each item costs, for the hub owner: the product's cost, or the shelf's own where the store counts per location", async () => {
+  const fx = await fixture();
+  // One cost per product: the same at every location. An item with no cost yet is left out.
+  assert.deepEqual([...(await extras.costs(fx.storeId, null))].sort(), [[fx.dino.id, 125_000], [fx.kilo.id, 5_000]].sort());
+  assert.equal((await extras.costs(fx.storeId, fx.ers.id)).get(fx.dino.id), 125_000);
+  // Cost per location: Extra Rice Store's shelf has its own cost for Dinorado, and for Jasmine (no product cost).
+  await prisma.storeSettings.upsert({ where: { storeId: fx.storeId }, update: { costMode: "PER_LOCATION" }, create: { storeId: fx.storeId, costMode: "PER_LOCATION" } });
+  await prisma.stockLevel.updateMany({ where: { storeId: fx.storeId, warehouseId: fx.ers.id, productId: fx.dino.id }, data: { costMinor: 128_000 } });
+  await prisma.stockLevel.updateMany({ where: { storeId: fx.storeId, warehouseId: fx.ers.id, productId: fx.jas.id }, data: { costMinor: 118_000 } });
+  const atErs = await extras.costs(fx.storeId, fx.ers.id);
+  assert.equal(atErs.get(fx.dino.id), 128_000);
+  assert.equal(atErs.get(fx.jas.id), 118_000);
+  // The main list (no location) and a shelf with no cost of its own keep the product's cost.
+  const main = await extras.costs(fx.storeId, null);
+  assert.equal(main.get(fx.dino.id), 125_000);
+  assert.equal(main.has(fx.jas.id), false);
+  assert.equal((await extras.costs(fx.storeId, fx.main.id)).get(fx.dino.id), 125_000);
+  // A consignment store sells the main store's rice: its sales are measured against the main store's cost.
+  await prisma.warehouse.update({ where: { id: fx.ers.id }, data: { consignment: true } });
+  assert.equal((await extras.costs(fx.storeId, fx.ers.id)).get(fx.dino.id), 125_000);
+  // Another store's costs are never in the answer.
+  const other = await fixture();
+  assert.equal((await extras.costs(other.storeId, null)).has(fx.dino.id), false);
+});
 
 test("only the per-kilo items are kept off the Page", async () => {
   const fx = await fixture();

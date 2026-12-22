@@ -105,6 +105,12 @@ export interface HubDayPart {
 export interface HubExtras {
   /** The ids of the store's per-kilo items: the hub sells whole sacks and packs only. */
   kiloIds: (storeId: string) => Promise<Set<string>>;
+  /**
+   * What one of each product costs the store, by product id (the latest buying cost; a location's own shelf cost
+   * where the store counts cost per location). Products with no cost yet are left out. For the hub owner's
+   * "You earn per sack": the hub shows it to owners only.
+   */
+  costs: (storeId: string, locationId: string | null) => Promise<Map<string, number>>;
   afterPlace: (storeId: string, orderNumber: string, info: PlacedInfo) => Promise<void>;
   /** Null when the price is changed (or already was), else why not, in words staff read in the hub. */
   change: (storeId: string, change: HubPriceChange) => Promise<string | null>;
@@ -115,6 +121,7 @@ export interface HubExtras {
 }
 const NO_EXTRAS: HubExtras = {
   kiloIds: async () => new Set(),
+  costs: async () => new Map(),
   afterPlace: async () => {},
   change: async () => "This Sam Store cannot take price changes from the hub yet",
   days: async () => [],
@@ -253,7 +260,7 @@ export class HubOrderService {
   }
 
   /** The store's active items with what can still be sold, for the hub to copy: Sam Store owns names and prices. */
-  async products(storeSlug: string, locationCode?: string): Promise<{ sku: string; name: string; category: string | null; priceMinor: number; available: number }[] | null> {
+  async products(storeSlug: string, locationCode?: string): Promise<{ sku: string; name: string; category: string | null; priceMinor: number; available: number; costMinor?: number }[] | null> {
     const store = await this.stores.findBySlug(storeSlug);
     if (!store) return null;
     // The selling price is the linked location's own price where it has one (Menu > Prices), else the store's.
@@ -263,12 +270,15 @@ export class HubOrderService {
     const free = await this.freeFor(store.id, loc);
     // Per-kilo rice is weighed at the counter: the Page sells whole sacks and packs only, so it is not offered there.
     const kilo = await this.extras.kiloIds(store.id);
+    // What each one costs, where known, so the hub can show its owner what a sack earns. Never shown to staff there.
+    const costs = await this.extras.costs(store.id, loc);
     return (await this.catalog.listActiveProducts(store.id)).filter((p) => !kilo.has(p.id)).map((p) => ({
       sku: p.sku,
       name: p.name,
       category: p.categoryName,
       priceMinor: own.get(p.id) ?? p.priceMinor,
       available: free ? free.get(p.id) ?? 0 : Math.max(0, p.quantityOnHand - p.quantityReserved),
+      ...(costs.get(p.id) ? { costMinor: costs.get(p.id) } : {}),
     }));
   }
 
