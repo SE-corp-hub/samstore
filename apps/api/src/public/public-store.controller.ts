@@ -52,6 +52,12 @@ export class PublicStoreController {
     return { store: result.store, products: result.products };
   }
 
+  /** GET /public/stores/:slug/pages — the Facebook Pages to order on while the web shop is closed. */
+  @Get("stores/:slug/pages")
+  async orderPages(@Param("slug") slug: string) {
+    return { pages: slug.length > 120 ? [] : await this.stores.orderPages(slug) };
+  }
+
   /** POST /public/stores/:slug/messenger/opt-in?token= — website→Messenger bridge.
    *  Slug + token gated (same as the storefront). Sends stay suppressed by default;
    *  the response carries the honest portal status. A PSID is never guessed. */

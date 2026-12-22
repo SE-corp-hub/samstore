@@ -28,6 +28,19 @@ export class PublicStoreService {
   }
 
   /**
+   * Where to order instead when the web shop is closed: the Facebook Page of each store of this business that sells.
+   * An unknown name and a business with no Page saved both answer an empty list, so nothing is given away.
+   */
+  async orderPages(slug: string): Promise<{ name: string; url: string }[]> {
+    const places = await prisma.warehouse.findMany({
+      where: { store: { slug: slug.trim().toLowerCase(), status: "ACTIVE" }, isActive: true, type: "STORE", facebookPageUrl: { not: null } },
+      orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+      select: { name: true, facebookPageUrl: true },
+    });
+    return places.map((p) => ({ name: p.name, url: p.facebookPageUrl! }));
+  }
+
+  /**
    * Resolve a storefront by slug + link token. Returns null when the link is
    * unknown, revoked, inactive, or the token is missing/wrong (all → 404 at the
    * controller). The caller must not distinguish the failure mode.

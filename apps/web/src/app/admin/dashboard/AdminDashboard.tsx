@@ -219,6 +219,7 @@ export default function AdminDashboard() {
   // renders while the answer is still "none", and every tab answers 403.
   const [storesStatus, setStoresStatus] = useState<"loading" | "ready" | "error">("loading");
   const [refused, setRefused] = useState<string | null>(null); // a link to a screen this login may not open
+  const [agentClosed, setAgentClosed] = useState(false); // a Sales agent whose sign-in is closed (they use SE Corp Hub)
   const [waking, setWaking] = useState(false); // the sleeping beta server is starting up
   // Each time another screen opens, its title and content fade in once (two same-looking animations take turns,
   // so the fade plays again without re-making the screen).
@@ -276,6 +277,14 @@ export default function AdminDashboard() {
       if (mine.length > 0) {
         saveCopy(STORES_PATH, data, { perStore: false });
         applyStores(mine);
+        return;
+      }
+
+      if (data?.agentLoginClosed) {
+        saveCopy(STORES_PATH, data, { perStore: false }); // no store opens from the old saved copy
+        setStores([]);
+        setAgentClosed(true);
+        setStoresStatus("ready");
         return;
       }
 
@@ -408,6 +417,19 @@ export default function AdminDashboard() {
           <div className="spinner-border text-success mx-auto" aria-hidden="true"></div>
           <h4 className="mt-3 mb-2">Starting the server</h4>
           <p className="text-muted mb-0">It was asleep. This can take a minute or two — please wait, it opens by itself.</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (agentClosed) {
+    return (
+      <div className="container d-flex align-items-center justify-content-center" style={{ minHeight: "100vh" }}>
+        <div className="card shadow-sm p-4 text-center" style={{ width: "100%", maxWidth: 460 }}>
+          <i className="bi bi-box-arrow-up-right fs-1 text-secondary" aria-hidden="true"></i>
+          <h1 className="h4 mt-3 mb-2">This sign-in is closed</h1>
+          <p className="mb-3">Sales agents take orders in the SE Corp Hub now.</p>
+          <button type="button" className="btn btn-primary btn-lg w-100" onClick={logout}>Sign out</button>
         </div>
       </div>
     );
@@ -825,19 +847,30 @@ export default function AdminDashboard() {
 /**
  * Orders, with the agents' orders one tap away (2026-11-12: one place for every order instead of two
  * menu screens). Agent orders keep their own steps (approve, delivered, take payment).
+ * 2026-12-23: while the Sales agent sign-in is closed they show only until the last open one is finished.
  */
 function OrdersWithAgents() {
   const [which, setWhich] = useState<"all" | "agent">("all");
+  const [hasAgents, setHasAgents] = useState(false);
+  useEffect(() => {
+    let off = false;
+    void (async () => {
+      const s = await cachedGet<{ agentLoginOn?: boolean }>("/admin/settings");
+      const open = s?.agentLoginOn || !!(await cachedGet<{ orders?: unknown[] }>("/admin/agent-orders?view=open"))?.orders?.length;
+      if (!off) setHasAgents(open);
+    })();
+    return () => { off = true; };
+  }, []);
   return (
     <>
-      <div className="d-flex flex-wrap gap-2 mb-3" role="group" aria-label="Which orders">
+      {(hasAgents || which === "agent") && <div className="d-flex flex-wrap gap-2 mb-3" role="group" aria-label="Which orders">
         <button type="button" className={`btn btn-lg ${which === "all" ? "btn-primary" : "btn-outline-primary"}`} aria-pressed={which === "all"} onClick={() => setWhich("all")}>
           <i className="bi bi-receipt me-1" aria-hidden="true"></i>All orders
         </button>
         <button type="button" className={`btn btn-lg ${which === "agent" ? "btn-primary" : "btn-outline-primary"}`} aria-pressed={which === "agent"} onClick={() => setWhich("agent")}>
           <i className="bi bi-person-lines-fill me-1" aria-hidden="true"></i>Agent orders
         </button>
-      </div>
+      </div>}
       {which === "all" ? <OrdersPanel onAgentOrders={() => setWhich("agent")} /> : <AgentOrdersPanel />}
     </>
   );

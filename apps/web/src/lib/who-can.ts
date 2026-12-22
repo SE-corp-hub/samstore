@@ -33,7 +33,7 @@ export const RULES: Rule[] = [
   { id: "vat", what: "VAT and tax", where: "Settings → VAT and tax", scope: "business", rights: { owner: "yes", manager: "look", head: "no", staff: "no" } },
   { id: "credit", what: "Credit (utang) rules for new customers", where: "Settings → Credit", scope: "business", rights: { owner: "yes", manager: "look", head: "no", staff: "no" } },
   { id: "quotaPromo", what: "Quota promo", where: "Settings → Quota promo", scope: "business", rights: { owner: "yes", manager: "look", head: "no", staff: "no" } },
-  { id: "onlineShop", what: "Online shop, Messenger and points", where: "Settings → Online shop, Messenger", scope: "business", rights: { owner: "yes", manager: "look", head: "no", staff: "no" } },
+  { id: "onlineShop", what: "Online shop, agent sign-in, Messenger and points", where: "Settings → Online shop and agents, Messenger", scope: "business", rights: { owner: "yes", manager: "look", head: "no", staff: "no" } },
   { id: "businessLock", what: "PIN lock for the whole business", where: "Settings → PIN lock", scope: "business", rights: { owner: "yes", manager: "no", head: "no", staff: "no" } },
   { id: "locations", what: "Add a store, rename it, where it takes rice from", where: "Menu → Locations", scope: "business", rights: { owner: "yes", manager: "look", head: "no", staff: "no" } },
   { id: "productAdd", what: "Add a new rice (a manager's opening stock goes to their own store; counter logins: \"+ New item\" on POS, the owner checks it)", where: "Products → New product", scope: "business", rights: { owner: "yes", manager: "yes", head: "look", staff: "look" } },

@@ -38,6 +38,7 @@ import { OrderAdminService, type OrderEditLine } from "./order-admin.service.js"
 import { POS_SERVICE, type PosService } from "../pos/pos.service.js";
 import { StoreSettingsService } from "./store-settings.service.js";
 import { rotateStoreLinkToken, revokeStoreLink } from "./store-settings.service.js";
+import { agentLoginOpen, setAgentLogin } from "../auth/agent-login.js";
 import { VoucherAdminService } from "./voucher-admin.service.js";
 import { StoreAdminService } from "./store-admin.service.js";
 import { AnalyticsService } from "./analytics.service.js";
@@ -127,7 +128,12 @@ export class AdminController {
       where: { userId: user.sub, status: "ACTIVE" },
       include: { store: { select: { id: true, name: true, slug: true } } },
     });
-    return { stores: memberships.map((m) => ({ id: m.store.id, name: m.store.name, slug: m.store.slug, role: m.role })) };
+    // A Sales agent whose sign-in is closed reaches nothing there (auth/agent-login.ts): the screen says so.
+    const open = await Promise.all(memberships.map((m) => m.role !== "SALES_AGENT" || agentLoginOpen(m.storeId)));
+    return {
+      stores: memberships.filter((_, i) => open[i]).map((m) => ({ id: m.store.id, name: m.store.name, slug: m.store.slug, role: m.role })),
+      ...(open.includes(false) ? { agentLoginClosed: true } : {}),
+    };
       }
 
       // ─────────────────────────────── v6: store status & data (platform admin) ───────────────────────────────
@@ -1465,6 +1471,19 @@ export class AdminController {
     const result = await revokeStoreLink(storeId);
     if (!result.ok) throw new HttpException(result.error, statusFor(result.error));
     // The Store Link screen reads GET /admin/settings, kept for a minute: without this it went on showing the old link.
+    await cacheBust(cacheKey("settings", storeId));
+    return { ...result.value, storeId };
+  }
+
+  /** POST /admin/agent-login — { on }: open or close the Sales agent sign-in (the owner; audited). */
+  @Post("agent-login")
+  async setAgentLogin(@Req() req: Request & { user?: AuthPrincipal }, @Body() body: { on?: unknown }, @Headers("x-store-id") headerStoreId?: string) {
+    const user = req.user;
+    requireUser(user);
+    const { storeId } = await resolveTenant(user, headerStoreId, TENANT_ROLES.MANAGE);
+    if (typeof body?.on !== "boolean") throw new HttpException({ type: "validation", errors: ["Agent sign-in: open or closed"] }, HttpStatus.UNPROCESSABLE_ENTITY);
+    const result = await setAgentLogin(storeId, user.sub, "USER", body.on);
+    if (!result.ok) throw new HttpException(result.error, statusFor(result.error));
     await cacheBust(cacheKey("settings", storeId));
     return { ...result.value, storeId };
   }

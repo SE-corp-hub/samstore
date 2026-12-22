@@ -12,6 +12,7 @@ import { prisma } from "../persistence/prisma-repositories.js";
 import type { AuthPrincipal } from "./auth.guard.js";
 import { TENANT_ROLES, KEY_BY_SET } from "./capability-sets.js";
 import { effectiveRoleSets } from "./role-permissions.js";
+import { AGENT_LOGIN_CLOSED, agentLoginOpen } from "./agent-login.js";
 import { getMemberships } from "./membership-cache.js";
 
 export type TenantContext = { storeId: string; role: string };
@@ -81,7 +82,9 @@ export async function resolveTenant(
     // checks) falls through to the raw membership check = default-permissive.
     const key = KEY_BY_SET.get(allowed);
     const effective = key ? (await effectiveRoleSets(ctx.storeId))[key as string] ?? allowed : allowed;
-    if (!(effective as readonly string[]).includes(ctx.role)) forbidden("Not authorized");
+    if (!(effective as readonly string[]).includes(ctx.role)) {
+      forbidden(ctx.role === "SALES_AGENT" && !(await agentLoginOpen(ctx.storeId)) ? AGENT_LOGIN_CLOSED : "Not authorized");
+    }
   }
   return ctx;
 }

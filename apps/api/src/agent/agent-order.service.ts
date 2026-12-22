@@ -201,14 +201,14 @@ export class AgentOrderService {
 
   // ─────────────────────────── the store ───────────────────────────
 
-  /** Agent orders for this person's location: waiting, in progress, or done (last 30 days). */
+  /** Agent orders for this person's location: waiting, in progress, both (open), or done (last 30 days). */
   async forStore(storeId: string, actor: Actor, view: string | undefined) {
     if (actor.role === "SALES_AGENT") return [];
     const where: Prisma.OrderWhereInput = {
       storeId, source: "AGENT",
       ...(!seesAllStores(actor) ? { sellingLocationId: actor.homeLocationId ?? "__no_store__" } : {}), // 2026-11-22: managers too
       ...(view === "done" ? { status: { in: ["COMPLETED", "CANCELLED"] }, updatedAt: { gte: new Date(Date.now() - 30 * 86_400_000) } }
-        : view === "active" ? { status: "CONFIRMED" } : { status: "RECEIVED" }),
+        : view === "active" ? { status: "CONFIRMED" } : view === "open" ? { status: { in: ["RECEIVED", "CONFIRMED"] } } : { status: "RECEIVED" }),
     };
     const rows = await prisma.order.findMany({ where, include: orderInclude, orderBy: { createdAt: "asc" }, take: 200 });
     const agents = new Map((await prisma.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.agentUserId ?? ""))] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));

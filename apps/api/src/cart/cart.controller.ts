@@ -13,6 +13,7 @@ import type { ApiError } from "@sam-store/contracts";
 import { CartService, CART_SERVICE } from "./cart.service.js";
 import { Inject } from "@nestjs/common";
 import { assertDto, CART_ADD_DTO, CART_QTY_DTO } from "../security/validate.js";
+import { shopOpenForProduct } from "../public/shop-door.js";
 
 function statusFor(error: ApiError): HttpStatus {
   switch (error.type) {
@@ -62,6 +63,7 @@ export class CartController {
     addons?: { addonId: string; optionId: string }[];
   }) {
     const dto = assertDto<{ productId: string; quantity: number; variantId?: string; addons?: { addonId: string; optionId: string }[] }>(body, CART_ADD_DTO);
+    await shopOpenForProduct(dto.productId);
     const r = await this.carts.addItem(token, dto.productId, dto.quantity, {
       variantId: dto.variantId,
       addons: dto.addons,

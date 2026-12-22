@@ -79,7 +79,7 @@ export class AgentOrderController {
     return { storeId, orders: await this.orders.mine(storeId, actor) };
   }
 
-  /** GET /admin/agent-orders?view=waiting|active|done — the store's agent orders. */
+  /** GET /admin/agent-orders?view=waiting|active|open|done — the store's agent orders. */
   @Get("agent-orders")
   async forStore(@Req() req: Req_, @Query("view") view?: string, @Headers("x-store-id") h?: string) {
     const { storeId, actor } = await this.staff(req, h);
