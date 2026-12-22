@@ -87,7 +87,7 @@ export function retryFailed(id: string): boolean {
 }
 export const QUEUE_EVENT = EVENT;
 
-const NEEDS_SIGNAL = "No signal, so the suki reward can't be used now. Try again, or take it off this sale.";
+const needsSignal = (what: string) => `No signal, so the ${what} can't be used now. Try again, or take it off this sale.`;
 
 /** How long a step waits for the server before it is kept on the tablet instead (a sleeping server, weak signal). */
 export const SEND_WAIT_MS = 15_000;
@@ -109,10 +109,10 @@ async function post(path: string, body: unknown, key: string, waitMs?: number) {
  * are already waiting it joins the end of the line, so they reach the server in the order made.
  * A server that has not answered within SEND_WAIT_MS (asleep, weak signal) counts as no signal,
  * and while the screens already work from the saved copy the step is kept at once (no wait at the counter).
- * `now`: the step only makes sense with the internet (a suki reward, given by SE Corp Hub), so it is never kept: with
+ * `now`: the step only makes sense with the internet ("suki reward", "promo code": SE Corp Hub gives it), so it is never kept: with
  * no signal the answer is a refusal. Sent again with the same body, a step that did arrive is still done once.
  */
-export async function sendStep(path: string, body: unknown, label: string, view?: unknown, now = false): Promise<StepResult> {
+export async function sendStep(path: string, body: unknown, label: string, view?: unknown, now?: string | false): Promise<StepResult> {
   const id = newSaleKey();
   const noSignal = typeof navigator !== "undefined" && navigator.onLine === false;
   if (!isOffline() && (now || queuedSteps().length === 0)) {
@@ -124,7 +124,7 @@ export async function sendStep(path: string, body: unknown, label: string, view?
       /* no signal mid-send: queue it with the SAME key — if it did arrive, the server answers once */
     }
   }
-  if (now) return { status: "sent", ok: false, data: { message: NEEDS_SIGNAL } };
+  if (now) return { status: "sent", ok: false, data: { message: needsSignal(now) } };
   const items = allSteps();
   const by = getAdminUserId();
   const byName = getAuthItem("samstore.admin.email");

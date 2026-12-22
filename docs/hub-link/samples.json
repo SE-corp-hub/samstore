@@ -1,6 +1,6 @@
 {
   "about": "Sample messages of the link between Sam Store and SE Corp Hub. The SAME file is kept in both repositories (Sam Store: docs/hub-link/samples.json, the hub: test/hub-link-samples.json) and read by the tests of both. Change it in both, in the same step, and raise the link number when a field is added to an order.",
-  "link": 7,
+  "link": 8,
   "goods": {
     "store": "sam-store",
     "location": "S3",
@@ -99,7 +99,9 @@
           "name": "Rice Week",
           "gives": "₱50 off every sack with the code RICEWEEK",
           "rules": "Any order · once per customer",
-          "until": "Until Dec 31"
+          "until": "Until Dec 31",
+          "code": "RICEWEEK",
+          "counter": true
         },
         {
           "name": "Free item for new customers",
@@ -425,5 +427,139 @@
         "orderNumber": "SAM-000009"
       }
     ]
+  },
+  "code": {
+    "about": "A promo code at the counter. Sam Store asks if it is good for the sale on the screen (POST { code: ask }), asks with `use` to take it for a sale, and answers `codesAsked` in `codes`. `needsPhone`: a code that works once per customer needs a mobile number first.",
+    "good": {
+      "ask": {
+        "store": "sam-store",
+        "location": "S3",
+        "code": "riceweek",
+        "sumMinor": 290000,
+        "sacks": 2,
+        "phone": "0917 123 4567"
+      },
+      "answer": {
+        "code": {
+          "code": "RICEWEEK",
+          "name": "Rice Week (RICEWEEK)",
+          "gives": "₱50 off every sack",
+          "offMinor": 5000,
+          "percent": 0,
+          "perSack": true,
+          "minMinor": 0,
+          "amountMinor": 10000
+        }
+      }
+    },
+    "needsPhone": {
+      "ask": {
+        "store": "sam-store",
+        "location": "S3",
+        "code": "RICEWEEK",
+        "sumMinor": 290000,
+        "sacks": 2
+      },
+      "answer": {
+        "error": "The promo code RICEWEEK works once per customer. Type their mobile number.",
+        "need": "phone"
+      }
+    },
+    "use": {
+      "ask": {
+        "store": "sam-store",
+        "location": "S3",
+        "code": "RICEWEEK",
+        "sumMinor": 290000,
+        "sacks": 2,
+        "id": "sc-maria",
+        "phone": "09171234567",
+        "use": "sale:tablet-5"
+      },
+      "answer": {
+        "code": {
+          "code": "RICEWEEK",
+          "name": "Rice Week (RICEWEEK)",
+          "gives": "₱50 off every sack",
+          "offMinor": 5000,
+          "percent": 0,
+          "perSack": true,
+          "minMinor": 0,
+          "amountMinor": 10000
+        }
+      }
+    },
+    "refused": {
+      "ask": {
+        "store": "sam-store",
+        "location": "S3",
+        "code": "RICEWEEK",
+        "sumMinor": 145000,
+        "sacks": 1,
+        "phone": "09171234567",
+        "use": "sale:tablet-6"
+      },
+      "answer": {
+        "error": "The promo code RICEWEEK works once per customer, and this mobile number has used it."
+      }
+    },
+    "codesAsked": ["sale:tablet-5"],
+    "codes": [
+      {
+        "key": "sale:tablet-5",
+        "state": "sold",
+        "orderNumber": "SAM-000010"
+      }
+    ],
+    "money": {
+      "about": "What a code takes off a sale of sumMinor and so many sacks. Both systems work these out with their own code and must agree.",
+      "cases": [
+        {
+          "why": "pesos off the sale",
+          "offMinor": 5000,
+          "percent": 0,
+          "perSack": false,
+          "sumMinor": 145000,
+          "sacks": 1,
+          "amountMinor": 5000
+        },
+        {
+          "why": "pesos off every sack",
+          "offMinor": 5000,
+          "percent": 0,
+          "perSack": true,
+          "sumMinor": 435000,
+          "sacks": 3,
+          "amountMinor": 15000
+        },
+        {
+          "why": "a 5 kg pack is a fifth of a sack",
+          "offMinor": 5000,
+          "percent": 0,
+          "perSack": true,
+          "sumMinor": 29500,
+          "sacks": 0.2,
+          "amountMinor": 1000
+        },
+        {
+          "why": "a percent, down to the centavo",
+          "offMinor": 0,
+          "percent": 10,
+          "perSack": false,
+          "sumMinor": 36815,
+          "sacks": 0.25,
+          "amountMinor": 3681
+        },
+        {
+          "why": "never more than the sale",
+          "offMinor": 50000,
+          "percent": 0,
+          "perSack": false,
+          "sumMinor": 32000,
+          "sacks": 0.2,
+          "amountMinor": 32000
+        }
+      ]
+    }
   }
 }

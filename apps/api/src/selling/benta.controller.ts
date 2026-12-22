@@ -74,6 +74,16 @@ export class BentaController {
     return unwrap(await this.benta.sukiCard(storeId, actor, str(locationId), str(customerId)));
   }
 
+  /**
+   * GET /admin/benta/promo-code?code=&locationId=&customerId=&phone=&sumMinor=&sacks= — is this promo code good for the
+   * sale on the screen? { code } with what it gives, or { why } in words for the staff (needPhone: ask for a mobile number).
+   */
+  @Get("benta/promo-code")
+  async promoCode(@Req() req: Req_, @Query() q: Record<string, unknown>, @Headers("x-store-id") h?: string) {
+    const { storeId, actor } = await this.ctx(req, h);
+    return unwrap(await this.benta.promoCode(storeId, actor, { code: str(q.code), locationId: str(q.locationId), customerId: str(q.customerId), phone: str(q.phone), sumMinor: Number(q.sumMinor), sacks: Number(q.sacks) }));
+  }
+
   /** POST /admin/benta/customer-prices — { customerId, productId, priceMinor } (owner/manager). */
   @Post("benta/customer-prices")
   async customerPriceSet(@Req() req: Req_, @Body() body: Record<string, unknown>, @Headers("x-store-id") h?: string) {
@@ -129,7 +139,7 @@ export class BentaController {
       customerId: str(body?.customerId), customerName: str(body?.customerName),
       newCustomerName: str(body?.newCustomerName), newCustomerPhone: str(body?.newCustomerPhone), newCustomerAddress: str(body?.newCustomerAddress), signatures: signaturesFrom(body?.signatures),
       paperSlip: paper ? { slipNo: paper.slipNo, occurredAt: paper.occurredAt } : undefined,
-      soldAt: body?.soldAt, cashToOwner: body?.cashToOwner === true, sukiOffMinor: body?.sukiOffMinor,
+      soldAt: body?.soldAt, cashToOwner: body?.cashToOwner === true, sukiOffMinor: body?.sukiOffMinor, promoCode: obj(body?.promoCode),
     }));
   }
 

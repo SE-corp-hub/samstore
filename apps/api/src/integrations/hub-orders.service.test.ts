@@ -2,8 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CheckoutService } from "../checkout/checkout.service.js";
-import { HUB_LINK_VERSION, HUB_PRICE_LEVELS, HubOrderService, askHubCard, askHubCheck, hubLinkStatus, hubPromosToday, hubSecretOk, readHubCheck, startHubSync, syncWithHub, underLowest, type HubItemAbout, type HubOrderRequest, type PlacedInfo } from "./hub-orders.service.js";
+import { HUB_LINK_VERSION, HUB_PRICE_LEVELS, HubOrderService, askHubCard, askHubCheck, askHubCode, hubLinkStatus, hubPromosToday, hubSecretOk, hubTakesCodes, readHubCheck, startHubSync, syncWithHub, underLowest, type HubItemAbout, type HubOrderRequest, type PlacedInfo } from "./hub-orders.service.js";
 import type { HubCheckAsk } from "./hub-promo-check.js";
+import { type HubCodeAnswer, type HubCodeAsk, readHubCode } from "./hub-code.js";
 import { type HubCardAnswer, type HubCardAsk, type HubRewardNews, readHubCard } from "./hub-suki.js";
 import { checkDto, HUB_ORDER_DTO } from "../security/validate.js";
 import {
@@ -482,7 +483,7 @@ test("every call says what this Sam Store understands, so a newer hub sends an o
     return Response.json(init.method === "POST" ? { ok: true } : { stores: ["sam-store"], orders: [] });
   }) as unknown as typeof fetch;
   await syncWithHub(svc, "https://hub.example", "h".repeat(40), hub);
-  assert.deepEqual(seen, ["7", "7"]);
+  assert.deepEqual(seen, ["8", "8"]);
 });
 
 /** A service with the database parts of the link (integrations/hub-extras.ts) replaced by what the test gives. */
@@ -658,6 +659,7 @@ const SAMPLES = JSON.parse(readFileSync(new URL("../../../../docs/hub-link/sampl
   prices: { mark: string; lists: unknown[] };
   specials: unknown[];
   suki: Record<"card" | "none" | "use" | "refused", { ask: HubCardAsk; answer: HubCardAnswer }> & { rewardsAsked: string[]; rewards: HubRewardNews[] };
+  code: Record<"good" | "needsPhone" | "use" | "refused", { ask: HubCodeAsk; answer: HubCodeAnswer }> & { codesAsked: string[]; codes: HubRewardNews[] };
 };
 
 /** The store of the sample messages: two items for sale, one by the kilo, one hidden at S3, one still for review. */
@@ -829,20 +831,23 @@ test("the price list for the counter: its mark goes back to the hub, and it is a
   assert.deepEqual(kept.filter((k) => (k as unknown[][])[0]!.length === 3), [[["sam-store", "S3", 3]]], "saved once");
 });
 
-test("the sample messages: the hub hears what became of each suki reward, on a full beat only", async () => {
+test("the sample messages: the hub hears what became of each suki reward and promo code, on a full beat only", async () => {
   const asked: unknown[] = [];
-  const { svc } = withExtras({ rewards: async (keys, stores) => { asked.push([keys, stores]); return SAMPLES.suki.rewards; } });
-  const sent: { rewards?: unknown }[] = [];
+  const { svc } = withExtras({
+    rewards: async (keys, stores) => { asked.push([keys, stores]); return SAMPLES.suki.rewards; },
+    codes: async (keys, stores) => { asked.push([keys, stores]); return SAMPLES.code.codes; },
+  });
+  const sent: { rewards?: unknown; codes?: unknown }[] = [];
   const hub = (async (_url: string, init: RequestInit = {}) => {
-    if (init.method !== "POST") return Response.json({ stores: ["sam-store"], orders: [], rewardsAsked: [...SAMPLES.suki.rewardsAsked, 5, ""] });
+    if (init.method !== "POST") return Response.json({ stores: ["sam-store"], orders: [], rewardsAsked: [...SAMPLES.suki.rewardsAsked, 5, ""], codesAsked: SAMPLES.code.codesAsked });
     sent.push(JSON.parse(String(init.body)));
     return Response.json({ ok: true });
   }) as unknown as typeof fetch;
   await syncWithHub(svc, "https://hub.example", "h".repeat(40), hub, { full: false });
   assert.deepEqual([asked, sent], [[], []]);
   await syncWithHub(svc, "https://hub.example", "h".repeat(40), hub);
-  assert.deepEqual(asked, [[SAMPLES.suki.rewardsAsked, ["sam-store"]]]);
-  assert.deepEqual(sent.map((b) => b.rewards), [SAMPLES.suki.rewards]);
+  assert.deepEqual(asked, [[SAMPLES.suki.rewardsAsked, ["sam-store"]], [SAMPLES.code.codesAsked, ["sam-store"]]]);
+  assert.deepEqual(sent.map((b) => [b.rewards, b.codes]), [[SAMPLES.suki.rewards, SAMPLES.code.codes]]);
 });
 
 test("the sample messages: a changed order is asked about, and only a real answer is taken", async () => {
@@ -885,9 +890,24 @@ test("the sample messages: a suki card is asked for, and only a real answer is t
     startHubSync(svc, "https://hub.example/", "h".repeat(40), 3_600_000);
     assert.deepEqual(await askHubCard(SAMPLES.suki.card.ask), SAMPLES.suki.card.answer);
     assert.deepEqual(sent, [{ card: SAMPLES.suki.card.ask }]);
+    // A promo code goes the same way; the counter offers it only where one runs today.
+    globalThis.fetch = (async (_url: string, init: RequestInit = {}) => {
+      sent.push(JSON.parse(String(init.body)));
+      return Response.json(SAMPLES.code.good.answer);
+    }) as unknown as typeof fetch;
+    assert.deepEqual(await askHubCode(SAMPLES.code.good.ask), SAMPLES.code.good.answer);
+    assert.deepEqual(sent.at(-1), { code: SAMPLES.code.good.ask });
+    assert.deepEqual([hubTakesCodes("sam-store", "s3"), hubTakesCodes("sam-store", "S1"), hubTakesCodes("other-store", "S1")], [true, false, false]);
     globalThis.fetch = (async () => Response.json({ message: "No" }, { status: 500 })) as unknown as typeof fetch;
     assert.equal(await askHubCard(SAMPLES.suki.card.ask), null);
+    assert.equal(await askHubCode(SAMPLES.code.good.ask), null);
   } finally {
     globalThis.fetch = quiet;
   }
+});
+
+test("the sample messages: only a real answer about a promo code is taken", () => {
+  for (const { answer } of [SAMPLES.code.good, SAMPLES.code.needsPhone, SAMPLES.code.use, SAMPLES.code.refused]) assert.deepEqual(readHubCode(answer), answer);
+  const { code } = SAMPLES.code.good.answer as { code: object };
+  for (const bad of [null, {}, { ok: true }, { back: true }, { code: "RICEWEEK" }, { code: { ...code, amountMinor: 0 } }, { code: { ...code, offMinor: -1 } }, { code: { ...code, percent: 101 } }, { code: { ...code, name: "" } }]) assert.equal(readHubCode(bad), null);
 });

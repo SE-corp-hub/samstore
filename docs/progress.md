@@ -1660,3 +1660,18 @@ Owner, 22 Dec 2026, "Next" on SE Corp Hub's "One agent, one list" plan: its gap 
 - **The sum does not change.** Delivery cash stays inside "cash in" and "cash you should have", as before. The line only names the part. The owner's choice: no new Received tap for staff.
 - **What counts as delivery cash:** the cash-on-delivery payment written when an order for delivery is handed over (`settleHandedOverOrder`; its note starts with `COD_NOTE`). Not a pick-up paid at the counter, and not an order paid before it went out.
 - Code: `cash/cash-book.ts` (`doorCashMinor`, `doorCashCount`), `selling/settle-sale.ts` (`COD_NOTE`), `cash/cash.service.ts`, `counts/count.service.ts`; web `CloseStore.tsx`, `CashPanel.tsx`. Test: `cash/cash-store.test.ts` (delivery cash).
+
+## 2026-12-22 — Promo codes at the counter (link number 8)
+
+Owner, 22 Dec 2026, "Next" on the Sam Store gap plan: its step 4 (gaps 6 and 18). No database change here.
+
+- **A promo code of SE Corp Hub works at the counter too.** On the order check there is a **Promo code** button, only where a code runs today. Staff type the code, and the money comes off the total with **Take off** beside it. All the code's rules are the hub's: its dates, its smallest order, how many can use it, once per customer.
+- **Counted once for the Page and the counter.** This store asks the hub when the code is typed (`GET /admin/benta/promo-code`, which asks `POST { code }`), and again when the sale is made: only then is it used, for this sale's own key. The last use can't be given twice. The server never takes the tablet's word for the amount.
+- **Once per customer needs a mobile number**: the one of the customer picked, else the screen asks for it.
+- **A code and the suki reward can go together**, the code first, as on the Page's order form. When the hub refuses one, nothing is sold, the other is given back, the refused one comes off the sale, and the screen says why.
+- **It needs the internet.** Offline the button says "Needs internet", and a sale with a code never waits in the tablet's queue. A sale without one works offline as before.
+- The code is a named discount of the sale (kind `code`), so it is in the order, the receipt and the sales report.
+- **The hub asks what became of it** (`codesAsked`, answered in `codes`): sold, cancelled or never saved. A cancelled or refunded sale frees the code again.
+- **Promos today** marks the promos that work here with "Counter too".
+- `x-samstore-link` is now 8. An older hub names no codes for the counter, so no button shows. Either side can go live first. `docs/hub-link/samples.json` has the new messages and sample sales (`code.money`) that both sides work out in their tests.
+- Code: `integrations/hub-code.ts` (new), `hub-suki.ts`, `hub-orders.service.ts`, `hub-extras.ts`, `selling/benta.service.ts`, `benta.controller.ts`, `domain/price-levels.ts`; web `CodeRow.tsx` (new), `BentaPanel.tsx`, `PromosTodayPanel.tsx`, `lib/promo-code.ts` (new), `lib/price-levels.ts`, `lib/offlineQueue.ts`. Tests: `hub-suki-db.test.ts` (3 new, with a cross-tenant check), `hub-orders.service.test.ts`, `lib/promo-code.test.ts` (new).

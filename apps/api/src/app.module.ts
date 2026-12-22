@@ -339,7 +339,7 @@ const CLAIM_SECRET = claimSecret(); // M11: no committed fallback (see security/
           hubTruckApplier(prisma),
           // Customers, changed prices, price changes from the hub and selling days (integrations/hub-extras.ts).
           // … and what each customer bought here, for the hub's customer cards (integrations/hub-buys.ts).
-          { ...hubExtras(prisma, (storeId, orderId, items, actorId, role) => new OrderAdminService().replaceOrderItems(storeId, orderId, items, actorId, role), (storeId, orderId) => checkPromos(prisma, askHubCheck, storeId, orderId)), buys: hubBuys(prisma), ...hubPrices(prisma), rewards: hubRewards(prisma) },
+          { ...hubExtras(prisma, (storeId, orderId, items, actorId, role) => new OrderAdminService().replaceOrderItems(storeId, orderId, items, actorId, role), (storeId, orderId) => checkPromos(prisma, askHubCheck, storeId, orderId)), buys: hubBuys(prisma), ...hubPrices(prisma), rewards: hubRewards(prisma), codes: hubRewards(prisma, "code") },
         ),
     },
   ],

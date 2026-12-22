@@ -1,14 +1,14 @@
 "use client";
 
 // Promos today: what each store's Facebook Page offers now, so the counter can answer a customer who asks. The list
-// comes from SE Corp Hub (its Promos page) about once a minute; nothing is set here. The promos work on orders sent to
-// the Page: the counter sells at its own prices (owner's decision, 22 Dec 2026), and the screen says so first.
+// comes from SE Corp Hub (its Promos page) about once a minute; nothing is set here. They are for orders on the Page.
+// The ones that work at the counter too (a promo code, the suki card) say so.
 
 import { useCallback, useEffect, useState } from "react";
 import { getAdminRole, getHomeLocation, isStoreLogin } from "../../lib/admin";
 import { savedThenFresh, useOffline } from "../../lib/offlineCache";
 
-interface Promo { name: string; gives: string; rules: string; until: string }
+interface Promo { name: string; gives: string; rules: string; until: string; counter?: boolean }
 interface PagePromos { page: string; store: string | null; locationId: string | null; list: Promo[] }
 interface Answer { on: boolean; at: string | null; pages: PagePromos[] }
 
@@ -35,7 +35,7 @@ export default function PromosTodayPanel() {
       <h1 className="h4 mb-2"><i className="bi bi-tag me-2" aria-hidden="true"></i>Promos today</h1>
       <div className="alert alert-info d-flex gap-2 mb-3" role="note">
         <i className="bi bi-info-circle-fill" aria-hidden="true"></i>
-        <div><b>For orders on the Facebook Page.</b> The counter sells at the counter price. If the customer wants the promo, ask them to order on the Page.</div>
+        <div><b>For orders on the Facebook Page.</b> Only the ones marked <b>Counter too</b> work here. For the others, ask the customer to order on the Page.</div>
       </div>
       {offline && data && <p className="text-muted mb-2">No internet. This is the list saved on this tablet.</p>}
       {!data && !failed && <p className="text-muted" role="status"><span className="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Opening the list…</p>}
@@ -53,7 +53,7 @@ export default function PromosTodayPanel() {
             <ul className="list-group list-group-flush">
               {p.list.map((x) => (
                 <li key={x.name} className="list-group-item">
-                  <span className="fw-bold d-block">{x.name}</span>
+                  <span className="fw-bold d-flex flex-wrap align-items-center gap-2">{x.name}{x.counter && <span className="badge text-bg-success">Counter too</span>}</span>
                   <span className="d-block fs-6">{x.gives}</span>
                   {(x.rules || x.until) && <span className="d-block text-muted">{[x.rules, x.until].filter(Boolean).join(" · ")}</span>}
                 </li>

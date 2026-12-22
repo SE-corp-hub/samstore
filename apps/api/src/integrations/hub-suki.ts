@@ -64,8 +64,8 @@ export function readHubCard(v: unknown): HubCardAnswer | null {
 /** How the reward shows on the order, the receipt and in Reports: the name a Page order's reward has too. */
 export const sukiPart = (amountMinor: number): DiscountPart => ({ kind: "suki", name: "Suki card reward", amountMinor });
 
-/** Did this sale take the reward? One rung up again without it has the same key, and its customer still has the reward. */
-const tookReward = (o: { discountParts: unknown }): boolean => readDiscountParts(o.discountParts).some((p) => p.kind === "suki");
+/** Did this sale take the reward (or a promo code)? One rung up again without it has the same key, and its customer still has it. */
+const tookReward = (o: { discountParts: unknown }, kind: "suki" | "code" = "suki"): boolean => readDiscountParts(o.discountParts).some((p) => p.kind === kind);
 
 /** The question about a customer of this store at one of its locations; null when either is not this store's. */
 async function askFor(prisma: PrismaClient, storeId: string, locationId: string, storeCustomerId: string): Promise<HubCardAsk | null> {
@@ -116,8 +116,8 @@ export async function giveBack(prisma: PrismaClient, ask: AskHubCard, storeId: s
   if (q) await quiet(ask, { ...q, back: sale.key });
 }
 
-/** The answer to the hub's `rewardsAsked`, for the stores it is linked to. */
-export function hubRewards(prisma: PrismaClient): (keys: string[], stores: string[]) => Promise<HubRewardNews[]> {
+/** The answer to the hub's `rewardsAsked`, or `codesAsked` for "code" (hub-code.ts), for the stores it is linked to. */
+export function hubRewards(prisma: PrismaClient, kind: "suki" | "code" = "suki"): (keys: string[], stores: string[]) => Promise<HubRewardNews[]> {
   return async (keys, stores) => {
     if (!keys.length || !stores.length) return [];
     const orders = await prisma.order.findMany({
@@ -127,7 +127,7 @@ export function hubRewards(prisma: PrismaClient): (keys: string[], stores: strin
     const by = new Map(orders.map((o) => [o.idempotencyKey, o]));
     return keys.map((key): HubRewardNews => {
       const o = by.get(key);
-      if (!o || !tookReward(o)) return { key, state: "none" };
+      if (!o || !tookReward(o, kind)) return { key, state: "none" };
       return { key, state: o.status === "CANCELLED" ? "cancelled" : "sold", orderNumber: o.orderNumber };
     });
   };
