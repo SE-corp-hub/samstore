@@ -19,7 +19,9 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../persistence/prisma-repositories.js";
 import { cacheBust, cacheKey } from "../persistence/ttl-cache.js";
 import { toE164 } from "../domain/phone.js";
-import { checkPayment, creditStatus, daysSince, manilaParts, monthKey, monthlyText, overdueText, paymentText, pesoText, refundValue, UtangError, weekKey } from "../domain/utang.js";
+import { checkPayment, creditStatus, daysSince, manilaParts, monthKey, monthlyText, overdueText, paymentText, pesoText, UtangError, weekKey } from "../domain/utang.js";
+import { lockOrder } from "../domain/order-lock.js";
+import { heldOfSale, type MoneyPart, readReturnMoney, type Returned, returnMoney, type ReturnMoneyNote, type SoldLine, takeFromHeld } from "../domain/return-money.js";
 import { prepareTenders } from "../payments/tenders.js";
 import { RegisterService } from "../registers/register.service.js";
 import { queueSms } from "../sms/sms.service.js";
@@ -53,10 +55,35 @@ const bustCredit = async (storeId: string) => {
 
 // ─────────── the money side of a return (M3 REFUND approvals) ───────────
 
+/** Every other return of this sale whose money was already decided, with what it gave back. */
+async function returnedBefore(tx: Tx, storeId: string, orderId: string, items: SoldLine[], exceptId: string): Promise<Returned[]> {
+  const [returns, trips] = await Promise.all([
+    tx.stockReturn.findMany({ where: { storeId, orderId }, select: { id: true, productId: true, quantity: true } }),
+    tx.stockTransfer.findMany({ where: { storeId, orderId }, select: { id: true, productId: true } }),
+  ]);
+  const productOf = new Map([...returns, ...trips].map((r) => [r.id, r.productId]));
+  if (!productOf.size) return [];
+  const decided = await tx.approvalRequest.findMany({
+    where: { storeId, kind: "REFUND", status: "APPROVED", id: { not: exceptId }, documentId: { in: [...productOf.keys()] } },
+    orderBy: { decidedAt: "asc" }, select: { documentId: true, detail: true },
+  });
+  const out: Returned[] = [];
+  for (const d of decided) {
+    const detail = (d.detail ?? {}) as Record<string, unknown>;
+    const productId = productOf.get(d.documentId)!;
+    const units = returns.find((r) => r.id === d.documentId)?.quantity ?? Number(detail.pendingReturn ?? detail.quantity ?? 0);
+    if (!Number.isInteger(units) || units <= 0) continue;
+    // Decided before 23 Dec 2026: it gave back the full price.
+    const givenMinor = readReturnMoney(detail)?.refundMinor ?? returnMoney({ discountMinor: 0, items }, out, { productId, units }).backMinor;
+    out.push({ productId, units, givenMinor });
+  }
+  return out;
+}
+
 registerApprovalHandler("REFUND", async (tx, a) => {
   if (a.status !== "APPROVED") return;
   const approval = await tx.approvalRequest.findUnique({ where: { id: a.id }, select: { detail: true, locationId: true } });
-  const detail = (approval?.detail ?? {}) as Record<string, unknown>;
+  const detail = (approval?.detail ?? {}) as Prisma.JsonObject;
   let orderId = typeof detail.orderId === "string" ? detail.orderId : null;
   let productId: string | null = null;
   let units = 0;
@@ -72,20 +99,41 @@ registerApprovalHandler("REFUND", async (tx, a) => {
     units = r?.quantity ?? 0;
   }
   if (!orderId || !productId || !Number.isInteger(units) || units <= 0) return; // nothing to settle (no order behind it)
-  const order = await tx.order.findFirst({ where: { id: orderId, storeId: a.storeId }, select: { id: true, orderNumber: true, paymentMethod: true, storeCustomerId: true, source: true, status: true, items: { where: { productId }, select: { soldBy: true, unitPriceMinor: true, quantity: true, lineTotalMinor: true } } } });
-  const line = order?.items[0];
-  if (!order || !line) return;
+  // Two returns of one sale decided at once, or a return and a whole refund: the second waits here and counts the first.
+  await lockOrder(tx, a.storeId, orderId);
+  const order = await tx.order.findFirst({
+    where: { id: orderId, storeId: a.storeId },
+    select: {
+      id: true, orderNumber: true, paymentMethod: true, storeCustomerId: true, source: true, status: true, discountMinor: true,
+      items: { select: { productId: true, soldBy: true, unitPriceMinor: true, quantity: true, lineTotalMinor: true, giftNote: true } },
+    },
+  });
+  if (!order) return;
   if (order.source === "AGENT" && order.status !== "COMPLETED") return; // not paid yet — nothing to give back
   if (order.status === "CANCELLED") return; // the whole sale was refunded or voided already: its money went back then
-  const value = refundValue(line, units);
-  if (value <= 0) return;
+  const { goodsMinor, backMinor } = returnMoney(order, await returnedBefore(tx, a.storeId, order.id, order.items, a.id), { productId, units });
   const note = `Returned (${order.orderNumber})`;
-  if (order.paymentMethod === "credit" && order.storeCustomerId) {
+  const refundParts: MoneyPart[] = [];
+  const giveMoney = async (parts: MoneyPart[], why: string) => {
+    for (const p of parts) {
+      await tx.payment.create({ data: { storeId: a.storeId, orderId: order.id, method: p.method, amountMinor: p.amountMinor, type: "refund", status: "pending", note: `${note} — ${why}`, createdBy: a.decidedById, locationId: approval?.locationId ?? null } });
+      refundParts.push({ method: p.method, amountMinor: p.amountMinor });
+    }
+  };
+  // What the customer still owes comes off first. A credit sale: from their whole balance. Any other sale: only what is
+  // on credit for this very sale (a delivery paid short).
+  let rest = backMinor;
+  if (order.storeCustomerId && backMinor > 0) {
+    const onCredit = order.paymentMethod === "credit"
+      ? backMinor
+      : (await tx.creditEntry.aggregate({ where: { storeId: a.storeId, orderId: order.id }, _sum: { amountMinor: true } }))._sum.amountMinor ?? 0;
     const sc = await tx.storeCustomer.findUniqueOrThrow({ where: { id: order.storeCustomerId }, select: { creditBalanceMinor: true } });
-    const reduce = Math.min(value, Math.max(0, sc.creditBalanceMinor));
+    const reduce = Math.max(0, Math.min(backMinor, onCredit, sc.creditBalanceMinor));
     if (reduce > 0) {
       await tx.storeCustomer.update({ where: { id: order.storeCustomerId }, data: { creditBalanceMinor: { decrement: reduce } } });
       await tx.creditEntry.create({ data: { storeId: a.storeId, storeCustomerId: order.storeCustomerId, orderId: order.id, type: "adjustment", amountMinor: -reduce, note, createdBy: a.decidedById } });
+      refundParts.push({ method: "credit", amountMinor: reduce });
+      rest -= reduce;
       const after = sc.creditBalanceMinor - reduce;
       await queueSms(tx, {
         storeId: a.storeId, storeCustomerId: order.storeCustomerId, template: "utang_adjust",
@@ -93,13 +141,18 @@ registerApprovalHandler("REFUND", async (tx, a) => {
         documentType: "APPROVAL", documentId: a.id, createdById: a.decidedById,
       });
     }
-    // Anything already paid beyond the remaining balance is handed back as cash.
-    if (value > reduce) {
-      await tx.payment.create({ data: { storeId: a.storeId, orderId: order.id, method: "cash", amountMinor: value - reduce, type: "refund", status: "pending", note: `${note} — more than the credit owed, give back to the customer`, createdBy: a.decidedById, locationId: approval?.locationId ?? null } });
-    }
-  } else {
-    await tx.payment.create({ data: { storeId: a.storeId, orderId: order.id, method: order.paymentMethod, amountMinor: value, type: "refund", status: "pending", note: `${note} — give back to the customer`, createdBy: a.decidedById, locationId: approval?.locationId ?? null } });
   }
+  if (rest > 0 && order.paymentMethod === "credit") {
+    // Anything already paid beyond the remaining balance is handed back as cash.
+    await giveMoney([{ method: "cash", amountMinor: rest }], "more than the credit owed, give back to the customer");
+  } else if (rest > 0) {
+    // The way it was paid, cash first; never more than is still held of this sale.
+    const { held } = heldOfSale(await tx.payment.findMany({ where: { storeId: a.storeId, orderId: order.id }, select: { type: true, method: true, amountMinor: true } }));
+    await giveMoney(takeFromHeld(held, rest), "give back to the customer");
+  }
+  // What this return really gave back: the sales reports and the next return of this sale read it here.
+  const money: ReturnMoneyNote = { goodsMinor, refundMinor: refundParts.reduce((s, p) => s + p.amountMinor, 0), refundParts };
+  await tx.approvalRequest.update({ where: { id: a.id }, data: { detail: { ...detail, ...money } as unknown as Prisma.InputJsonObject } });
 });
 
 export class UtangService {

@@ -43,7 +43,7 @@ import { type AskHubCard, giveBack, sukiCard, sukiPart, takeReward, type SukiCar
 import { type DiscountPart, discountPartsOf } from "../domain/order-discounts.js";
 import { isPhMobile } from "../domain/phone.js";
 import { saleSacks } from "../domain/price-levels.js";
-import { checkListPrices } from "./hub-list-price.js";
+import { checkListPrices, PRICES_CHANGED } from "./hub-list-price.js";
 import { lowestPriceRefusal } from "./lowest-price.js";
 import { taxColumnsFor } from "../domain/tax-store.js";
 import { cashTimeFor, dayGate } from "../day/day-gate.js";
@@ -89,7 +89,12 @@ export interface BentaLineInput {
   /** Manual na presyo: a bounded, reasoned override of the unit price (per piece / per kilo). */
   unitPriceMinorOverride?: unknown;
   priceOverrideReason?: string;
+  /** The item's usual price on the tablet when nobody changed it on this sale: what the customer was told. */
+  shownPriceMinor?: unknown;
 }
+
+/** Why a line has another price than today's: a sale with no internet, made before the price changed. */
+const SOLD_BEFORE_CHANGE = "Price when it was sold";
 
 export type PayMethod = "cash" | "gcash" | "maya" | "bank" | "split" | "utang";
 
@@ -469,6 +474,7 @@ export class BentaService {
       const special = pcust ? new Map((await prisma.customerPrice.findMany({ where: { storeId, storeCustomerId: pcust.id, productId: { in: ids } }, select: { productId: true, priceMinor: true } })).map((x) => [x.productId, x.priceMinor])) : new Map<string, number>();
       // SE Corp Hub's price list for this store (none = this store's own prices only). With it, the lower price wins.
       const hubList = await hubListAt(prisma, storeId, loc.id);
+      const olderPrice = new Set<string>(); // sold with no internet, before the price changed
       const priced: (PricedLine & { product: P; catalogUnitPriceMinor: number; overridden: boolean; overrideReason: string | null; sourceLocationId: string | null })[] = [];
       for (const l of lines) {
         const p = products.get(l.productId ?? "");
@@ -476,11 +482,20 @@ export class BentaService {
         const storePrice = priceAt(p.priceMinor, prices.get(p.id));
         const catalog = hubList ? Math.min(special.get(p.id) ?? storePrice, storePrice) : special.get(p.id) ?? storePrice;
         let override: number | null = null;
+        let reason = l.priceOverrideReason;
         if (l.unitPriceMinorOverride !== undefined && l.unitPriceMinorOverride !== null) {
           if (typeof l.unitPriceMinorOverride !== "number") throw new SellingError("Wrong price");
           override = l.unitPriceMinorOverride;
+        } else if (l.shownPriceMinor !== undefined && l.shownPriceMinor !== catalog) {
+          // The price changed since the tablet read it, and the customer was told the old one. A sale at the counter now
+          // is checked again; one that already happened with no internet keeps the price that was really paid.
+          if (typeof l.shownPriceMinor !== "number") throw new SellingError("Wrong price");
+          if (!happened) throw new SellingError(PRICES_CHANGED);
+          override = l.shownPriceMinor;
+          reason = SOLD_BEFORE_CHANGE;
+          olderPrice.add(p.id);
         }
-        const price = resolveLinePrice({ catalogUnitPriceMinor: catalog, override, reason: l.priceOverrideReason });
+        const price = resolveLinePrice({ catalogUnitPriceMinor: catalog, override, reason });
         const line = priceLine(p, price.unitPriceMinor, l);
         let from = l.sourceLocationId && l.sourceLocationId !== loc.id ? l.sourceLocationId : null;
         // Kilo rice stays at its store (sell per kilo plan): it is scooped from this store's rack, never
@@ -497,11 +512,12 @@ export class BentaService {
         usualMinor: l.catalogUnitPriceMinor, unitPriceMinor: l.unitPriceMinor, overridden: l.overridden, reason: l.overrideReason,
       })), !!pcust?.hubTag, happened);
       if (listed.refusal) throw new SellingError(listed.refusal);
+      if (olderPrice.size) passed.push(`sold at the price before it changed: ${[...olderPrice].map((id) => products.get(id)!.name).join(", ")}`);
       if (listed.older.length) passed.push(`sold at an older SE Corp Hub price: ${listed.older.join(", ")}`);
       for (const [i, l] of priced.entries()) l.overrideReason = listed.reasons[i]!;
       // Staff may change a price only down to the lowest price (the owner's, else the cost). The owner and a manager: any price.
-      // A price from the hub's list is the owner's own.
-      const tooLow = await lowestPriceRefusal(prisma, { storeId, role: actor.role, locationId: loc.id, lines: priced.map((l, i) => ({ productId: l.product.id, name: l.product.name, unitPriceMinor: l.unitPriceMinor, overridden: l.overridden && !listed.ours[i] })) });
+      // A price from the hub's list is the owner's own, and so is the price from before a change.
+      const tooLow = await lowestPriceRefusal(prisma, { storeId, role: actor.role, locationId: loc.id, lines: priced.map((l, i) => ({ productId: l.product.id, name: l.product.name, unitPriceMinor: l.unitPriceMinor, overridden: l.overridden && !listed.ours[i] && !olderPrice.has(l.product.id) })) });
       if (tooLow) throw new SellingError(tooLow);
       const subtotal = priced.reduce((s, l) => s + l.lineTotalMinor, 0);
       if (subtotal <= 0) throw new SellingError("The sale has no amount");

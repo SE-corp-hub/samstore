@@ -13,15 +13,17 @@
 //      with no saved cost use the product's cost today.
 //   6. An agent order delivered in part counts for what was delivered, the same as what was paid.
 //   7. Rice brought back from a sale with Returns comes off on the day the owner approved its money
-//      back (the same amount the customer got back, or that came off the credit). Good rice that went
-//      back on the shelf takes its cost off too; damaged rice keeps its cost (it is a loss).
+//      back (the same amount the customer got back, or that came off the credit: its price, less its
+//      share of the sale's discount). Good rice that went back on the shelf takes its cost off too;
+//      damaged rice keeps its cost (it is a loss).
 
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { SOLD_STATES } from "../domain/order-state.js";
 import { lineCost, lineGrams } from "../domain/reports.js";
 import { isLooseP } from "../domain/counting.js";
 import { refundValue } from "../domain/utang.js";
-import { type DiscountPart, discountPartsOf } from "../domain/order-discounts.js";
+import { type DiscountPart, discountPartsOf, shareOfParts } from "../domain/order-discounts.js";
+import { type MoneyPart, readReturnMoney } from "../domain/return-money.js";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -36,11 +38,13 @@ export interface BookEntry {
   /** When the order was written down (a pre-order or a delivery is sold later than this). */
   createdAt: Date;
   totalMinor: number; paymentMethod: string; encodedLater: boolean; customerName: string | null; storeCustomerId: string | null;
-  /** The sale's discount by name; none on rice returned from it (the money back is for the rice). */
+  /** The sale's discount by name; on rice returned from it, that rice's share of it. */
   discounts: DiscountPart[];
   items: BookLine[];
   /** Rule 7: this entry is rice returned from the sale (not the whole sale taken back). */
   returned?: true;
+  /** Returned rice: how its money went back. None = returned before 23 Dec 2026 (then by the sale's own way of paying). */
+  backParts?: MoneyPart[];
 }
 export interface SalesBook {
   mainId: string | null;
@@ -141,7 +145,7 @@ export async function salesBook(db: Db, storeId: string, range: BookRange, opts:
   // Rule 7: returns whose money back the owner approved in these dates.
   const approved = await db.approvalRequest.findMany({
     where: { storeId, kind: "REFUND", documentType: "RETURN", status: "APPROVED", decidedAt: range },
-    select: { documentId: true, decidedAt: true },
+    select: { documentId: true, decidedAt: true, detail: true },
   });
   if (approved.length) {
     const rets = await db.stockReturn.findMany({
@@ -153,7 +157,7 @@ export async function salesBook(db: Db, storeId: string, range: BookRange, opts:
       select: { ...orderSelect, status: true },
     }) : [];
     const orderOf = new Map(orders.map((o) => [o.id, o]));
-    const when = new Map(approved.map((a) => [a.documentId, a.decidedAt!]));
+    const decided = new Map(approved.map((a) => [a.documentId, a]));
     for (const r of rets) {
       const o = orderOf.get(r.orderId!);
       // The same rules as the money back (utang.service REFUND handler): a sale cancelled as a whole is
@@ -162,17 +166,22 @@ export async function salesBook(db: Db, storeId: string, range: BookRange, opts:
       // The line that was paid for: the same rice may also be on the sale as a free item.
       const line = o.items.find((i) => i.productId === r.productId && !i.giftNote);
       if (!line) continue;
-      const value = refundValue(line, r.quantity);
-      if (value <= 0) continue;
+      // What the return really gave back is kept with its approval; before 23 Dec 2026 it was the rice's full price.
+      const a = decided.get(r.id)!;
+      const money = readReturnMoney(a.detail);
+      const goodsMinor = money?.goodsMinor ?? refundValue(line, r.quantity);
+      const backMinor = money?.refundMinor ?? goodsMinor;
+      if (goodsMinor <= 0) continue;
       const units = Math.min(r.quantity, line.quantity);
       const loose = line.soldBy === "KILO" || line.soldBy === "PESO";
       entries.push({
-        ...entry(o, -1, when.get(r.id)!),
-        totalMinor: value,
-        discounts: [],
+        ...entry(o, -1, a.decidedAt!),
+        totalMinor: backMinor,
+        discounts: shareOfParts(discountPartsOf(o), goodsMinor - backMinor),
         returned: true,
+        ...(money ? { backParts: money.refundParts } : {}),
         items: [{
-          ...line, quantity: units, lineTotalMinor: value,
+          ...line, quantity: units, lineTotalMinor: goodsMinor,
           grams: loose ? units : line.grams !== null && line.quantity > 0 ? Math.round((line.grams * units) / line.quantity) : null,
           // Damaged rice did not go back on the shelf: its cost stays in the profit as a loss.
           unitCostMinor: r.condition === "GOOD" ? line.unitCostMinor : 0,
@@ -216,7 +225,14 @@ export function bookTotals(entries: BookEntry[], splits: SalesBook["splits"] = n
       t.takenBack.count++;
       t.takenBack.totalMinor += e.totalMinor;
     }
-    // A return from a split sale: the money back is not split by method, so it is not taken off the parts.
+    if (e.returned && e.backParts) {
+      for (const p of e.backParts) {
+        if (p.method === "cash") t.cashMinor -= p.amountMinor; else if (p.method === "gcash") t.gcashMinor -= p.amountMinor;
+        else if (p.method === "credit") t.creditMinor -= p.amountMinor; else t.otherMinor -= p.amountMinor;
+      }
+      continue;
+    }
+    // A return from a split sale before 23 Dec 2026: its money back was not split by method, so it is not taken off the parts.
     if (e.paymentMethod === "split" && !e.returned) {
       let rest = e.totalMinor;
       for (const sp of splits.get(e.orderId) ?? []) {
@@ -247,11 +263,12 @@ export function bookPromos(entries: BookEntry[]): BookPromo[] {
   const off = new Map<string, BookPromo>();
   const free = new Map<string, BookPromo>();
   for (const e of entries) {
-    if (e.returned) continue;
     for (const d of e.discounts) {
       const p = off.get(d.name) ?? { name: d.name, sales: 0, amountMinor: 0 };
-      off.set(d.name, { ...p, sales: p.sales + e.sign, amountMinor: p.amountMinor + e.sign * d.amountMinor });
+      // Rice returned from a sale takes its share of the discount off; the sale itself still had the promo.
+      off.set(d.name, { ...p, sales: p.sales + (e.returned ? 0 : e.sign), amountMinor: p.amountMinor + e.sign * d.amountMinor });
     }
+    if (e.returned) continue;
     for (const i of e.items.filter((x) => x.giftNote)) {
       const loose = i.soldBy === "KILO";
       const p = free.get(i.productName) ?? { name: i.productName, sales: 0, amountMinor: 0, free: { quantity: 0, loose } };

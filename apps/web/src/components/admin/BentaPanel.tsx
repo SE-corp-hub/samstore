@@ -536,7 +536,9 @@ export default function BentaPanel() {
       lines: priced.map((l) => ({
         productId: l.productId, sourceLocationId: l.sourceLocationId ?? undefined,
         ...(l.mode === "PIECE" ? { quantity: Number(l.value) } : l.mode === "KILO" ? { kilos: l.value } : { amountMinor: toMinor(l.value) }),
-        ...(l.price !== undefined && l.price !== byId.get(l.productId)?.priceMinor ? { unitPriceMinorOverride: l.price, priceOverrideReason: l.reason?.trim() } : {}),
+        ...(l.price !== undefined && l.price !== byId.get(l.productId)?.priceMinor
+          ? { unitPriceMinorOverride: l.price, priceOverrideReason: l.reason?.trim() }
+          : { shownPriceMinor: byId.get(l.productId)?.priceMinor ?? undefined }), // what the customer was told, if the price changes before this arrives
       })),
       payment: {
         method: pay, tenderedMinor: pay === "cash" && tendered ? toMinor(tendered) : undefined, reference: needsRef(pay) ? reference.trim() : undefined,
@@ -581,9 +583,9 @@ export default function BentaPanel() {
         if (/cash drawer/i.test(String(d?.message ?? ""))) setDrawerOpen(false);
         const why = errText(d, "The sale did not go through");
         setError(why);
-        // The hub's prices changed since this tablet read them: read them again, and show the order at the new ones.
+        // The prices changed since this tablet read them (the store's, the hub's or the customer's own): read them again, and show the order at the new ones.
         if (/prices changed/i.test(why)) {
-          await Promise.all([loadCatalog(locationId), savedThenFresh<{ customers?: Customer[] }>("/admin/customers", (cs) => { if (cs?.customers) setCustomers(cs.customers); })]);
+          await Promise.all([loadCatalog(locationId), savedThenFresh<{ customers?: Customer[] }>("/admin/customers", (cs) => { if (cs?.customers) setCustomers(cs.customers); }), putSpecialPrices(buyerId)]);
           setStep("check");
         }
         // The card was used somewhere else, or the owner changed the reward: read it again, and show the order without it.

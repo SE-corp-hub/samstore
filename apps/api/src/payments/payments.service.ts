@@ -10,6 +10,7 @@ import type { Prisma } from "@prisma/client";
 import { orderWall } from "../auth/wall.js";
 import { manilaDate } from "../domain/reports.js";
 import { discountPartsOf } from "../domain/order-discounts.js";
+import { heldOfSale } from "../domain/return-money.js";
 import { closedTodayRefusal } from "../day/day-gate.js";
 import { reverseSaleCharges } from "../payable/charges.js";
 import { prisma } from "../persistence/prisma-repositories.js";
@@ -370,7 +371,10 @@ export class PaymentsService {
     const { id: orderId, storeId } = order;
     if (order.storeCustomerId) {
       // Everything this sale wrote on the customer's credit: the sale itself, less returns already taken off.
-      const owed = (await tx.creditEntry.aggregate({ where: { storeId, storeCustomerId: order.storeCustomerId, orderId }, _sum: { amountMinor: true } }))._sum.amountMinor ?? 0;
+      const onCredit = (await tx.creditEntry.aggregate({ where: { storeId, storeCustomerId: order.storeCustomerId, orderId }, _sum: { amountMinor: true } }))._sum.amountMinor ?? 0;
+      // A return of this sale whose credit was already paid gave cash back: that is not given a second time.
+      const { overMinor } = heldOfSale(await tx.payment.findMany({ where: { storeId, orderId }, select: { amountMinor: true, type: true, method: true } }));
+      const owed = onCredit - overMinor;
       if (owed > 0) {
         const sc = await tx.storeCustomer.findUniqueOrThrow({ where: { id: order.storeCustomerId }, select: { creditBalanceMinor: true } });
         const reduce = Math.min(owed, Math.max(0, sc.creditBalanceMinor));
@@ -477,12 +481,8 @@ export class PaymentsService {
       return { ok: false, error: { type: "validation", errors: ["refund amount must be a positive integer"] } };
     }
     // What is still held of this sale, by the way it was paid. Credit is not money in hand: it is undone on the customer's debt.
-    const payments = await prisma.payment.findMany({ where: { orderId, method: { not: "credit" } }, select: { amountMinor: true, type: true, method: true } });
-    const held = new Map<string, number>();
-    for (const p of payments) {
-      if (p.type === "payment" && p.amountMinor > 0) held.set(p.method, (held.get(p.method) ?? 0) + p.amountMinor);
-      else if (p.type === "refund") held.set(p.method, (held.get(p.method) ?? 0) - Math.abs(p.amountMinor));
-    }
+    // Returns of this sale already gave part of it back (domain/return-money.ts).
+    const { held } = heldOfSale(await prisma.payment.findMany({ where: { storeId, orderId }, select: { amountMinor: true, type: true, method: true } }));
     const remaining = [...held.values()].reduce((s, v) => s + Math.max(0, v), 0);
     if (amountMinor !== undefined && amountMinor > remaining) {
       return { ok: false, error: { type: "conflict", message: `Refund exceeds the remaining captured amount (₱${(remaining / 100).toFixed(2)} available)` } };
@@ -505,7 +505,9 @@ export class PaymentsService {
         // N1: the cash leaves the drawer NOW — attribute the refund to the open shift
         // so the X/Z report's expected cash accounts for it (null when off-counter).
         const registerSessionId = await this.registers.attachOpenSession(storeId, order.sellingLocationId);
-        for (const [method, amount] of held) {
+        // Read again now that the sale is ours: a return approved a moment ago already gave part of it back.
+        const stillHeld = heldOfSale(await tx.payment.findMany({ where: { storeId, orderId }, select: { amountMinor: true, type: true, method: true } })).held;
+        for (const [method, amount] of stillHeld) {
           if (amount <= 0) continue;
           await tx.payment.create({
             data: { orderId, storeId, method, amountMinor: -amount, note: `REFUND: ${reason?.trim() ?? "customer refund"}`.slice(0, 200), type: "refund", createdBy: actorId, registerSessionId, locationId: order.sellingLocationId },

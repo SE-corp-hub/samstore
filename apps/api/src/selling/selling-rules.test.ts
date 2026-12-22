@@ -108,4 +108,21 @@ test("selling rules: warehouse, hidden rice, another store's stock", async () =>
   // The kept sales are written down for the owner.
   const notes = await prisma.auditLog.findMany({ where: { storeId, action: "benta.rule_passed" } });
   assert.equal(notes.length, 2, "one history line per kept sale that passed a rule");
+
+  // The price went up from ₱1,300 to ₱1,400 while a tablet had no internet (full store day test, 23 Dec 2026).
+  // Its cost went up too: the old price is now under the lowest price, and it was still the owner's own that morning.
+  await prisma.product.update({ where: { id: rice.id }, data: { priceMinor: 140_000, costMinor: 132_000 } });
+  const told = { productId: rice.id, quantity: 1, shownPriceMinor: 130_000 };
+  const cash = { payment: { method: "cash", tenderedMinor: 130_000 } };
+  const late = await sell(staff, bogs.id, told, { ...cash, ...earlier });
+  assert.ok(late.ok, `it was refused: "cash tendered cannot be less": ${why(late)}`);
+  const line = await prisma.orderItem.findFirstOrThrow({ where: { orderId: late.value.orderId } });
+  assert.deepEqual([late.value.totalMinor, line.unitPriceMinor, line.catalogUnitPriceMinor, line.priceOverrideReason], [130_000, 130_000, 140_000, "Price when it was sold"]);
+  const [note] = await prisma.auditLog.findMany({ where: { storeId, action: "benta.rule_passed", entityId: late.value.orderId } });
+  assert.match(JSON.stringify(note?.after), /sold at the price before it changed: Sinandomeng 25 kg/);
+  // At the counter now, the sale is checked again: nobody pays another price than the screen shows.
+  assert.match(why(await sell(staff, bogs.id, told, cash)), /The prices changed. Check it again/);
+  assert.ok((await sell(staff, bogs.id, { ...told, shownPriceMinor: 140_000 })).ok, "today's price sells as before");
+  assert.ok((await sell(staff, bogs.id, { productId: rice.id, quantity: 1 })).ok, "a tablet that does not say what it showed sells as before");
+  assert.match(why(await sell(staff, bogs.id, { ...told, shownPriceMinor: "130000" }, earlier)), /Wrong price/);
 });

@@ -284,7 +284,7 @@ test("Reports → Today's sales card (analytics/daily) reads the sales book: Man
   assert.equal(days[5]!.revenueMinor, 0, "nothing slid onto yesterday");
 });
 
-test("promos in the report: each discount by its name with its pesos, free items by how many; a sale taken back comes off, a return does not count", () => {
+test("promos in the report: each discount by its name with its pesos, free items by how many; a sale taken back comes off, returned rice takes its share off", () => {
   type Entry = Parameters<typeof bookPromos>[0][number];
   const entry = (over: Partial<Entry>): Entry => ({ sign: 1, discounts: [], items: [], ...over }) as Entry;
   const gift = (productName: string, quantity: number, soldBy = "PIECE") => ({ productName, quantity, soldBy, giftNote: "Free for a new customer" }) as Entry["items"][number];
@@ -301,5 +301,5 @@ test("promos in the report: each discount by its name with its pesos, free items
   ];
   assert.deepEqual(bookPromos(sold), [{ name: "Rice Week (RICEWEEK)", sales: 2, amountMinor: 60_000 }, { name: "Suki card reward", sales: 2, amountMinor: 20_000 }, ...free]);
   const back = bookPromos([...sold, entry({ sign: -1, discounts: [suki] }), entry({ sign: -1, returned: true, discounts: [code(10_000)] })]);
-  assert.deepEqual(back.slice(0, 2), [{ name: "Rice Week (RICEWEEK)", sales: 2, amountMinor: 60_000 }, { name: "Suki card reward", sales: 1, amountMinor: 10_000 }]);
+  assert.deepEqual(back.slice(0, 2), [{ name: "Rice Week (RICEWEEK)", sales: 2, amountMinor: 50_000 }, { name: "Suki card reward", sales: 1, amountMinor: 10_000 }]);
 });
