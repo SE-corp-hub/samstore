@@ -263,6 +263,21 @@ test("selling days: sales, cost, expenses and profit from the sales book, for th
   assert.equal(days[0]?.day, today, "today first");
 });
 
+test("a day's kinds of rice add up to its sales after a discount, and a sale taken back that day is no order", async () => {
+  const fx = await fixture();
+  const now = new Date();
+  // ₱4,200 of Jasmine and ₱1,500 of Dinorado, with ₱570 off by a promo code.
+  await fx.order([{ p: fx.jas, quantity: 3, price: 140_000, cost: 100_000 }, { p: fx.dino, quantity: 1, price: 150_000, cost: 120_000 }], {
+    status: "COMPLETED", source: "pos", occurredAt: now, discountMinor: 57_000, discountParts: [{ kind: "code", name: "Promo SUKI10", amountMinor: 57_000 }], totalMinor: 513_000,
+  });
+  const undone = await fx.order([{ p: fx.jas, quantity: 1, price: 140_000 }], { status: "CANCELLED", occurredAt: now });
+  await prisma.orderStatusHistory.create({ data: { storeId: fx.storeId, orderId: undone.id, fromStatus: "COMPLETED", toStatus: "CANCELLED", actorType: "pos_refund", createdAt: now } });
+  const day = (await extras.days(fx.storeId, 1, now)).find((d) => d.location === "S2")!;
+  assert.deepEqual([day.salesMinor, day.orders, day.hubOrders], [513_000, 1, 0]);
+  const rice = (day.parts ?? []).filter((p) => p.kind === "rice").sort((a, b) => a.name.localeCompare(b.name));
+  assert.deepEqual(rice.map((p) => [p.name, p.salesMinor]), [["Dinorado 25kg", 135_000], ["Jasmine 25kg", 378_000]]);
+});
+
 test("the hub hears which rice an open order holds on another shelf, and nothing once it has left", async () => {
   const fx = await fixture();
   // Sold from S1 (Bogs and Lucy): 6 held on its own shelf, 4 on S2's.

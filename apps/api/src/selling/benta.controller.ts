@@ -39,7 +39,7 @@ function linesFrom(v: unknown): BentaLineInput[] {
     if (!x) badRequest("invalid line");
     return {
       productId: str(x.productId), quantity: x.quantity, kilos: x.kilos, grams: x.grams, amountMinor: x.amountMinor,
-      sourceLocationId: str(x.sourceLocationId), unitPriceMinorOverride: x.unitPriceMinorOverride, priceOverrideReason: str(x.priceOverrideReason),
+      sourceLocationId: str(x.sourceLocationId), unitPriceMinorOverride: x.unitPriceMinorOverride, priceOverrideReason: str(x.priceOverrideReason), shownPriceMinor: x.shownPriceMinor,
     };
   });
 }

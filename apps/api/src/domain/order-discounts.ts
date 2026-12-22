@@ -51,3 +51,18 @@ export const discountPartsOf = (o: { discountMinor: number; discountParts?: unkn
   fitDiscountParts(readDiscountParts(o.discountParts), o.discountMinor);
 
 export const sumParts = (parts: DiscountPart[]): number => parts.reduce((t, p) => t + p.amountMinor, 0);
+
+/** `amountMinor` of these parts, each by its size (rice returned from a sale takes its share of the discount along). */
+export function shareOfParts(parts: DiscountPart[], amountMinor: number): DiscountPart[] {
+  const all = sumParts(parts);
+  const share = Math.min(amountMinor, all);
+  if (share <= 0) return [];
+  let seen = 0;
+  return parts
+    .map((p) => {
+      const from = Math.round((share * seen) / all);
+      seen += p.amountMinor;
+      return { ...p, amountMinor: Math.round((share * seen) / all) - from };
+    })
+    .filter((p) => p.amountMinor > 0);
+}

@@ -21,7 +21,8 @@ import { consignmentMain } from "../payable/charges.js";
 import { customerAdded } from "../domain/added-where.js";
 import { MAX_REASON_LENGTH } from "../domain/price-override.js";
 import { dayRange, manilaDate } from "../domain/reports.js";
-import { bookLines, salesBook } from "../reports/sales-book.js";
+import { type BookEntry, type BookLine, bookLines, salesBook } from "../reports/sales-book.js";
+import { sumParts } from "../domain/order-discounts.js";
 import type { OrderEditLine } from "../admin/order-admin.service.js";
 import { mainLocationId } from "../domain/main-store.js";
 import { pagePriceReason } from "../domain/page-price.js";
@@ -332,23 +333,31 @@ export function hubExtras(
         const code = locationId ? codes.get(locationId) : "";
         if (code) add(row(day, code));
       };
+      // A sale taken back whole on the day it was made is no order of that day, the same as in the daily report.
+      const undone = new Set(book.entries.filter((e) => e.sign === -1 && !e.returned).map((e) => `${e.orderId} ${manilaDate(e.at)}`));
       for (const e of book.entries) {
+        const counts = e.sign === 1 && !undone.has(`${e.orderId} ${manilaDate(e.at)}`);
         both(manilaDate(e.at), e.locationId, (r) => {
           r.salesMinor += e.sign * e.totalMinor;
           part(r, "channel", hubChannel(e.source), e.sign * e.totalMinor, 0);
-          if (e.sign === 1) r.orders += 1;
+          if (counts) r.orders += 1;
           if (e.source === "hub") {
             r.hubSalesMinor += e.sign * e.totalMinor;
-            if (e.sign === 1) r.hubOrders += 1;
+            if (counts) r.hubOrders += 1;
           }
         });
       }
+      // Each kind of rice carries its share of the sale's discount, so the kinds add up to the day's sales.
+      const offOf = ({ entry, line }: { entry: BookEntry; line: BookLine }) => {
+        const goods = entry.items.reduce((s, i) => s + i.lineTotalMinor, 0);
+        return goods > 0 ? entry.sign * Math.round((sumParts(entry.discounts) * line.lineTotalMinor) / goods) : 0;
+      };
       for (const l of bookLines(book.entries, (id) => products.get(id))) {
         const none = l.entry.sign === 1 && (l.line.unitCostMinor ?? l.product?.costMinor ?? 0) <= 0;
         both(manilaDate(l.entry.at), l.entry.locationId, (r) => {
           r.costMinor += l.costMinor;
           if (none) r.noCostUnits += l.line.quantity;
-          part(r, "rice", l.line.productName.trim().slice(0, 120) || "Other", l.salesMinor, l.costMinor);
+          part(r, "rice", l.line.productName.trim().slice(0, 120) || "Other", l.salesMinor - offOf(l), l.costMinor);
         });
       }
       const spent = await prisma.expense.findMany({ where: { storeId, voidedAt: null, spentAt: range }, select: { amountMinor: true, spentAt: true, locationId: true } });
