@@ -782,22 +782,23 @@ export default function OrdersPanel({ onAgentOrders }: { /** Opens Agent orders 
             <tbody>
               {detailItems.map((i, idx) => (
                 <tr key={idx}>
+                  {/* How many and the price each sit under the name, so the amount never runs off a narrow phone. */}
                   <td>
                     {i.productName}
+                    <span className="d-block">{isKiloLine(i) ? `${kg(i.quantity)} × ` : `${i.quantity} × `}{typeof i.unitPriceMinor === "number" ? <span className="num">{toPesos(i.unitPriceMinor)}{isKiloLine(i) ? "/kg" : ""}</span> : null}</span>
                     {i.priceOverridden && (pagePriceLevel(i.priceOverrideReason)
                       ? <span className="d-block small text-muted"><i className="bi bi-tag me-1" aria-hidden="true"></i>{pagePriceLevel(i.priceOverrideReason)}</span>
                       : <span className="d-block small price-changed"><i className="bi bi-pencil-square me-1" aria-hidden="true"></i>Price changed{i.priceOverrideReason ? `: ${i.priceOverrideReason}` : ""}</span>)}
                   </td>
-                  <td className="text-end text-nowrap">{isKiloLine(i) ? `${kg(i.quantity)} × ` : `${i.quantity} × `}{typeof i.unitPriceMinor === "number" ? <span className="num">{toPesos(i.unitPriceMinor)}{isKiloLine(i) ? "/kg" : ""}</span> : null}</td>
                   <td className="text-end text-nowrap num">{toPesos(i.lineTotalMinor)}</td>
                 </tr>
               ))}
             </tbody>
             {typeof o.subtotalMinor === "number" && (
               <tfoot>
-                {o.deliveryFeeMinor ? <tr><td colSpan={2}>Delivery fee</td><td className="text-end num">{toPesos(o.deliveryFeeMinor)}</td></tr> : null}
-                {o.discountMinor ? <tr><td colSpan={2}>Discount</td><td className="text-end num">−{toPesos(o.discountMinor)}</td></tr> : null}
-                <tr className="fw-bold"><td colSpan={2}>Total</td><td className="text-end text-nowrap num">{toPesos(o.totalMinor)}</td></tr>
+                {o.deliveryFeeMinor ? <tr><td>Delivery fee</td><td className="text-end num">{toPesos(o.deliveryFeeMinor)}</td></tr> : null}
+                {o.discountMinor ? <tr><td>Discount</td><td className="text-end num">−{toPesos(o.discountMinor)}</td></tr> : null}
+                <tr className="fw-bold"><td>Total</td><td className="text-end text-nowrap num">{toPesos(o.totalMinor)}</td></tr>
               </tfoot>
             )}
           </table>
