@@ -72,7 +72,14 @@ export class PublicStoreService {
       return { closed: true, store: base };
     }
 
-    const products = await this.catalog.listActiveProducts(store.id);
+    // Not on the shop: an item still waiting for the owner's review, and one hidden at the main store, which sells here.
+    const heldBack = new Set(
+      (await prisma.product.findMany({
+        where: { storeId: store.id, isActive: true, OR: [{ reviewStatus: "FOR_REVIEW" }, { hiddenAt: { some: { warehouse: { isDefault: true } } } }] },
+        select: { id: true },
+      })).map((p) => p.id),
+    );
+    const products = (await this.catalog.listActiveProducts(store.id)).filter((p) => !heldBack.has(p.id));
     const variants = await this.catalog.getVariantsByProductIds(store.id, products.map((p) => p.id));
     const byProduct = new Map<string, (typeof variants)[number][]>();
     for (const v of variants) {
@@ -85,7 +92,7 @@ export class PublicStoreService {
     const targetIds = [...new Set(relations.map((r) => r.targetProductId))];
     const activeTargets = new Map(
       (await this.catalog.getProductsByIds(store.id, targetIds))
-        .filter((t) => t.isActive)
+        .filter((t) => t.isActive && !heldBack.has(t.id))
         .map((t) => [t.id, t]),
     );
     const linksByProduct = new Map<string, { kind: "related" | "upsell"; productId: string }[]>();

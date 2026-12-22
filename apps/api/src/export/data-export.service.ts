@@ -4,6 +4,7 @@
 
 import { prisma } from "../persistence/prisma-repositories.js";
 import { manilaDate } from "../domain/reports.js";
+import { pagePriceLevel } from "../domain/page-price.js";
 import { manilaText, type Cell, type Column, type ColumnType, type Table } from "./table-files.js";
 
 export class ExportError extends Error {}
@@ -91,7 +92,7 @@ export class DataExportService {
             when, when, o.orderNumber, o.status, o.status === "COMPLETED" ? "yes" : "no", o.source, locName(o.sellingLocationId), o.customerName || null,
             i.productName, i.sku, i.productId ? prod.get(i.productId)?.variety ?? null : null, i.soldBy ?? "PIECE", amount, loose ? "kg" : unitOf(i.productId) ?? "pc",
             pesos(i.unitPriceMinor), pesos(i.lineTotalMinor), pesos(i.unitCostMinor), pesos(cost), cost === null ? null : pesos(i.lineTotalMinor - cost),
-            i.priceOverridden ? "yes" : "no", pesos(i.catalogUnitPriceMinor), i.priceOverrideReason, locName(i.sourceLocationId), o.paymentMethod,
+            i.priceOverridden ? (pagePriceLevel(i.priceOverrideReason) ? "price list" : "yes") : "no", pesos(i.catalogUnitPriceMinor), i.priceOverrideReason, locName(i.sourceLocationId), o.paymentMethod,
           ];
         });
       }),

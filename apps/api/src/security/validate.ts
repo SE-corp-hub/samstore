@@ -279,6 +279,7 @@ export const HUB_ORDER_DTO: ObjectRule = {
     customerRef: { kind: "string", max: 64 },
     priceReason: { kind: "string", max: 120 },
     priceBy: { kind: "string", max: 60 },
+    priceLevel: { kind: "string", values: ["Wholesale", "Wholesale discount", "Special"] },
   },
 };
 

@@ -16,6 +16,7 @@ import { PesoInput } from "../NumberBoxes";
 import PriceReason, { reasonOk } from "./PriceReason";
 import { askBelowCost, saveUnitCost } from "./BelowCostDialog";
 import { toast } from "../../lib/toast";
+import { pagePriceLevel } from "../../lib/page-price";
 
 interface Product { id: string; name: string; sku: string; priceMinor: number; hiddenAtIds?: string[]; availableQuantity?: number; category?: { name: string } | null; stockBaseUnit?: string | null; stockBaseQuantity?: number | null }
 interface Line {
@@ -42,7 +43,8 @@ const HALF_KG = 500;
 /** Kilo rice: one product counted in grams (1 g a unit). */
 const looseProduct = (p?: Pick<Product, "stockBaseUnit" | "stockBaseQuantity">) => !!p && p.stockBaseUnit === "g" && p.stockBaseQuantity === 1;
 const changed = (l: Line) => l.price !== undefined && l.price !== l.listPrice;
-const needsReason = (l: Line) => changed(l) && !reasonOk(l.reason);
+/** A price from the hub's own price list is reason enough, until someone types another price on the line. */
+const needsReason = (l: Line) => changed(l) && !reasonOk(l.reason) && !pagePriceLevel(l.reason);
 const readJson = (res: Response) => res.json().catch(() => null);
 
 export default function OrderEditor({ orderId, orderNumber, customerName, onClose, onSaved }: {
@@ -140,7 +142,7 @@ export default function OrderEditor({ orderId, orderNumber, customerName, onClos
   const setPrice = (l: Line, v: string) => {
     const m = v.trim() === "" ? undefined : Math.round(Number(v.replace(/,/g, "")) * 100);
     const same = m === undefined || !Number.isFinite(m) || m === l.listPrice;
-    change(l.productId, (x) => ({ ...x, priceText: v, price: same ? undefined : m, reason: same ? undefined : x.reason }));
+    change(l.productId, (x) => ({ ...x, priceText: v, price: same ? undefined : m, reason: same || (pagePriceLevel(x.reason) && m !== unitOf(x)) ? undefined : x.reason }));
   };
   const add = (p: Product) => {
     setError(null);
@@ -292,7 +294,10 @@ export default function OrderEditor({ orderId, orderNumber, customerName, onClos
                         {seesCost ? `Below the unit cost of ${peso(floorOf(l))}` : "Below cost: check with the owner"}
                       </div>
                     )}
-                    {isChanged && (
+                    {isChanged && pagePriceLevel(l.reason) && (
+                      <div className="text-muted mt-2">{pagePriceLevel(l.reason)}, set in SE Corp Hub. Usual price {peso(l.listPrice ?? 0)}.</div>
+                    )}
+                    {isChanged && !pagePriceLevel(l.reason) && (
                       <div className="mt-2">
                         <div className="text-muted mb-1">Usual price {peso(l.listPrice ?? 0)}{loose ? " a kilo" : ""}. Why the new price?</div>
                         <PriceReason className="form-select" invalid={needsReason(l)} value={reasonOk(l.reason) ? l.reason! : ""} onChange={(v) => change(l.productId, (x) => ({ ...x, reason: v }))} />

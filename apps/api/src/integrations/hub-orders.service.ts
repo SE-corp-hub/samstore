@@ -15,7 +15,7 @@ import type { HubTap, HubTapApplier } from "./hub-taps.js";
 import { readTruckMove, type HubTruckApplier, type HubTruckMove } from "./hub-truck.js";
 
 /** What this Sam Store understands of the hub link; sent on every call (see syncWithHub). */
-export const HUB_LINK_VERSION = 3;
+export const HUB_LINK_VERSION = 4;
 
 export const HUB_CHANNELS = ["messenger", "order_form", "comment", "live", "agent", "counter"] as const;
 
@@ -48,6 +48,40 @@ export interface HubOrderRequest {
   /** Why the hub changed a price on this order before it came here, and who did: kept on each changed line. */
   priceReason?: string;
   priceBy?: string;
+  /** The hub's price level the order got (by its sacks, or for a Reseller or Suki). Left out for Retail. */
+  priceLevel?: HubPriceLevel;
+}
+
+/** The price levels the owner sets on the hub's Prices page, under Retail (which is this store's own price). */
+export const HUB_PRICE_LEVELS = ["Wholesale", "Wholesale discount", "Special"] as const;
+export type HubPriceLevel = (typeof HUB_PRICE_LEVELS)[number];
+
+/** What the hub needs to know about one of the store's items, besides its price and stock. */
+export interface HubItemAbout {
+  /** Why no Page may offer it now: hidden at the Page's own store (Products, "Shows at"), or waiting for the owner's review. */
+  held?: HubHeldWhy;
+  /** The lowest price the owner set for it. Left out when none is set (its cost is the limit here then, which is not said). */
+  floorMinor?: number;
+  /** What one piece weighs, in grams, where the sack size is set. */
+  grams?: number;
+  /** The last change of the price sent: who and why, for the hub's price history. */
+  priced?: { minor: number; why: string; by: string };
+}
+export type HubHeldWhy = "hidden" | "review";
+
+/** One item of the list the hub copies. */
+export interface HubProduct {
+  sku: string;
+  name: string;
+  category: string | null;
+  priceMinor: number;
+  available: number;
+  costMinor?: number;
+  floorMinor?: number;
+  grams?: number;
+  /** Who set this price and why, when it was changed lately. */
+  priceWhy?: string;
+  priceBy?: string;
 }
 
 /** What the door does after an order is placed: put it under its customer, and mark the lines sold at another price. */
@@ -57,7 +91,7 @@ export interface PlacedInfo {
   customerPhone: string;
   address?: string;
   /** Lines the Page sold at another price than this store's price at that moment. */
-  repriced: { productId: string; catalogUnitPriceMinor: number }[];
+  repriced: { productId: string; catalogUnitPriceMinor: number; level?: HubPriceLevel }[];
   priceReason?: string;
   priceBy?: string;
 }
@@ -111,6 +145,11 @@ export interface HubExtras {
    * "You earn per sack": the hub shows it to owners only.
    */
   costs: (storeId: string, locationId: string | null) => Promise<Map<string, number>>;
+  /**
+   * By product id, what else the hub should know of the store's items: whether a Page may offer them, the owner's
+   * lowest price, the sack size, and who changed the price last. Items with nothing to say are left out.
+   */
+  about: (storeId: string, locationId: string | null) => Promise<Map<string, HubItemAbout>>;
   afterPlace: (storeId: string, orderNumber: string, info: PlacedInfo) => Promise<void>;
   /** Null when the price is changed (or already was), else why not, in words staff read in the hub. */
   change: (storeId: string, change: HubPriceChange) => Promise<string | null>;
@@ -122,6 +161,7 @@ export interface HubExtras {
 const NO_EXTRAS: HubExtras = {
   kiloIds: async () => new Set(),
   costs: async () => new Map(),
+  about: async () => new Map(),
   afterPlace: async () => {},
   change: async () => "This Sam Store cannot take price changes from the hub yet",
   days: async () => [],
@@ -180,6 +220,22 @@ export function hubSecretOk(given: string | undefined, expected: string | undefi
 
 const peso = (minor: number) => `₱${(minor / 100).toLocaleString("en-PH", { minimumFractionDigits: minor % 100 ? 2 : 0 })}`;
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+
+/**
+ * What staff are told when a hub order goes under the owner's lowest prices: each line priced under its own, else the
+ * whole order once its discounts come off. The order is taken all the same: the customer was told the price.
+ */
+export function underLowest(lines: { name: string; quantity: number; unitPriceMinor: number; floorMinor?: number }[], discountMinor: number): string[] {
+  const low = lines.filter((l) => l.floorMinor && l.unitPriceMinor < l.floorMinor);
+  if (low.length) return low.map((l) => `${l.name}: ${peso(l.unitPriceMinor)} is under the lowest price (${peso(l.floorMinor!)}).`);
+  // The discount comes off every item by its share of the order: only the items with a lowest price are looked at.
+  const sum = (list: typeof lines, each: (l: (typeof lines)[number]) => number) => list.reduce((t, l) => t + l.quantity * each(l), 0);
+  const kept = lines.filter((l) => l.floorMinor);
+  const total = sum(lines, (l) => l.unitPriceMinor);
+  const share = total > 0 ? Math.round((discountMinor * sum(kept, (l) => l.unitPriceMinor)) / total) : 0;
+  const under = share - sum(kept, (l) => l.unitPriceMinor - l.floorMinor!);
+  return kept.length && under > 0 ? [`The discount brings this order ${peso(under)} under the lowest prices.`] : [];
+}
 
 export const HUB_ORDER_SERVICE = Symbol("HUB_ORDER_SERVICE");
 
@@ -259,8 +315,16 @@ export class HubOrderService {
     return store ? this.recent(store.id, new Date(now - 3 * 86_400_000)) : [];
   }
 
-  /** The store's active items with what can still be sold, for the hub to copy: Sam Store owns names and prices. */
-  async products(storeSlug: string, locationCode?: string): Promise<{ sku: string; name: string; category: string | null; priceMinor: number; available: number; costMinor?: number }[] | null> {
+  /** The items a Page may offer (see `goods`), or null for a store that is not here. */
+  async products(storeSlug: string, locationCode?: string): Promise<HubProduct[] | null> {
+    return (await this.goods(storeSlug, locationCode))?.products ?? null;
+  }
+
+  /**
+   * The store's active items with what can still be sold, for the hub to copy: Sam Store owns names and prices.
+   * `held`: active items no Page may offer now, with why, so the hub can say it beside the item.
+   */
+  async goods(storeSlug: string, locationCode?: string): Promise<{ products: HubProduct[]; held: { sku: string; name: string; why: HubHeldWhy }[] } | null> {
     const store = await this.stores.findBySlug(storeSlug);
     if (!store) return null;
     // The selling price is the linked location's own price where it has one (Menu > Prices), else the store's.
@@ -272,14 +336,32 @@ export class HubOrderService {
     const kilo = await this.extras.kiloIds(store.id);
     // What each one costs, where known, so the hub can show its owner what a sack earns. Never shown to staff there.
     const costs = await this.extras.costs(store.id, loc);
-    return (await this.catalog.listActiveProducts(store.id)).filter((p) => !kilo.has(p.id)).map((p) => ({
-      sku: p.sku,
-      name: p.name,
-      category: p.categoryName,
-      priceMinor: own.get(p.id) ?? p.priceMinor,
-      available: free ? free.get(p.id) ?? 0 : Math.max(0, p.quantityOnHand - p.quantityReserved),
-      ...(costs.get(p.id) ? { costMinor: costs.get(p.id) } : {}),
-    }));
+    const about = await this.extras.about(store.id, loc);
+    const products: HubProduct[] = [];
+    const held: { sku: string; name: string; why: HubHeldWhy }[] = [];
+    for (const p of await this.catalog.listActiveProducts(store.id)) {
+      if (kilo.has(p.id)) continue;
+      const a = about.get(p.id);
+      if (a?.held) {
+        held.push({ sku: p.sku, name: p.name, why: a.held });
+        continue;
+      }
+      const priceMinor = own.get(p.id) ?? p.priceMinor;
+      const priced = a?.priced?.minor === priceMinor ? a.priced : undefined;
+      products.push({
+        sku: p.sku,
+        name: p.name,
+        category: p.categoryName,
+        priceMinor,
+        available: free ? free.get(p.id) ?? 0 : Math.max(0, p.quantityOnHand - p.quantityReserved),
+        ...(costs.get(p.id) ? { costMinor: costs.get(p.id) } : {}),
+        ...(a?.floorMinor ? { floorMinor: a.floorMinor } : {}),
+        ...(a?.grams ? { grams: a.grams } : {}),
+        ...(priced?.why ? { priceWhy: priced.why } : {}),
+        ...(priced?.by ? { priceBy: priced.by } : {}),
+      });
+    }
+    return { products, held };
   }
 
   async place(req: HubOrderRequest): Promise<HubOrderResult> {
@@ -297,6 +379,7 @@ export class HubOrderService {
     const told: string[] = [];
     const repriced: PlacedInfo["repriced"] = [];
     const kilo = await this.extras.kiloIds(store.id);
+    const about = await this.extras.about(store.id, sellingLocationId);
     const perKilo: string[] = [];
     for (const item of req.items) {
       // The item's code first: a name can be changed here, a code is not.
@@ -313,9 +396,14 @@ export class HubOrderService {
         else {
           lines.push({ productId: p.id, quantity: item.quantity, unitPriceMinor: price });
           if (price !== ours) {
-            told.push(`${p.name}: Page price ${peso(price)}, store price now ${peso(ours)}.`);
-            repriced.push({ productId: p.id, catalogUnitPriceMinor: ours });
+            // A lower price from the hub's own price list says so on its line. Any other difference is told to staff.
+            const level = price < ours && !req.priceReason ? req.priceLevel : undefined;
+            if (!level) told.push(`${p.name}: Page price ${peso(price)}, store price now ${peso(ours)}.`);
+            repriced.push({ productId: p.id, catalogUnitPriceMinor: ours, ...(level ? { level } : {}) });
           }
+          // The Page stops offering a held item, but an order that was already in is kept: the customer was told so.
+          const why = about.get(p.id)?.held;
+          if (why) told.push(why === "hidden" ? `${p.name} is hidden at this store now.` : `${p.name} still waits for the owner's review.`);
         }
       }
     }
@@ -332,6 +420,8 @@ export class HubOrderService {
         },
       };
     }
+
+    told.push(...underLowest(lines.map((l) => ({ ...l, name: products.find((p) => p.id === l.productId)!.name, floorMinor: about.get(l.productId)?.floorMinor })), req.discountMinor ?? 0));
 
     // The cart's token comes from the key, so a retry finds the same cart and checkout returns the same order.
     const cartToken = `hub-${createHash("sha256").update(`${store.id}:${req.idempotencyKey}`).digest("hex")}`;
@@ -477,7 +567,7 @@ export async function syncWithHub(
   const door = `${hubUrl.replace(/\/+$/, "")}/api/samstore`;
   // x-samstore-link: what this Sam Store understands, so a newer hub never sends an older Sam Store a field it
   // would refuse (the order check turns away keys it does not know). 2 = customer reference, price reason,
-  // price changes from the hub, selling days.
+  // price changes from the hub, selling days. 4 = the price level's name on an order.
   const headers = { "x-hub-secret": secret, "content-type": "application/json", "x-samstore-link": String(HUB_LINK_VERSION) };
   link.lastTryAt = new Date().toISOString();
   try {
@@ -619,7 +709,8 @@ export async function syncWithHub(
       .filter((l) => l.store)
       .slice(0, 40);
     for (const l of links) {
-      products.push({ store: l.store, ...(l.location ? { location: l.location } : {}), products: (await hub.products(l.store, l.location || undefined)) ?? [] });
+      const goods = await hub.goods(l.store, l.location || undefined);
+      products.push({ store: l.store, ...(l.location ? { location: l.location } : {}), products: goods?.products ?? [], ...(goods?.held.length ? { held: goods.held } : {}) });
     }
     for (const store of stores) updates.push(...(await hub.updates(store)).map((u) => ({ store, ...u })));
     // Customers: only a hub that asks (it says where its copy stands) gets them, oldest change first.
