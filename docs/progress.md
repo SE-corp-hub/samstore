@@ -1651,6 +1651,16 @@ Owner, 22 Dec 2026, "Next" on the Sam Store gap plan: its step 5 (gaps 7 and 17)
 - `x-samstore-link` is now 7. An older hub has no `card` answer, so nothing shows here. Either side can go live first.
 - Code: `integrations/hub-suki.ts` (new), `hub-orders.service.ts`, `hub-extras.ts`, `selling/benta.service.ts`, `benta.controller.ts`, `loyalty.service.ts`, `store-settings.service.ts`; web `SukiRow.tsx` (new), `BentaPanel.tsx`, `OrderCheck.tsx`, `SettingsPanel.tsx`, `lib/suki-card.ts` (new), `lib/sale-receipt.ts`, `lib/offlineQueue.ts`. Tests: `hub-suki-db.test.ts` (with a cross-tenant check), `hub-orders.service.test.ts`, `lib/suki-card.test.ts`.
 
+## 2026-12-22 — Delivery cash on its own line at the drawer count
+
+Owner, 22 Dec 2026, "Next" on SE Corp Hub's "One agent, one list" plan: its gap 2. No database change.
+
+- **Why.** Cash a delivery person collects at the door becomes this store's cash the moment they tap Delivered (in the hub, or on a delivery here), but it reaches the drawer only when they are back. A drawer counted before that read short, with nothing saying why.
+- **What shows now.** Close the store and Cash drawer say how much of the day's cash is delivery cash and from how many deliveries: "₱4,280.00 of this is delivery cash, collected at the door from 2 deliveries today. If the delivery person has not handed it in yet, wait for it before you count."
+- **The sum does not change.** Delivery cash stays inside "cash in" and "cash you should have", as before. The line only names the part. The owner's choice: no new Received tap for staff.
+- **What counts as delivery cash:** the cash-on-delivery payment written when an order for delivery is handed over (`settleHandedOverOrder`; its note starts with `COD_NOTE`). Not a pick-up paid at the counter, and not an order paid before it went out.
+- Code: `cash/cash-book.ts` (`doorCashMinor`, `doorCashCount`), `selling/settle-sale.ts` (`COD_NOTE`), `cash/cash.service.ts`, `counts/count.service.ts`; web `CloseStore.tsx`, `CashPanel.tsx`. Test: `cash/cash-store.test.ts` (delivery cash).
+
 ## 2026-12-22 — Promo codes at the counter (link number 8)
 
 Owner, 22 Dec 2026, "Next" on the Sam Store gap plan: its step 4 (gaps 6 and 18). No database change here.

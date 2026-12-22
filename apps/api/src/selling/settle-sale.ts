@@ -84,6 +84,8 @@ export async function settleSaleAtStore(
 
 /** Orders that hold their rice from checkout and become a sale only when it is handed over. */
 export const HANDED_OVER_SOURCES = ["online", "hub"];
+/** How the note of a cash-on-delivery payment starts. The cash book finds delivery cash by it. */
+export const COD_NOTE = "Cash on delivery";
 
 /**
  * An online or Facebook order was just handed to the customer (picked up, delivered, or paid at the
@@ -125,6 +127,6 @@ export async function settleHandedOverOrder(
   const amount = input.cashCollectedMinor ?? order.totalMinor;
   if (amount <= 0) return;
   await tx.payment.create({
-    data: { orderId, storeId, method: "cash", amountMinor: amount, type: "payment", status: "paid", note: `Cash on delivery ${order.orderNumber}`.slice(0, 200), createdBy: input.actorId, locationId, receivedAt: at },
+    data: { orderId, storeId, method: "cash", amountMinor: amount, type: "payment", status: "paid", note: `${COD_NOTE} ${order.orderNumber}`.slice(0, 200), createdBy: input.actorId, locationId, receivedAt: at },
   });
 }

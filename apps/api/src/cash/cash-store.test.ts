@@ -14,6 +14,7 @@ import { manilaDate } from "../domain/reports.js";
 import type { Actor } from "../people/people.service.js";
 import { cashOfDay, storeOwedFirst } from "./cash-book.js";
 import { CashService } from "./cash.service.js";
+import { COD_NOTE } from "../selling/settle-sale.js";
 
 const run = `CSH${Date.now()}${Math.floor(Math.random() * 1000)}`;
 const storeIds: string[] = [];
@@ -125,7 +126,7 @@ test("one day at a store: expected cash matches the drawer to the peso, and the 
 
   const screen = must(await cashSvc.day(fx.storeId, fx.btStaff, { locationId: fx.main }));
   assert.equal(screen.location.id, fx.bt, "a store login reads its own store's cash, whatever it asks for");
-  assert.deepEqual(screen.cash, want);
+  assert.deepEqual(screen.cash, { ...want, doorCashMinor: 0, doorCashCount: 0 }, "no delivery today: the delivery cash line says nothing");
   assert.equal(screen.handovers.length, 1);
   assert.deepEqual([screen.handovers[0]!.amountMinor, screen.handovers[0]!.handedBy, screen.handovers[0]!.received, screen.canCancel], [200_000, "bt", true, false]);
 });
@@ -233,4 +234,38 @@ test("Cash in on POS: raises the drawer's expected cash; a POS expense that wait
   // A time in the future is read as now.
   must(await cashSvc.cashIn(fx.storeId, fx.btStaff, { amountMinor: 1_000, note: "More change (panukli)", at: new Date(Date.now() + 3_600_000).toISOString() }));
   assert.equal((await cashOfDay(prisma, fx.storeId, fx.bt, today)).addedMinor, 51_000);
+});
+
+test("delivery cash: collected at the door, it stays in the expected cash and is also given on its own line", async () => {
+  const fx = await fixture();
+  const today = manilaDate(new Date());
+  await sale(fx, { locationId: fx.bt, totalMinor: 100_000 }); //                              + 1,000.00 at the counter
+  /** A hub order that was handed over, with the cash-on-delivery payment a Delivered tap writes. */
+  const handedOver = async (fulfillmentType: "DELIVERY" | "PICKUP", totalMinor: number, locationId: string) => {
+    n += 1;
+    const order = await prisma.order.create({
+      data: {
+        orderNumber: `${run}-${n}`, storeId: fx.storeId, status: fulfillmentType === "DELIVERY" ? "DELIVERED" : "COMPLETED", source: "hub", currencyCode: "PHP", subtotalMinor: totalMinor, deliveryFeeMinor: 0, discountMinor: 0, totalMinor,
+        snapshot: {}, paymentMethod: "cod", paymentStatus: "COLLECTED", cartToken: `cart-${run}-${n}`, customerName: "Aling Rosa", customerPhone: "", deliveryAddressLine1: fulfillmentType === "DELIVERY" ? "Purok 2" : "",
+        deliveryType: fulfillmentType === "DELIVERY" ? "delivery" : "pickup", fulfillmentType, sellingLocationId: locationId, occurredAt: new Date(),
+      },
+    });
+    await prisma.payment.create({ data: { orderId: order.id, storeId: fx.storeId, method: "cash", amountMinor: totalMinor, type: "payment", status: "paid", note: `${COD_NOTE} ${order.orderNumber}`, locationId } });
+  };
+  await handedOver("DELIVERY", 300_000, fx.bt); //                                            + 3,000.00 at the door
+  await handedOver("DELIVERY", 128_000, fx.bt); //                                            + 1,280.00 at the door
+  await handedOver("PICKUP", 50_000, fx.bt); //                                               +   500.00 paid at the counter on pick up
+  await handedOver("DELIVERY", 70_000, fx.main); //                                           another store's delivery
+
+  const book = await cashOfDay(prisma, fx.storeId, fx.bt, today);
+  assert.deepEqual([book.inMinor, book.expectedMinor], [578_000, 578_000], "delivery cash is still this store's cash: the sum does not change");
+  assert.deepEqual([book.doorCashMinor, book.doorCashCount], [428_000, 2], "the two deliveries, not the pick up and not the counter sale");
+  const other = await cashOfDay(prisma, fx.storeId, fx.main, today);
+  assert.deepEqual([other.doorCashMinor, other.doorCashCount], [70_000, 1], "each store reads its own deliveries");
+  // The Cash drawer screen gets the same line.
+  const screen = must(await cashSvc.day(fx.storeId, fx.btStaff, {}));
+  assert.deepEqual([screen.cash.doorCashMinor, screen.cash.doorCashCount, screen.cash.expectedMinor], [428_000, 2, 578_000]);
+  // A day with no delivery says nothing.
+  const quiet = await cashOfDay(prisma, fx.storeId, fx.bt, manilaDate(new Date(Date.now() - 3 * 86_400_000)));
+  assert.deepEqual([quiet.doorCashMinor, quiet.doorCashCount], [0, 0]);
 });

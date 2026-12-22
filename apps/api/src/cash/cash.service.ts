@@ -105,7 +105,7 @@ export class CashService {
   /** A store's cash for one day, with its hand-overs. A login tied to a store reads its own store only. */
   async day(storeId: string, actor: Actor, input: { locationId?: string; date?: string }): Promise<R<{
     date: string; location: { id: string; name: string }; canCancel: boolean;
-    cash: { inMinor: number; creditPaidMinor: number; addedMinor: number; givenBackMinor: number; paidOutMinor: number; handedOverMinor: number; handoverWaitingMinor: number; expectedMinor: number };
+    cash: { inMinor: number; creditPaidMinor: number; addedMinor: number; givenBackMinor: number; paidOutMinor: number; handedOverMinor: number; handoverWaitingMinor: number; doorCashMinor: number; doorCashCount: number; expectedMinor: number };
     handovers: { id: string; amountMinor: number; note: string | null; at: Date; handedBy: string | null; received: boolean; receivedBy: string | null; cancelled: boolean; cancelReason: string | null }[];
     cashIns: { id: string; amountMinor: number; note: string | null; at: Date; by: string | null; cancelled: boolean; cancelReason: string | null }[];
   }>> {
