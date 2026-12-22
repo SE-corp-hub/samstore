@@ -11,6 +11,8 @@ import { badRequest, signaturesFrom } from "../people/signature-input.js";
 import { BentaService, type BentaLineInput } from "./benta.service.js";
 import { CustomerPriceService } from "./customer-price.service.js";
 import { TruckService } from "./truck.service.js";
+import { CounterDropService } from "../integrations/hub-drops.js";
+import { prisma } from "../persistence/prisma-repositories.js";
 
 function statusFor(error: ApiError): HttpStatus {
   switch (error.type) {
@@ -51,6 +53,7 @@ export class BentaController {
   private readonly benta = new BentaService();
   private readonly customerPrices = new CustomerPriceService();
   private readonly trucks = new TruckService();
+  private readonly drops = new CounterDropService(prisma);
 
   /** `roles`: who may call it; ADMIN (the counter logins) unless the route is stock work (STOCK adds the inventory login). */
   private async ctx(req: Req_, headerStoreId: string | undefined, roles: readonly string[] = TENANT_ROLES.ADMIN) {
@@ -123,6 +126,27 @@ export class BentaController {
     const { storeId, role } = await resolveTenant(user, h, TENANT_ROLES.ADMIN);
     const lineIds = Array.isArray(body?.lineIds) ? (body.lineIds as unknown[]).filter((x): x is string => typeof x === "string") : undefined;
     return unwrap(await this.benta.sellCountShorts(storeId, await loadActor(storeId, user.sub, role), countId, lineIds));
+  }
+
+  /** GET /admin/benta/:orderId/delivery — where a counter sale's delivery stands (integrations/hub-drops.ts). */
+  @Get("benta/:orderId/delivery")
+  async delivery(@Req() req: Req_, @Param("orderId") orderId: string, @Headers("x-store-id") h?: string) {
+    const { storeId } = await this.ctx(req, h);
+    return unwrap(await this.drops.view(storeId, orderId));
+  }
+
+  /** POST /admin/benta/:orderId/delivery — send a finished counter sale for delivery: { name?, phone?, address, note? }. */
+  @Post("benta/:orderId/delivery")
+  async sendForDelivery(@Req() req: Req_, @Param("orderId") orderId: string, @Body() body: Record<string, unknown>, @Headers("x-store-id") h?: string) {
+    const { storeId, actor } = await this.ctx(req, h);
+    return unwrap(await this.drops.send(storeId, actor.userId, orderId, { name: str(body?.name), phone: str(body?.phone), address: str(body?.address), note: str(body?.note) }));
+  }
+
+  /** POST /admin/benta/:orderId/delivery/cancel — take it off the delivery list. */
+  @Post("benta/:orderId/delivery/cancel")
+  async cancelDelivery(@Req() req: Req_, @Param("orderId") orderId: string, @Headers("x-store-id") h?: string) {
+    const { storeId, actor } = await this.ctx(req, h);
+    return unwrap(await this.drops.takeBack(storeId, actor.userId, orderId));
   }
 
   @Post("benta")

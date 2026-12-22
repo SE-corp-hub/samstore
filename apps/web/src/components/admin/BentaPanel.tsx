@@ -22,6 +22,7 @@ import { levelSale, nextLevel, priceAtLevel, saleSacks, type LevelLine, type Lev
 import { pagePriceReason } from "../../lib/page-price";
 import PriceLevelNote, { tagWords } from "./PriceLevelNote";
 import CodeRow, { type UsedCode } from "./CodeRow";
+import SendForDelivery from "./SendForDelivery";
 import SukiRow from "./SukiRow";
 import { type SukiCard, sukiAfter, sukiOff } from "../../lib/suki-card";
 import { codeOff, codeWhyNot, type HubCode } from "../../lib/promo-code";
@@ -181,7 +182,7 @@ export default function BentaPanel() {
   const [slipTime, setSlipTime] = useState("");
   const [slipPhoto, setSlipPhoto] = useState<string | null>(null);
   const [staffSig, setStaffSig] = useState<string | null>(null);
-  const [last, setLast] = useState<{ status: "COMPLETED" | "WAITING_OWNER" | "DECLINED"; /** Saved on this tablet, not sent yet. */ offline?: boolean; /** Printed on the receipt; empty = walk-in. */ customerName?: string | null; smsStatus: string | null; orderNumber: string; totalMinor: number; changeMinor: number; lines: { name: string; soldBy: string | null; quantity: number; grams: number | null; unitPriceMinor?: number | null; lineTotalMinor: number }[]; /** How it was paid, for the receipt. */ payLabel?: string | null; tenderedMinor?: number | null; releases: { docNumber: string }[]; zeroCheck: { productId: string; name: string }[]; belowCost?: string[]; /** What came off, by name. */ discounts?: { name: string; amountMinor: number }[]; /** The suki card after this sale. */ suki?: ReturnType<typeof sukiAfter> } | null>(null);
+  const [last, setLast] = useState<{ status: "COMPLETED" | "WAITING_OWNER" | "DECLINED"; /** Saved on this tablet, not sent yet. */ offline?: boolean; /** Printed on the receipt; empty = walk-in. */ customerName?: string | null; smsStatus: string | null; /** Not there for a sale kept on this tablet. */ orderId?: string; orderNumber: string; totalMinor: number; changeMinor: number; lines: { name: string; soldBy: string | null; quantity: number; grams: number | null; unitPriceMinor?: number | null; lineTotalMinor: number }[]; /** How it was paid, for the receipt. */ payLabel?: string | null; tenderedMinor?: number | null; releases: { docNumber: string }[]; zeroCheck: { productId: string; name: string }[]; belowCost?: string[]; /** What came off, by name. */ discounts?: { name: string; amountMinor: number }[]; /** The suki card after this sale. */ suki?: ReturnType<typeof sukiAfter> } | null>(null);
   const [checking, setChecking] = useState<{ productId: string; name: string } | null>(null);
   // "Open a sack" (sell per kilo): the kilo rice whose sack to open (null = choose it first, from the "Open sacks" button);
   // `addAfter` = a tap on it asked for one more kilo. `openCount` = how many sacks (filling the display rack).
@@ -731,6 +732,8 @@ export default function BentaPanel() {
             }}><i className="bi bi-chat-dots me-1"></i>Text customer</button>
           </div></div>
         )}
+        {/* The customer wants it brought home: it goes on the delivery list in the hub. Not for a sale kept on this tablet (no signal). */}
+        {last.status === "COMPLETED" && !last.offline && last.orderId && <SendForDelivery orderId={last.orderId} />}
         {(last.belowCost?.length ?? 0) > 0 && (
           <div className="alert alert-warning">Sold below the main store&apos;s cost: {last.belowCost!.join(", ")}. This store still owes the full cost — check the price.</div>
         )}

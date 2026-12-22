@@ -25,6 +25,7 @@ import { useMediaQuery, WIDE } from "../../lib/use-media-query";
 import { kg, peso } from "../../lib/number-format";
 import { pagePriceLevel } from "../../lib/page-price";
 import { cachedGet, savedThenFresh, useOffline } from "../../lib/offlineCache";
+import SendForDelivery from "./SendForDelivery";
 
 const STATUS_BADGE: Record<string, string> = {
   RECEIVED: "text-bg-secondary",
@@ -819,6 +820,9 @@ export default function OrdersPanel({ onAgentOrders }: { /** Opens Agent orders 
         {(o.paymentStatus || o.paymentMethod) && (
           <p className="mb-2">Payment: {o.paymentMethod === "credit" ? "Credit" : o.paymentMethod === "cod" ? "Cash on delivery" : o.paymentMethod === "gcash" ? "GCash" : o.paymentMethod}{o.paymentStatus ? ` · ${o.paymentStatus === "COLLECTED" ? "paid" : o.paymentStatus === "PENDING" ? "not paid yet" : o.paymentStatus === "RECEIVED" ? "to check in Payment review" : o.paymentStatus === "REVIEWED" ? "money received" : o.paymentStatus.toLowerCase().replace(/_/g, " ")}` : ""}</p>
         )}
+
+        {/* A finished counter sale can still be brought to the customer: it goes on the delivery list in the hub. */}
+        {o.source === "pos" && o.status === "COMPLETED" && <SendForDelivery orderId={o.id} onChange={() => loadDetail(o)} />}
 
         {detailHistory && detailHistory.length > 0 && (
           <>
