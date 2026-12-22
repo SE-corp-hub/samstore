@@ -17,7 +17,14 @@
         "priceWhy": "New delivery price",
         "priceBy": "Lucy"
       },
-      { "sku": "JAS-5", "name": "Samrice Jasmine", "category": "Small packs", "priceMinor": 32000, "available": 12, "grams": 5000 }
+      {
+        "sku": "JAS-5",
+        "name": "Samrice Jasmine",
+        "category": "Small packs",
+        "priceMinor": 32000,
+        "available": 12,
+        "grams": 5000
+      }
     ],
     "held": [
       { "sku": "SINA-25", "name": "Samrice Sinandomeng 25kg", "why": "hidden" },
