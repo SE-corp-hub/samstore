@@ -49,7 +49,7 @@ export interface BookEntry {
 export interface SalesBook {
   mainId: string | null;
   entries: BookEntry[];
-  /** How each split sale was really paid. */
+  /** How each split sale, and each delivery paid short, was really paid. */
   splits: Map<string, { method: string; amountMinor: number }[]>;
 }
 export type BookRange = { gte: Date; lt: Date };
@@ -197,6 +197,14 @@ export async function salesBook(db: Db, storeId: string, range: BookRange, opts:
       splits.set(p.orderId!, [...(splits.get(p.orderId!) ?? []), { method: p.method, amountMinor: p.amountMinor }]);
     }
   }
+  // A delivery paid short whose rest went on the customer's credit (integrations/hub-shorts.ts): that part is no cash.
+  const doorIds = [...new Set(entries.filter((e) => e.paymentMethod === "cod" && !e.returned).map((e) => e.orderId))];
+  if (doorIds.length) {
+    for (const c of await db.creditEntry.findMany({ where: { storeId, orderId: { in: doorIds }, type: "purchase" }, select: { orderId: true, amountMinor: true } })) {
+      const total = entries.find((e) => e.orderId === c.orderId)!.totalMinor;
+      splits.set(c.orderId!, [{ method: "cash", amountMinor: total - c.amountMinor }, { method: "credit", amountMinor: c.amountMinor }]);
+    }
+  }
   return { mainId, entries, splits };
 }
 
@@ -233,10 +241,11 @@ export function bookTotals(entries: BookEntry[], splits: SalesBook["splits"] = n
       continue;
     }
     // A return from a split sale before 23 Dec 2026: its money back was not split by method, so it is not taken off the parts.
-    if (e.paymentMethod === "split" && !e.returned) {
+    if ((e.paymentMethod === "split" || splits.has(e.orderId)) && !e.returned) {
       let rest = e.totalMinor;
       for (const sp of splits.get(e.orderId) ?? []) {
-        if (sp.method === "cash") t.cashMinor += s * sp.amountMinor; else if (sp.method === "gcash") t.gcashMinor += s * sp.amountMinor; else t.otherMinor += s * sp.amountMinor;
+        if (sp.method === "cash") t.cashMinor += s * sp.amountMinor; else if (sp.method === "gcash") t.gcashMinor += s * sp.amountMinor;
+        else if (sp.method === "credit") t.creditMinor += s * sp.amountMinor; else t.otherMinor += s * sp.amountMinor;
         rest -= sp.amountMinor;
       }
       if (rest > 0) t.otherMinor += s * rest;

@@ -154,8 +154,15 @@ test("a delivery paid short: a return takes the debt off first, then gives cash;
   await prisma.order.update({ where: { id }, data: { paymentMethod: "cod", storeCustomerId: juan } });
   await prisma.creditEntry.create({ data: { storeId, storeCustomerId: juan, orderId: id, type: "purchase", amountMinor: 50_000 } });
   await prisma.storeCustomer.update({ where: { id: juan }, data: { creditBalanceMinor: 80_000 } }); // ₱300 more is from another sale
+  const { from, to } = dayRange(manilaDate(new Date()));
+  const reported = async () => {
+    const book = await salesBook(prisma, storeId, { gte: from, lt: to });
+    const t = bookTotals(book.entries.filter((e) => e.orderId === id), book.splits);
+    return [t.totalMinor, t.cashMinor, t.creditMinor];
+  };
+  assert.deepEqual(await reported(), [276_000, 226_000, 50_000], "the report counts only the cash that was handed over");
   await giveBack(id);
-  assert.deepEqual([await debt(), await rows(id)], [30_000, { cash: 88_000 }]);
+  assert.deepEqual([await debt(), await rows(id), await reported()], [30_000, { cash: 88_000 }, [138_000, 138_000, 0]]);
   await giveBack(id);
-  assert.deepEqual([await debt(), await rows(id)], [30_000, { cash: 226_000 }], "all the cash is back, and the other sale is still owed");
+  assert.deepEqual([await debt(), await rows(id), await reported()], [30_000, { cash: 226_000 }, [0, 0, 0]], "all the cash is back, and the other sale is still owed");
 });
