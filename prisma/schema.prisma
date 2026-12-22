@@ -231,6 +231,7 @@ model Store {
   notifications          NotificationLog[]
   warehouses             Warehouse[]
   locationPrices         LocationPrice[]
+  hubPriceLists          HubPriceList[]
   productsHiddenAt       ProductHiddenAt[]
   kargadors              Kargador[]
   stockReturns           StockReturn[]
@@ -903,6 +904,7 @@ model Warehouse {
   transfersFrom  StockTransfer[] @relation("TransferFrom")
   transfersTo    StockTransfer[] @relation("TransferTo")
   prices         LocationPrice[]
+  hubPrices      HubPriceList[]
   hiddenProducts ProductHiddenAt[]
   members        UserStore[]       @relation("MemberHomeLocation")
   stockReturns   StockReturn[]
@@ -946,6 +948,24 @@ model LocationPrice {
 
   @@unique([storeId, productId, warehouseId])
   @@index([storeId, warehouseId])
+}
+
+// 2026-12-22 one price list at the counter: SE Corp Hub's Wholesale, Wholesale discount and Special prices for the Page
+// that sells from this location (integrations/hub-prices.ts writes it, domain/price-levels.ts uses it). No row = the
+// counter here sells at this store's own prices. Retail is never in it: that price is this store's own.
+model HubPriceList {
+  id            String    @id @default(cuid())
+  storeId       String
+  store         Store     @relation(fields: [storeId], references: [id])
+  warehouseId   String
+  warehouse     Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  page          String // the hub's name for the business, to show where the prices come from
+  wholesaleFrom Int? // sacks in one sale from which Wholesale starts; empty = off
+  discountFrom  Int? // the same for Wholesale discount
+  items         Json // { [sku]: { wholesaleMinor?, discountMinor?, specialMinor? } }, integer centavos
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([storeId, warehouseId])
 }
 
 // 2026-11-30: a product hidden at one store (Products → "Shows at"). No row = it shows there.
@@ -1715,6 +1735,7 @@ model StoreCustomer {
   creditLimitMinor     Int                    @default(0) // per-customer credit limit (0 = store default)
   creditUnlimited      Boolean                @default(false) // approved for credit with NO limit (the default for a customer created on credit)
   nicknames            String[]               @default([]) // 2026-12-19 voice ordering: what sellers call this customer
+  hubTag               String? // 2026-12-22 "Reseller" or "Suki" in SE Corp Hub: gets the Special price of the hub's price list. Written by the hub link only.
   creditBalanceMinor   Int                    @default(0) // open balance (positive = owes)
   // P8: CRM tags (free-form, e.g. ["vip", "bday"]) + campaign recipients.
   tags                 String[]               @default([])

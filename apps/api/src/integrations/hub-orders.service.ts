@@ -11,13 +11,14 @@ import { randomId } from "../persistence/repositories.js";
 import { checkDto, HUB_ORDER_DTO } from "../security/validate.js";
 import type { ChangedBuys, HubBuys } from "./hub-buys.js";
 import type { HubShelf } from "./hub-extras.js";
+import { type HubListIn, type HubSpecialsIn, readHubLists, readHubSpecials } from "./hub-prices.js";
 import type { HubTap, HubTapApplier } from "./hub-taps.js";
 import { readTruckMove, type HubTruckApplier, type HubTruckMove } from "./hub-truck.js";
 import type { HubCheckAnswer, HubCheckAsk } from "./hub-promo-check.js";
 import { type DiscountPart, readDiscountParts } from "../domain/order-discounts.js";
 
 /** What this Sam Store understands of the hub link; sent on every call (see syncWithHub). */
-export const HUB_LINK_VERSION = 5;
+export const HUB_LINK_VERSION = 6;
 
 export const HUB_CHANNELS = ["messenger", "order_form", "comment", "live", "agent", "counter"] as const;
 
@@ -174,6 +175,9 @@ export interface HubExtras {
   days: (storeId: string, count: number, now: Date) => Promise<HubDay[]>;
   /** What each customer bought here (not through the hub), for the hub's customer cards (integrations/hub-buys.ts). */
   buys: ChangedBuys;
+  /** The hub's price list for the counter, and who gets its Special price (integrations/hub-prices.ts). */
+  lists: (lists: HubListIn[]) => Promise<void>;
+  specials: (stores: HubSpecialsIn[]) => Promise<void>;
 }
 const NO_EXTRAS: HubExtras = {
   kiloIds: async () => new Set(),
@@ -183,6 +187,8 @@ const NO_EXTRAS: HubExtras = {
   change: async () => "This Sam Store cannot take price changes from the hub yet",
   days: async () => [],
   buys: async () => [],
+  lists: async () => {},
+  specials: async () => {},
 };
 
 /** Where a hub order stands in Sam Store now: the hub follows it, since orders are changed here, not there. */
@@ -292,6 +298,16 @@ export class HubOrderService {
   async change(storeSlug: string, change: HubPriceChange): Promise<string | null> {
     const store = await this.stores.findBySlug(storeSlug);
     return store ? this.extras.change(store.id, change) : "Store not found";
+  }
+
+  /** Keeps the hub's price lists for the counter (every linked Page's, whichever store it sells from). */
+  async priceLists(lists: HubListIn[]): Promise<void> {
+    await this.extras.lists(lists);
+  }
+
+  /** Keeps who is a Reseller or a Suki in the hub. */
+  async specials(stores: HubSpecialsIn[]): Promise<void> {
+    await this.extras.specials(stores);
   }
 
   /** The store's last selling days (sales, cost, expenses, profit), for the hub's owner. */
@@ -588,6 +604,29 @@ let promosAt: string | null = null;
 /** Promos change a few times a week, and the hub reads many tables to list them: every five minutes is often enough. */
 const PROMOS_EVERY_MS = 270_000;
 
+/** The mark of the price lists saved last, sent back so the hub answers with them only when they changed. Asked again in full after a restart. */
+let pricesMark = "";
+
+/**
+ * Saves the prices for the counter, and who gets the Special price, when the hub sent them. The orders in the same
+ * answer matter more: when this fails it is only written down, and asked for again on the next full beat.
+ */
+async function keepPrices(hub: HubOrderService, got: { prices?: unknown; specials?: unknown }): Promise<void> {
+  try {
+    const prices = got.prices as { mark?: unknown; lists?: unknown } | undefined;
+    const lists = readHubLists(prices?.lists);
+    if (lists) {
+      await hub.priceLists(lists);
+      pricesMark = typeof prices?.mark === "string" ? prices.mark.slice(0, 60) : "";
+    }
+    const specials = readHubSpecials(got.specials);
+    if (specials) await hub.specials(specials);
+  } catch (e) {
+    pricesMark = "";
+    console.warn(`[sam-store] hub prices: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
 /** Today's promos for one store's staff: its Pages, each with the location that sells for it. `at` null = not heard yet. */
 export function hubPromosToday(storeSlug: string): { on: boolean; at: string | null; pages: { location: string; page: string; list: HubPromo[] }[] } {
   return { on: link.on, at: promosAt, pages: promos.filter((p) => p.store === storeSlug).map(({ location, page, list }) => ({ location, page, list })) };
@@ -635,18 +674,22 @@ export async function syncWithHub(
   // x-samstore-link: what this Sam Store understands, so a newer hub never sends an older Sam Store a field it
   // would refuse (the order check turns away keys it does not know). 2 = customer reference, price reason,
   // price changes from the hub, selling days. 4 = the price level's name on an order. 5 = each discount by name, free
-  // items, and today's promos (asked for on a full beat, every five minutes).
+  // items, and today's promos (asked for on a full beat, every five minutes). 6 = the price list for the counter
+  // (asked for on every full beat, sent only when it changed), and with the promos who gets the Special price.
   const headers = { "x-hub-secret": secret, "content-type": "application/json", "x-samstore-link": String(HUB_LINK_VERSION) };
   link.lastTryAt = new Date().toISOString();
   try {
-    const askPromos = opts.full !== false && (!promosAt || Date.now() - Date.parse(promosAt) >= PROMOS_EVERY_MS);
-    const res = await send(askPromos ? `${door}?promos=1` : door, { headers, signal: AbortSignal.timeout(20_000) });
+    const full = opts.full !== false;
+    const askPromos = full && (!promosAt || Date.now() - Date.parse(promosAt) >= PROMOS_EVERY_MS);
+    const asks = [...(full ? [`prices=${encodeURIComponent(pricesMark)}`] : []), ...(askPromos ? ["promos=1"] : [])];
+    const res = await send(asks.length ? `${door}?${asks.join("&")}` : door, { headers, signal: AbortSignal.timeout(20_000) });
     if (!res.ok) throw new Error(`hub answered ${res.status}`);
-    const got = (await res.json()) as { stores?: unknown; orders?: unknown; taps?: unknown; truck?: unknown; promos?: unknown };
+    const got = (await res.json()) as { stores?: unknown; orders?: unknown; taps?: unknown; truck?: unknown; promos?: unknown; prices?: unknown; specials?: unknown };
     if (Array.isArray(got.promos)) {
       promos = readPromos(got.promos);
       promosAt = new Date().toISOString();
     }
+    await keepPrices(hub, got);
     const offered = Array.isArray(got.orders) ? got.orders.slice(0, 50) : [];
     // Delivery taps the hub is holding for orders that live here (see hub-taps.ts).
     const tapped = Array.isArray(got.taps) ? got.taps.slice(0, 50) : [];

@@ -1,6 +1,6 @@
 {
   "about": "Sample messages of the link between Sam Store and SE Corp Hub. The SAME file is kept in both repositories (Sam Store: docs/hub-link/samples.json, the hub: test/hub-link-samples.json) and read by the tests of both. Change it in both, in the same step, and raise the link number when a field is added to an order.",
-  "link": 5,
+  "link": 6,
   "goods": {
     "store": "sam-store",
     "location": "S3",
@@ -145,5 +145,218 @@
         "Rice Week (RICEWEEK) gives ₱50 off every sack."
       ]
     }
+  },
+  "prices": {
+    "mark": "list-1",
+    "lists": [
+      {
+        "store": "sam-store",
+        "location": "S3",
+        "page": "Samrice Lipa",
+        "wholesaleFrom": 10,
+        "discountFrom": 50,
+        "items": [
+          {
+            "sku": "DINO-25",
+            "name": "Samrice Dinorado 25kg",
+            "wholesaleMinor": 140000,
+            "discountMinor": 137000,
+            "specialMinor": 136000
+          },
+          {
+            "sku": "JAS-5",
+            "name": "Samrice Jasmine",
+            "wholesaleMinor": 31000
+          },
+          {
+            "sku": "SINA-50",
+            "name": "Samrice Sinandomeng 50kg",
+            "discountMinor": 250000
+          }
+        ]
+      }
+    ]
+  },
+  "specials": [
+    {
+      "store": "sam-store",
+      "list": [
+        {
+          "id": "cust-1",
+          "phone": "9171234567",
+          "tag": "Reseller"
+        },
+        {
+          "phone": "9189876543",
+          "tag": "Suki"
+        }
+      ]
+    }
+  ],
+  "counter": {
+    "about": "What a sale costs by the first list in `prices`. Both systems work these out with their own code and must agree.",
+    "cases": [
+      {
+        "why": "9 sacks: Retail",
+        "special": false,
+        "lines": [
+          {
+            "sku": "DINO-25",
+            "name": "Samrice Dinorado 25kg",
+            "retailMinor": 145000,
+            "quantity": 9,
+            "grams": 25000
+          }
+        ],
+        "sacks": 9,
+        "level": "Retail",
+        "each": [145000]
+      },
+      {
+        "why": "10 sacks: Wholesale",
+        "special": false,
+        "lines": [
+          {
+            "sku": "DINO-25",
+            "name": "Samrice Dinorado 25kg",
+            "retailMinor": 145000,
+            "quantity": 10,
+            "grams": 25000
+          }
+        ],
+        "sacks": 10,
+        "level": "Wholesale",
+        "each": [140000]
+      },
+      {
+        "why": "8 sacks and ten 5 kg packs are 10 sacks, all items together",
+        "special": false,
+        "lines": [
+          {
+            "sku": "DINO-25",
+            "name": "Samrice Dinorado 25kg",
+            "retailMinor": 145000,
+            "quantity": 8,
+            "grams": 25000
+          },
+          {
+            "sku": "JAS-5",
+            "name": "Samrice Jasmine",
+            "retailMinor": 32000,
+            "quantity": 10,
+            "grams": 5000
+          }
+        ],
+        "sacks": 10,
+        "level": "Wholesale",
+        "each": [140000, 31000]
+      },
+      {
+        "why": "Two 50 kg sacks count as four. An item with no Wholesale price stays at Retail",
+        "special": false,
+        "lines": [
+          {
+            "sku": "DINO-25",
+            "name": "Samrice Dinorado 25kg",
+            "retailMinor": 145000,
+            "quantity": 6,
+            "grams": 25000
+          },
+          {
+            "sku": "SINA-50",
+            "name": "Samrice Sinandomeng 50kg",
+            "retailMinor": 260000,
+            "quantity": 2
+          }
+        ],
+        "sacks": 10,
+        "level": "Wholesale",
+        "each": [140000, 260000]
+      },
+      {
+        "why": "50 sacks: Wholesale discount, and the next price up for an item without one",
+        "special": false,
+        "lines": [
+          {
+            "sku": "DINO-25",
+            "name": "Samrice Dinorado 25kg",
+            "retailMinor": 145000,
+            "quantity": 48,
+            "grams": 25000
+          },
+          {
+            "sku": "JAS-5",
+            "name": "Samrice Jasmine",
+            "retailMinor": 32000,
+            "quantity": 10,
+            "grams": 5000
+          }
+        ],
+        "sacks": 50,
+        "level": "Wholesale discount",
+        "each": [137000, 31000]
+      },
+      {
+        "why": "A Reseller or Suki gets Special on one sack, and the lowest price of an item without one",
+        "special": true,
+        "lines": [
+          {
+            "sku": "DINO-25",
+            "name": "Samrice Dinorado 25kg",
+            "retailMinor": 145000,
+            "quantity": 1,
+            "grams": 25000
+          },
+          {
+            "sku": "JAS-5",
+            "name": "Samrice Jasmine",
+            "retailMinor": 32000,
+            "quantity": 1,
+            "grams": 5000
+          }
+        ],
+        "sacks": 1.2,
+        "level": "Special",
+        "each": [136000, 31000]
+      },
+      {
+        "why": "Nobody pays more than Retail, also when Retail went under the Wholesale price",
+        "special": false,
+        "lines": [
+          {
+            "sku": "DINO-25",
+            "name": "Samrice Dinorado 25kg",
+            "retailMinor": 135000,
+            "quantity": 10,
+            "grams": 25000
+          }
+        ],
+        "sacks": 10,
+        "level": "Wholesale",
+        "each": [135000]
+      },
+      {
+        "why": "An item with no weight counts as one a piece",
+        "special": false,
+        "lines": [
+          {
+            "sku": "OIL-1",
+            "name": "Cooking oil 1L",
+            "retailMinor": 90000,
+            "quantity": 10
+          },
+          {
+            "sku": "DINO-25",
+            "name": "Samrice Dinorado 25kg",
+            "retailMinor": 145000,
+            "quantity": 1,
+            "grams": 25000
+          }
+        ],
+        "sacks": 11,
+        "level": "Wholesale",
+        "each": [90000, 140000]
+      }
+    ]
   }
 }

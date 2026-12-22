@@ -18,6 +18,9 @@ import { adminHeaders, getAdminRole, getAdminStoreId, hasNoStoreYet } from "../.
 import { toast } from "../../lib/toast";
 import { heldSteps, queuedSteps, sendStep } from "../../lib/offlineQueue";
 import { PROMO_OFF, PROMO_REASON, promoFrom, promoPrices, promoSacks, type QuotaPromo } from "../../lib/quota-promo";
+import { levelSale, nextLevel, priceAtLevel, type LevelLine, type LevelPrices, type LevelRules } from "../../lib/price-levels";
+import { pagePriceReason } from "../../lib/page-price";
+import PriceLevelNote, { tagWords } from "./PriceLevelNote";
 import { cachedGet, offlineRef, savedCopy, savedThenFresh, useOffline } from "../../lib/offlineCache";
 import { takeOffShelf, waitingShelf } from "../../lib/offline-stock";
 
@@ -63,6 +66,8 @@ import type { CardContext, VoicePlan } from "../../lib/voice-card";
 interface Loc { id: string; name: string; code: string | null; type: string; isMain?: boolean; consignment?: boolean }
 interface Item {
   id: string; name: string; photoKey?: string | null; loose: boolean; gramsPerUnit: number | null; /** A kilo item: its sack rice. */ kiloOfId?: string | null; /** A kilo item (display rack): every sack that can fill it. */ sackIds?: string[]; priceMinor: number; forReview: boolean;
+  /** SE Corp Hub's Wholesale, Wholesale discount and Special prices, where this store uses its list. */
+  levels?: LevelPrices;
   /** Products → group; the quota promo is for some groups only. */
   categoryId?: string | null;
   /** Products → group's name (Premium, Imported, 5kg …): the group buttons on the product list. */
@@ -74,7 +79,7 @@ interface Item {
   lowestMinor?: number;
 }
 // Shape of GET /admin/customers (flat: name/phone on the row).
-interface Customer { id: string; name: string | null; phone: string | null; address?: string | null; addedAt?: { id: string; name: string } | null; creditApproved: boolean; creditLimitMinor: number; creditUnlimited?: boolean; creditStatus?: string; creditAvailableMinor?: number | null; creditBalanceMinor: number }
+interface Customer { id: string; name: string | null; phone: string | null; address?: string | null; addedAt?: { id: string; name: string } | null; creditApproved: boolean; creditLimitMinor: number; creditUnlimited?: boolean; creditStatus?: string; creditAvailableMinor?: number | null; creditBalanceMinor: number; /** "Reseller" or "Suki" in SE Corp Hub: gets the Special price. */ hubTag?: string | null }
 type Mode = "PIECE" | "KILO" | "PESO";
 interface CartLine { productId: string; mode: Mode; value: string; sourceLocationId: string | null; /** The owner chose the store this line comes from on Check (2026-11-30). */ fromPicked?: boolean; /** Manual price (centavos per piece / per kilo), only when it differs from the list price. */ price?: number; reason?: string; /** Voice ordering: the line's own key, so "isa pa" names this line (2026-12-19). */ vid?: string }
 interface Held { id: string; label: string; at: number; locationId: string; cart: CartLine[]; /** Who was buying: a customer id, "walkin", or missing (holds saved before 2026-11-21). */ who?: string }
@@ -92,6 +97,8 @@ type ApiBody = { message?: string; errors?: string[] } & Record<string, unknown>
 
 const errText = (d: ApiBody | null, f: string) => d?.errors?.join(", ") ?? d?.message ?? f;
 const toMinor = (s: string) => Math.round(Number(s || "0") * 100);
+/** "₱1,480": a whole price beside another one, where the centavos only take room. */
+const shortPeso = (minor: number) => peso(minor).replace(/\.00$/, "");
 
 /** What a cart line comes to — the same arithmetic the server does (domain/selling.ts). */
 function lineOf(item: Item | undefined, l: CartLine): { grams: number | null; units: number; totalMinor: number } {
@@ -146,7 +153,7 @@ export default function BentaPanel() {
   const [mayTakeOther, setMayTakeOther] = useState(() => ["OWNER", "MANAGER"].includes(savedCopy<{ role?: string }>("/admin/me/rice")?.role ?? ""));
   const [locationId, setLocationId] = useState("");
   const [homeLocationId, setHomeLocationId] = useState<string | null>(null);
-  const [items, setItems] = useState<Item[]>([]);
+  const [storeItems, setItems] = useState<Item[]>([]); // the store's price list, before the customer's own prices (`items`)
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [cleared, setCleared] = useState(0); // bumps to empty the search after an item goes in
   const [cart, setCart] = useState<CartLine[]>(() => savedCart()?.cart ?? []);
@@ -192,7 +199,7 @@ export default function BentaPanel() {
   const [textPhone, setTextPhone] = useState("");
   // A customer picked at the counter: their special prices apply (a sale kept on this tablet keeps its customer).
   const [priceCustomer, setPriceCustomer] = useState(() => { const w = savedCart()?.who; return savedCart()?.cart.length && w && w !== WALK_IN ? w : ""; });
-  const [specialCount, setSpecialCount] = useState(0);
+  const [own, setOwn] = useState<{ who: string; prices: Map<string, number> }>({ who: "", prices: new Map() });
   // Less used choices stay folded away until asked for, so the screen shows one clear next step.
   const [morePay, setMorePay] = useState(false);
   const [priceText, setPriceText] = useState(""); // what is typed on the price pad while a line is open
@@ -202,6 +209,16 @@ export default function BentaPanel() {
   const [fromOpen, setFromOpen] = useState(false);
   const [seesCost, setSeesCost] = useState(false);
   const [promo, setPromo] = useState<QuotaPromo>(PROMO_OFF); // the owner's quota promo (Settings), saved with the price list
+  const [hubPrices, setHubPrices] = useState<LevelRules | null>(null); // SE Corp Hub's price list is used here; it comes with the price list too
+  // Who is buying: their own prices go on the buttons. A credit sale may name them only while paying.
+  const buyerId = pay === "utang" ? customerId : priceCustomer;
+  const ownPrices = buyerId && own.who === buyerId ? own.prices : null;
+  const specialCount = ownPrices?.size ?? 0;
+  // A customer's own price beats the store's. With the hub's list the lower one wins: a regular never pays more than a stranger.
+  const items = useMemo(() => (ownPrices?.size ? storeItems.map((i) => {
+    const mine = ownPrices.get(i.id);
+    return mine === undefined ? i : { ...i, priceMinor: hubPrices ? Math.min(mine, i.priceMinor) : mine };
+  }) : storeItems), [storeItems, ownPrices, hubPrices]);
   const keptBelow = useRef(new Set<string>()); // below-cost prices someone chose to sell at anyway
   const sameSpot = useMemo(() => tapGuard(), []); // two quick taps on one spot = the same rice, even when the list moved
   // Owner: "Start a sale" asks the store and who is buying first; both start empty for every sale.
@@ -240,6 +257,7 @@ export default function BentaPanel() {
       setItems(takeOffShelf(list, waitingShelf([...queuedSteps(), ...heldSteps()], list)));
       setSeesCost(d.seesCost === true);
       setPromo(promoFrom(d.quotaPromo as Parameters<typeof promoFrom>[0]));
+      setHubPrices((d.hubPrices as LevelRules | null | undefined) ?? null);
       shown = (d.location as Loc).id;
       setLocationId(shown);
     };
@@ -250,22 +268,21 @@ export default function BentaPanel() {
     return shown;
   }, []);
 
-  /** A customer's special prices on the product buttons (after the store's price list is on screen). */
+  /** A customer's own prices on the product buttons. */
+  const ownAsk = useRef(0); // only the customer chosen last
   const putSpecialPrices = async (id: string) => {
+    const ask = ++ownAsk.current;
     if (!id || isNewId(id)) return; // a customer just added has no special prices yet
     const d = await cachedGet<{ prices?: { productId: string; priceMinor: number }[] }>(`/admin/benta/customer-prices?customerId=${encodeURIComponent(id)}`);
-    const m = new Map((d?.prices ?? []).map((x) => [x.productId, x.priceMinor]));
-    setItems((prev) => prev.map((i) => (m.has(i.id) ? { ...i, priceMinor: m.get(i.id)! } : i)));
-    setSpecialCount(m.size);
+    if (ask === ownAsk.current) setOwn({ who: id, prices: new Map((d?.prices ?? []).map((x) => [x.productId, x.priceMinor])) });
   };
   // Choosing a customer at the start of a sale puts their special prices on the product buttons.
   const pickPriceCustomer = async (id: string) => {
-    const hadSpecial = specialCount > 0;
-    setPriceCustomer(id); setCustomerId(id); setCustomerSig(null); setSpecialCount(0);
-    if (isNewId(id) && !hadSpecial) return; // just added: no special prices, the store prices already on screen stay
-    await loadCatalog(locationId);
+    setPriceCustomer(id); setCustomerId(id); setCustomerSig(null);
     await putSpecialPrices(id);
   };
+  /** The credit customer named while paying: the sale is worked out again with what they pay. */
+  const pickCreditCustomer = (id: string) => { setCustomerId(id); setCustomerSig(null); void putSpecialPrices(id); };
   // "Start a sale": both answers given, the price list shows by itself (no extra tap).
   const startStore = async (id: string) => {
     setStorePicked(true);
@@ -391,7 +408,7 @@ export default function BentaPanel() {
   /** Open a sale line's price card. The pad starts on the price the line has now (the usual one, or the one already chosen). */
   const startEdit = (l: CartLine, idx: number | null) => {
     const usual = byId.get(l.productId)?.priceMinor ?? 0;
-    setPriceText(String((l.price ?? usual) / 100));
+    setPriceText(String((l.price ?? (idx === null ? null : listAt[idx]) ?? usual) / 100));
     // A price that already differs (e.g. "Fix selling price" from the below-cost question) gets a reason chosen too.
     const differs = l.price !== undefined && l.price !== usual;
     setEditing(differs && !reasonOk(l.reason) ? { ...l, reason: lastReason() } : l); setEditIdx(idx); setFromOpen(!!l.sourceLocationId); setEditWhat("price");
@@ -417,7 +434,20 @@ export default function BentaPanel() {
   });
   const promoAt = promoPrices(promoLines, promo);
   const sacksForPromo = promoSacks(promoLines, promo);
-  const priced: CartLine[] = cart.map((l, i) => (promoAt[i] != null ? { ...l, price: promoAt[i]!, reason: PROMO_REASON } : l));
+  // SE Corp Hub's price list (then there is no quota promo): enough sacks, or a Reseller or Suki buying, and the lower
+  // price goes on by itself. The server works it out again with the same rules (lib/price-levels.ts).
+  const buyer = customers.find((c) => c.id === buyerId);
+  const isSpecial = !!hubPrices && !!buyer?.hubTag;
+  const levelLines: LevelLine[] = cart.map((l) => {
+    const it = byId.get(l.productId);
+    return { name: it?.name ?? "", loose: !!it?.loose, gramsPerUnit: it?.gramsPerUnit ?? null, quantity: it?.loose ? lineOf(it, l).grams ?? 0 : Number(l.value) || 0, usualMinor: it?.priceMinor ?? 0, prices: it?.levels, fixed: l.price !== undefined };
+  });
+  // "Suki: Special price. Own price on 2 items."
+  const tagLine = isSpecial ? <><strong className="text-success">{buyer.hubTag}: Special price.</strong>{specialCount > 0 && ` Own price on ${specialCount} ${specialCount === 1 ? "item" : "items"}, when lower.`}</> : null;
+  const byList = hubPrices ? levelSale(hubPrices, levelLines, isSpecial) : null;
+  const nextPrice = hubPrices ? nextLevel(hubPrices, levelLines, isSpecial) : null;
+  const listAt = cart.map((_, i) => byList?.each[i] ?? null);
+  const priced: CartLine[] = cart.map((l, i) => (promoAt[i] != null ? { ...l, price: promoAt[i]!, reason: PROMO_REASON } : listAt[i] != null ? { ...l, price: listAt[i]!, reason: pagePriceReason(byList!.level) } : l));
   const computed = priced.map((l) => lineOf(byId.get(l.productId), l));
   const total = computed.reduce((s, c) => s + c.totalMinor, 0);
   const change = pay === "cash" && tendered ? toMinor(tendered) - total : 0;
@@ -428,10 +458,9 @@ export default function BentaPanel() {
   const reset = () => {
     keyRef.current = null;
     try { window.sessionStorage.removeItem(cartKey()); } catch { /* convenience only */ }
-    if (priceCustomer) void loadCatalog(locationId);
     // A customer added with no internet: once online, the list from the server has them for real.
     if (isNewId(priceCustomer) && !offline) void savedThenFresh<{ customers?: Customer[] }>("/admin/customers", (cs) => { if (cs?.customers) setCustomers(cs.customers as Customer[]); });
-    setPriceCustomer(""); setSpecialCount(0);
+    setPriceCustomer("");
     setCart([]); setStep("pick"); setPay(null); setCashTo(""); setTendered(""); setReference(""); setParts([{ method: "cash", amount: "", reference: "" }, { method: "gcash", amount: "", reference: "" }]); setCustomerId(""); setCustomerSig(null);
     setPaper(false); setMorePay(false); setSlipNo(""); setSlipTime(""); setSlipPhoto(null); setStaffSig(null); setError(null);
     // The next sale starts at the customer again; the store stays (shown with Change on the start card, 2026-11-22).
@@ -517,7 +546,13 @@ export default function BentaPanel() {
       const d = sent.data as ApiBody | null;
       if (!sent.ok || !d) {
         if (/cash drawer/i.test(String(d?.message ?? ""))) setDrawerOpen(false);
-        setError(errText(d, "The sale did not go through"));
+        const why = errText(d, "The sale did not go through");
+        setError(why);
+        // The hub's prices changed since this tablet read them: read them again, and show the order at the new ones.
+        if (/prices changed/i.test(why)) {
+          await Promise.all([loadCatalog(locationId), savedThenFresh<{ customers?: Customer[] }>("/admin/customers", (cs) => { if (cs?.customers) setCustomers(cs.customers); })]);
+          setStep("check");
+        }
         return;
       }
       setLast({ ...(d as unknown as NonNullable<typeof last>), customerName: buyerName, payLabel, tenderedMinor });
@@ -558,7 +593,7 @@ export default function BentaPanel() {
     const counts = usedCounts("pos");
     return {
       screen: "pos",
-      items: items.map((i) => ({ id: i.id, name: i.name, loose: i.loose, gramsPerUnit: i.gramsPerUnit, priceMinor: i.priceMinor, stock: i.stock, tracked: i.tracked })),
+      items: items.map((i) => ({ id: i.id, name: i.name, loose: i.loose, gramsPerUnit: i.gramsPerUnit, priceMinor: i.priceMinor, stock: i.stock, tracked: i.tracked, levels: i.levels })),
       lines: cart.map((l, i) => ({ key: l.vid ?? `i${i}`, productId: l.productId, mode: l.mode, value: l.value, sourceLocationId: l.sourceLocationId, price: l.price, reason: l.reason })),
       customers: customers.filter((c) => !isNewId(c.id)).map((c) => ({ id: c.id, name: c.name, town: town(customerArea(c)) })),
       locations: locations.map((l) => ({ id: l.id, name: l.name, code: l.code, type: l.type })),
@@ -568,6 +603,8 @@ export default function BentaPanel() {
       mustChooseWho: mustChoose,
       townHere: town(storeArea(here?.name)) ?? "Bauan",
       soldCount: (id) => counts[id] ?? 0,
+      hubPrices,
+      getsSpecial: (id) => !!customers.find((c) => c.id === id)?.hubTag,
     };
   };
   const voice = useVoiceOrder<{ cart: CartLine[]; who: string }>({
@@ -673,10 +710,10 @@ export default function BentaPanel() {
       {cart.length === 0 && <CustomerAreaFilter compact customers={customers} area={area} onArea={setArea} />}
       <select className="form-select" style={{ flex: "1 1 14rem", minWidth: 0 }} aria-label="Customer with special prices" disabled={cart.length > 0} value={priceCustomer} onChange={(e) => void pickPriceCustomer(e.target.value)}>
         <option value="">Customer: walk-in (store prices)</option>
-        {byArea(customers, area, priceCustomer).map((c) => <option key={c.id} value={c.id}>{nameWithTown(c, c.phone ?? "—")}</option>)}
+        {byArea(customers, area, priceCustomer).map((c) => <option key={c.id} value={c.id}>{nameWithTown(c, c.phone ?? "—")}{tagWords(c, !!hubPrices)}</option>)}
       </select>
       </div>
-      {priceCustomer && <div className="small text-muted mt-1">{specialCount > 0 ? `${specialCount} special ${specialCount === 1 ? "price" : "prices"} for this customer.` : "No special prices for this customer — store prices apply."}</div>}
+      {priceCustomer && <div className="small text-muted mt-1">{isSpecial ? tagLine : specialCount > 0 ? `${specialCount} special ${specialCount === 1 ? "price" : "prices"} for this customer.` : "No special prices for this customer — store prices apply."}</div>}
     </div>
   );
   // The product buttons: the search bar stays put, the buttons scroll in their own box, "+ New item" after the last one.
@@ -695,7 +732,7 @@ export default function BentaPanel() {
         // An item whose stock is not counted ("sell any time") has no count to show.
         const left = i.stock[locationId] ?? 0;
         return (
-          <PickTile layout={view === "list" ? "row" : "tile"} name={i.name} photoKey={i.photoKey} price={peso(i.priceMinor)} priceNote={i.loose ? "/kg" : undefined}
+          <PickTile layout={view === "list" ? "row" : "tile"} name={i.name} photoKey={i.photoKey} price={peso(i.loose || !byList ? i.priceMinor : priceAtLevel(i.priceMinor, i.levels, byList.level))} priceNote={i.loose ? "/kg" : undefined}
             countText={n > 0 ? `${inText} in sale` : undefined}
             stock={!i.tracked ? undefined : left <= 0 ? (view === "list" ? "None left" : "None left here") : `${i.loose ? kg(left) : left} left`} stockOut={i.tracked && left <= 0}
             extra={i.forReview ? <span className="badge text-bg-warning">To review</span> : undefined}
@@ -781,7 +818,8 @@ export default function BentaPanel() {
     }));
   };
   const goPay = async () => {
-    for (let i = 0; i < priced.length; i++) if (!(await passesCost(priced[i]!, i))) return;
+    // A price from the hub's list is the owner's own: nothing to ask the counter about.
+    for (let i = 0; i < priced.length; i++) if (listAt[i] == null && !(await passesCost(priced[i]!, i))) return;
     // First the whole order on one card ("Check the order"), read back to the customer; then Pay.
     setError(null);
     setStep("check");
@@ -874,6 +912,7 @@ export default function BentaPanel() {
           {promo.on && sacksForPromo > 0 && (promoAt.some((x) => x != null)
             ? <span className="badge text-bg-success ms-2">Promo −{peso(promo.offMinor)} each</span>
             : <span className="text-muted fw-normal ms-2">· {promo.minSacks - sacksForPromo} more {promo.minSacks - sacksForPromo === 1 ? "sack" : "sacks"} for the promo</span>)}
+          <PriceLevelNote sale={byList} next={nextPrice} />
           {upright && voice.speak("title")}
           {bigToggle}
         </div>
@@ -900,6 +939,7 @@ export default function BentaPanel() {
                   {l.sourceLocationId && <span className="badge text-bg-info ms-1">from {code(l.sourceLocationId)}</span>}
                   {l.price !== undefined && <span className="badge text-bg-warning ms-1">new price</span>}
                   {promoAt[idx] != null && <span className="badge text-bg-success ms-1">promo</span>}
+                  {listAt[idx] != null && <span className="text-muted small text-nowrap ms-1"><s>{shortPeso(it!.priceMinor)}</s> <strong className="text-success">{shortPeso(listAt[idx]!)}</strong></span>}
                   {it && isBelowCost(priced[idx]!.price ?? it.priceMinor, it.floorMinor) && <span className="badge text-bg-danger ms-1">below cost</span>}
                 </span>
                 {/* Beside the name, so sideways (narrow card) the row wraps as: name + Price, then − n + and the amount. */}
@@ -1102,11 +1142,11 @@ export default function BentaPanel() {
     const per = it.loose ? "per kilo" : it.gramsPerUnit ? "per sack" : "each";
     // The title already names the rice: the line under it says only how many (short, so it stays one line at Extra large text).
     const amount = editing.mode === "PIECE" ? `${editing.value} ×` : editing.mode === "KILO" ? kg(c.grams ?? 0) : `₱${editing.value} worth`;
-    const whole = (minor: number) => peso(minor).replace(/\.00$/, "");
+    const listed = editIdx === null ? null : listAt[editIdx] ?? null; // the price this line gets from the hub's list by itself
     const typePrice = (v: string) => {
       setPriceText(v);
       const m = v === "" ? undefined : toMinor(v);
-      const same = m === undefined || m === it.priceMinor;
+      const same = m === undefined || m === it.priceMinor || m === listed;
       // A new price starts with a reason already chosen (the one picked last on this tablet), so Save works straight away.
       setEditing({ ...editing, price: same ? undefined : m, reason: same ? undefined : reasonOk(editing.reason) ? editing.reason : lastReason() });
     };
@@ -1116,8 +1156,9 @@ export default function BentaPanel() {
           <h2 className="h5 text-center mb-1">Change price · {it.name}</h2>
           {/* One line: how many, the usual price, and what the line comes to with the new price. */}
           <div className="text-center mb-2" style={{ fontVariantNumeric: "tabular-nums" }}>
-            {amount} · usual <strong>{whole(it.priceMinor)}</strong> {per}
-            {changed && c.totalMinor > 0 && <> · line <strong>{whole(c.totalMinor)}</strong></>}
+            {amount} · usual <strong>{shortPeso(it.priceMinor)}</strong> {per}
+            {listed !== null && <> · {byList!.level} <strong className="text-success">{shortPeso(listed)}</strong></>}
+            {changed && c.totalMinor > 0 && <> · line <strong>{shortPeso(c.totalMinor)}</strong></>}
           </div>
           <NumPad startFresh value={priceText} onChange={typePrice} decimals={2} label={`New price ${per}`} unit="₱" />
           {c.totalMinor <= 0 && <div className="mt-1 text-center text-danger">Type the new price</div>}
@@ -1169,6 +1210,7 @@ export default function BentaPanel() {
   const whoKnown = walkIn || !!priceCustomer;
   const asking = mustChoose && step === "pick" && !newItem && cart.length === 0 && (startOpen || !storeKnown || !whoKnown);
   const whoName = priceCustomer ? (customers.find((c) => c.id === priceCustomer)?.name ?? customers.find((c) => c.id === priceCustomer)?.phone ?? (isNewId(priceCustomer) ? priceCustomer.slice(NEW_ID.length) : "Customer")) : "Walk-in";
+  const whoTagged = isSpecial ? `${whoName}${tagWords(buyer!, true)}` : whoName;
   const startCard = asking && (
     <StartChoices title="Start a sale" storeQuestion="Selling at which store?" locations={sellPlaces} storeId={storeKnown ? locationId : ""} onStore={(id) => void startStore(id)}
       whoQuestion="Who is buying?" whoDone={whoKnown} ready={storeKnown && whoKnown} goLabel="Tap the rice" onGo={() => { setStorePicked(true); setStartOpen(false); }} foldStore={storeKnown && locations.length > 1}>
@@ -1183,18 +1225,18 @@ export default function BentaPanel() {
           <CustomerListPick customers={customers} area={area} onArea={setArea}>
             <select className={`form-select form-select-lg start-cust${priceCustomer ? " chosen" : ""}`} aria-label="A customer from the list" value={priceCustomer} onChange={(e) => startWho(e.target.value)}>
               <option value="">Choose a customer…</option>
-              {byArea(customers, area, priceCustomer).map((c) => <option key={c.id} value={c.id}>{nameWithTown(c, c.phone ?? "—")}{isNewId(c.id) ? " (new)" : ""}</option>)}
+              {byArea(customers, area, priceCustomer).map((c) => <option key={c.id} value={c.id}>{nameWithTown(c, c.phone ?? "—")}{tagWords(c, !!hubPrices)}{isNewId(c.id) ? " (new)" : ""}</option>)}
             </select>
           </CustomerListPick>
         )}
       </div>
       {priceCustomer && isNewId(priceCustomer) && <div className="text-muted mt-2">New customer: saved on this tablet, added to the list when the sale is sent.</div>}
-      {priceCustomer && !isNewId(priceCustomer) && <div className="text-muted mt-2">{specialCount > 0 ? `${specialCount} special ${specialCount === 1 ? "price" : "prices"} for ${whoName}.` : `No special prices for ${whoName}: store prices apply.`}</div>}
+      {priceCustomer && !isNewId(priceCustomer) && <div className="text-muted mt-2">{isSpecial ? tagLine : specialCount > 0 ? `${specialCount} special ${specialCount === 1 ? "price" : "prices"} for ${whoName}.` : `No special prices for ${whoName}: store prices apply.`}</div>}
     </StartChoices>
   );
   // After choosing: one line naming the store and the customer; Change goes back while the sale is empty.
   const chosenRow = mustChoose && !asking && (
-    <ChosenRow store={locations.find((l) => l.id === locationId)} who={whoName} compact={!wide}
+    <ChosenRow store={locations.find((l) => l.id === locationId)} who={whoTagged} compact={!wide}
       onChange={cart.length === 0 && step === "pick" ? () => setStartOpen(true) : undefined} />
   );
   const heldBtn = !asking && holds.some((h) => h.locationId === locationId) && (
@@ -1257,7 +1299,7 @@ export default function BentaPanel() {
     };
   })();
   const checkCard = step === "check" && (
-    <OrderCheck wide={wide} allFrom={allFrom} sellingId={locationId} mustPickFrom={pickFrom} storeName={saleStore ? `${saleStore.code ? `${saleStore.code} · ` : ""}${saleStore.name}` : null} who={whoName}
+    <OrderCheck wide={wide} allFrom={allFrom} sellingId={locationId} mustPickFrom={pickFrom} storeName={saleStore ? `${saleStore.code ? `${saleStore.code} · ` : ""}${saleStore.name}` : null} who={whoTagged}
       totalMinor={total} itemsText={`${cartCount} ${cartCount === 1 ? "item" : "items"}`} goLabel={`Correct — Pay ${peso(total)}`}
       onBack={() => setStep("pick")} onGo={() => { if (!pay) setPay("cash"); setStep("pay"); }}
       note={offline ? "No internet: the sale is saved on this tablet and sent later." : null}
@@ -1269,6 +1311,7 @@ export default function BentaPanel() {
         const n = Number(l.value) || 0;
         const notes: CheckLine["notes"] = [];
         if (promoAt[idx] != null) notes.push({ text: "Promo price", tone: "success" });
+        else if (listAt[idx] != null) notes.push({ text: `${byList!.level} price · usual ${shortPeso(it?.priceMinor ?? 0)}`, tone: "success" });
         else if (l.price !== undefined && it && l.price !== it.priceMinor) notes.push({ text: `New price · usual ${peso(it.priceMinor)}`, tone: "warning" });
         if (it && isBelowCost(unit, it.floorMinor)) notes.push({ text: "Below cost", tone: "danger" });
         if (l.sourceLocationId && !fromFor(idx)) notes.push({ text: `From ${ownerLogin ? locations.find((x) => x.id === l.sourceLocationId)?.name ?? code(l.sourceLocationId) : code(l.sourceLocationId)}`, tone: "info" });
@@ -1356,7 +1399,7 @@ export default function BentaPanel() {
             {stepsRow}
             {!editing && !checking && !opening && (mustChoose
               ? (chosenRow || drawerBtns) && <div className="side-who-row mb-2">{chosenRow && drawerBtns && locationId
-                ? <ChosenRow store={locations.find((l) => l.id === locationId)} who={whoName} compact onChange={cart.length === 0 && step === "pick" ? () => setStartOpen(true) : undefined} />
+                ? <ChosenRow store={locations.find((l) => l.id === locationId)} who={whoTagged} compact onChange={cart.length === 0 && step === "pick" ? () => setStartOpen(true) : undefined} />
                 : chosenRow}{keysBtn}{drawerBtns && <span className="side-drawer-btns">{drawerBtns}</span>}</div>
               : <>{customerSelect}{(drawerBtns || keysBtn) && <div className="side-who-row mb-2">{keysBtn}{drawerBtns && <span className="side-drawer-btns">{drawerBtns}</span>}</div>}</>)}
             {/* Sideways the store buttons sit here, on the empty side, so the price list on the left has the whole
@@ -1438,9 +1481,9 @@ export default function BentaPanel() {
                 <>
                   <label className="form-label mb-1" htmlFor="bt-cust">Customer</label>
                   <div className="d-flex gap-2 mb-2">
-                    <select id="bt-cust" className="form-select" style={{ minWidth: 0 }} disabled={!!priceCustomer} value={customerId} onChange={(e) => { setCustomerId(e.target.value); setCustomerSig(null); }}>
+                    <select id="bt-cust" className="form-select" style={{ minWidth: 0 }} disabled={!!priceCustomer} value={customerId} onChange={(e) => pickCreditCustomer(e.target.value)}>
                       <option value="">Choose…</option>
-                      {alphabetical(customers.filter((c) => c.creditApproved)).map((c) => <option key={c.id} value={c.id}>{nameWithTown(c, c.phone ?? "—")} — owes {peso(c.creditBalanceMinor)} · {creditStatusWords(c.creditStatus).label}</option>)}
+                      {alphabetical(customers.filter((c) => c.creditApproved)).map((c) => <option key={c.id} value={c.id}>{nameWithTown(c, c.phone ?? "—")}{tagWords(c, !!hubPrices)} — owes {peso(c.creditBalanceMinor)} · {creditStatusWords(c.creditStatus).label}</option>)}
                     </select>
                     {!newCust && <button type="button" className="btn btn-outline-success flex-shrink-0" disabled={offline} onClick={() => setNewCust(true)}>+ New customer{offline && <> · <i className="bi bi-lock"></i> {NEEDS_NET}</>}</button>}
                   </div>

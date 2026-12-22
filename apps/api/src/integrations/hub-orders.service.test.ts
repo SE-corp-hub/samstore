@@ -188,9 +188,9 @@ test("each beat fetches the hub's waiting orders, places them, and reports each 
   await syncWithHub(svc, "https://hub.example/", "h".repeat(40), hub);
   await syncWithHub(svc, "https://hub.example/", "h".repeat(40), hub);
   assert.deepEqual(calls.map((c) => `${c.method} ${c.url} ${c.secret === "h".repeat(40)}`), [
-    "GET https://hub.example/api/samstore?promos=1 true",
+    "GET https://hub.example/api/samstore?prices=&promos=1 true",
     "POST https://hub.example/api/samstore true",
-    "GET https://hub.example/api/samstore?promos=1 true",
+    "GET https://hub.example/api/samstore?prices=&promos=1 true",
     "POST https://hub.example/api/samstore true",
   ]);
   assert.equal(orders.exportedForTests().orders.length, 1, "the same order fetched twice is placed once");
@@ -481,7 +481,7 @@ test("every call says what this Sam Store understands, so a newer hub sends an o
     return Response.json(init.method === "POST" ? { ok: true } : { stores: ["sam-store"], orders: [] });
   }) as unknown as typeof fetch;
   await syncWithHub(svc, "https://hub.example", "h".repeat(40), hub);
-  assert.deepEqual(seen, ["5", "5"]);
+  assert.deepEqual(seen, ["6", "6"]);
 });
 
 /** A service with the database parts of the link (integrations/hub-extras.ts) replaced by what the test gives. */
@@ -654,6 +654,8 @@ const SAMPLES = JSON.parse(readFileSync(new URL("../../../../docs/hub-link/sampl
   kilos: unknown[];
   promos: { store: string; location: string; page: string; list: unknown[] }[];
   check: { ask: HubCheckAsk; answer: unknown };
+  prices: { mark: string; lists: unknown[] };
+  specials: unknown[];
 };
 
 /** The store of the sample messages: two items for sale, one by the kilo, one hidden at S3, one still for review. */
@@ -792,11 +794,37 @@ test("today's promos: asked every few minutes and not on every beat, and each st
   await syncWithHub(svc, "https://hub.example", "h".repeat(40), hub, { full: false });
   await syncWithHub(svc, "https://hub.example", "h".repeat(40), hub);
   await syncWithHub(svc, "https://hub.example", "h".repeat(40), hub);
-  assert.deepEqual(asked, ["", "promos=1", ""]);
+  assert.deepEqual(asked, ["", "prices=&promos=1", "prices="]);
   const { store: _, ...mine } = SAMPLES.promos[0]!;
   assert.deepEqual(hubPromosToday("sam-store").pages, [mine]);
   assert.deepEqual(hubPromosToday("other-store").pages, [{ location: "S1", page: "Other", list: [{ name: "x", gives: "y", rules: "", until: "" }] }]);
   assert.deepEqual(hubPromosToday("no-such-store").pages, []);
+});
+
+test("the price list for the counter: its mark goes back to the hub, and it is asked for in full again when it was not kept", async () => {
+  const kept: unknown[] = [];
+  let broken = true;
+  const { svc } = withExtras({
+    lists: async (lists) => { if (broken) throw new Error("no database"); kept.push(lists.map((l) => [l.store, l.location, Object.keys(l.items).length])); },
+    specials: async (stores) => { kept.push(stores.map((x) => [x.store, x.list.length])); },
+  });
+  const asked: string[] = [];
+  const hub = (async (url: string, init: RequestInit = {}) => {
+    if (init.method === "POST") return Response.json({ ok: true });
+    const have = new URL(url).searchParams.get("prices");
+    asked.push(have ?? "not asked");
+    const { mark, lists } = SAMPLES.prices;
+    return Response.json({ stores: ["sam-store"], orders: [], ...(have === null ? {} : { prices: have === mark ? { mark } : { mark, lists } }), specials: SAMPLES.specials });
+  }) as unknown as typeof fetch;
+  const beat = (full: boolean) => syncWithHub(svc, "https://hub.example", "h".repeat(40), hub, { full });
+  await beat(true); // it cannot be kept: the beat still goes on, and the hub is asked in full again
+  assert.equal(hubLinkStatus("sam-store").lastError, null);
+  broken = false;
+  await beat(true);
+  await beat(true);
+  await beat(false);
+  assert.deepEqual(asked, ["", "", SAMPLES.prices.mark, "not asked"]);
+  assert.deepEqual(kept.filter((k) => (k as unknown[][])[0]!.length === 3), [[["sam-store", "S3", 3]]], "saved once");
 });
 
 test("the sample messages: a changed order is asked about, and only a real answer is taken", async () => {
