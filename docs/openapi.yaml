@@ -39,6 +39,14 @@ paths:
       responses:
         '200': { description: Storefront payload }
         '404': { $ref: '#/components/responses/NotFound' }
+  /public/stores/{slug}/pages:
+    get:
+      tags: [Public]
+      summary: Facebook Pages to order on while the web shop is closed (empty for an unknown store)
+      parameters:
+        - { $ref: '#/components/parameters/Slug' }
+      responses:
+        '200': { description: Store names and Page addresses }
   /public/stores/{slug}/messenger/opt-in:
     post:
       tags: [Messenger]

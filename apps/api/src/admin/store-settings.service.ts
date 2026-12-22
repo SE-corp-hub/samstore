@@ -5,6 +5,7 @@ import { switchesOfAll } from "../day/store-switches.js";
 import { prisma } from "../persistence/prisma-repositories.js";
 import type { ApiError } from "@sam-store/contracts";
 import { LoyaltyService } from "../loyalty/loyalty.service.js";
+import { agentLoginOpen } from "../auth/agent-login.js";
 
 export type AdminResult<T> = { ok: true; value: T } | { ok: false; error: ApiError };
 
@@ -115,6 +116,8 @@ export class StoreSettingsService {
       // 2026-11-20: each store's own switches ("This store"), by location id. Saved on the tablet with the
       // rest of this answer, so the Pre-order and POS screens know their store's rules offline.
       storeSwitches: Object.fromEntries([...(await switchesOfAll(prisma, store.id)).entries()].map(([id, sw]) => [id, { dayOpenClose: sw.dayOpenClose, requireOpenShift: sw.requireOpenShift, hidePricePreOrder: sw.hidePricePreOrder }])),
+      // 2026-12-23: is the Sales agent sign-in open? (Closed: agents take orders in SE Corp Hub.)
+      agentLoginOn: await agentLoginOpen(store.id),
       // How many customers have points and how many ever used some, beside the points switch.
       pointsInUse: await new LoyaltyService().pointsInUse(store.id),
       // 2026-12-22: the stores whose counter uses SE Corp Hub's price list. The quota promo is not used there.

@@ -70,14 +70,6 @@ textarea,
   background-color: var(--sam-primary) !important;
 }
 
-/* Landing page hero */
-.hero {
-  background: linear-gradient(135deg, #2b2118 0%, #4a342a 60%, #d94f2b 130%);
-}
-.hero h1 {
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
-}
-
 /* N1 — cash drawer report: print only the report body (57mm thermal roll friendly).
    A cashier prints the X/Z report straight from the modal; everything else on the
    page (nav, buttons, modal chrome) is hidden in print. */

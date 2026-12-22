@@ -11,8 +11,8 @@ import "./voice.css";
 import PwaRegister from "../components/PwaRegister";
 
 export const metadata: Metadata = {
-  title: "Sam's Store — Order Online",
-  description: "Order online from Sam's Store — fresh Filipino favorites, delivered.",
+  title: "Sam's Store",
+  description: "Message our Facebook Page to order.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

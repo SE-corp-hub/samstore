@@ -166,7 +166,7 @@ export default function StoreLinkPanel() {
           {(closedNow || guestsOff) && (
             <div className="alert alert-warning" role="status">
               <strong>The link works, but customers cannot order right now.</strong>{" "}
-              {closedNow ? "“Close the shop for now” is on." : "“Customers can order without an account” is off."} Change it in Settings, Online shop.
+              {closedNow ? "“Stop all online orders for now” is on." : "“Customers can order without an account” is off."} Change it in Settings, Online shop.
             </div>
           )}
           <div className="row g-3 mb-3">
@@ -239,7 +239,7 @@ export default function StoreLinkPanel() {
           <details className="border rounded-3 bg-white">
             <summary className="p-3 fw-semibold" style={{ minHeight: 48 }}>Stop or replace the link</summary>
             <div className="px-3 pb-3">
-              <p>Use these only when the link went to the wrong people, or you want to stop online orders from this link. To pause orders for a day, use “Close the shop for now” in Settings, Online shop instead: the link stays the same.</p>
+              <p>Use these only when the link went to the wrong people, or you want to stop online orders from this link. To pause orders for a day, use “Stop all online orders for now” in Settings, Online shop instead: the link stays the same.</p>
               <div className="d-flex flex-wrap gap-2">
                 <button type="button" className="btn btn-outline-dark" onClick={() => void makeNew()} disabled={busy !== ""}>
                   <i className="bi bi-arrow-repeat me-2" aria-hidden="true"></i>Make a new link

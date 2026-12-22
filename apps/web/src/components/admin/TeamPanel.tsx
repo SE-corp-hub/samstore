@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { API_URL } from "../../config";
 import { adminHeaders, getAdminRole, getHomeLocation, isStoreHead, roleCan } from "../../lib/admin";
 import { askConfirm } from "../../lib/ask";
+import { cachedGet } from "../../lib/offlineCache";
 
 interface Member {
   userId: string;
@@ -46,6 +47,10 @@ export default function TeamPanel() {
   const [tempPassword, setTempPassword] = useState<string | null>(null);
   const [pinFor, setPinFor] = useState<string | null>(null);
   const [pinValue, setPinValue] = useState("");
+  // 2026-12-23: the Sales agent sign-in is closed (agents use SE Corp Hub), so the role is not offered.
+  const [agentsOn, setAgentsOn] = useState(false);
+  useEffect(() => { void cachedGet<{ agentLoginOn?: boolean }>("/admin/settings").then((s) => setAgentsOn(s?.agentLoginOn === true)); }, []);
+  const rolesFor = (now?: string) => ROLES.filter((r) => r !== "SALES_AGENT" || agentsOn || now === r);
   const role = getAdminRole();
   const owner = roleCan(role, "manageTeam");
   // 2026-11-20: a store's manager and head look after its counter logins: add them, fix name, PIN and
@@ -266,7 +271,7 @@ export default function TeamPanel() {
                 <div className="col-md-2">
                   <label className="form-label small mb-1" htmlFor="tm-role">Role</label>
                   <select id="tm-role" className="form-select" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-                    {ROLES.map((r) => <option key={r} value={r}>{roleText(r)}</option>)}
+                    {rolesFor().map((r) => <option key={r} value={r}>{roleText(r)}</option>)}
                   </select>
                 </div>
               ) : null}
@@ -285,7 +290,7 @@ export default function TeamPanel() {
             </button>
             {!owner && <p className="text-muted small mt-2 mb-0">You add counter (STAFF) logins{head ? " for your store" : ""}. Only the owner gives other roles or makes someone the head of a store.</p>}
             {owner && <p className="text-muted small mt-2 mb-0">
-              <strong>MANAGER</strong> runs the store · <strong>STAFF</strong> sells, releases and receives at their location · <strong>SALES_AGENT</strong> takes orders · <strong>DELIVERY</strong> courier app only · <strong>Inventory manager</strong> looks after stock at one store: no selling, no money.
+              <strong>MANAGER</strong> runs the store · <strong>STAFF</strong> sells, releases and receives at their location · {agentsOn && <><strong>SALES_AGENT</strong> takes orders · </>}<strong>DELIVERY</strong> courier app only · <strong>Inventory manager</strong> looks after stock at one store: no selling, no money.
               Only the owner works at every store. A manager, staff or inventory login works at the one store you choose.
             </p>}
           </div>
@@ -450,8 +455,9 @@ export default function TeamPanel() {
                       value={m.role} disabled={!owner || m.role === "OWNER"}
                       onChange={(e) => changeRole(m.userId, e.target.value)}
                     >
-                      {(m.role === "OWNER" ? ["OWNER"] : ROLES).map((r) => <option key={r} value={r}>{roleText(r)}</option>)}
+                      {(m.role === "OWNER" ? ["OWNER"] : rolesFor(m.role)).map((r) => <option key={r} value={r}>{roleText(r)}</option>)}
                     </select>
+                    {m.role === "SALES_AGENT" && !agentsOn && <div className="small mt-1">Sign-in closed. Uses SE Corp Hub.</div>}
                   </td>
                   <td className="tm-loc" data-label="Location">
                     {owner && m.role !== "OWNER" ? (

@@ -29,7 +29,7 @@ import NoStoreScope from "./NoStoreScope";
 import PrinterSettingsCard from "./PrinterSettingsCard";
 import PosKeysSettings from "./PosKeysSettings";
 import { readPosKeys } from "../../lib/pos-keys";
-import { shopLinkOn } from "../../lib/shop-link";
+import { shopLinkOn, shopLinkUrl } from "../../lib/shop-link";
 import { canChange, lockNote, SCOPE_LABEL, SCOPE_SAYS, whoIs, type Scope } from "../../lib/who-can";
 import { LockNote, ScopeTag } from "./WhoCan";
 
@@ -43,6 +43,8 @@ interface StoreSettings {
   publicLink: { slug: string; token: string; status: string } | null;
   /** The stores whose counter uses SE Corp Hub's price list (names): no quota promo there. */
   hubPricesAt?: string[];
+  /** Is the Sales agent sign-in open? */
+  agentLoginOn?: boolean;
   /** How many customers have points, and how many ever used some. */
   pointsInUse?: { have: number; used: number };
   settings: {
@@ -172,7 +174,7 @@ const GROUPS: { id: Group; icon: string; title: string; server: boolean; scope: 
   { id: "receipt", icon: "bi-percent", title: "VAT and tax", server: true, scope: "business", rule: "vat" },
   { id: "credit", icon: "bi-journal-text", title: "Credit (utang)", server: true, scope: "business", rule: "credit" },
   { id: "counter", icon: "bi-cash-coin", title: "Quota promo", server: true, scope: "business", rule: "quotaPromo" },
-  { id: "shop", icon: "bi-globe", title: "Online shop", server: true, scope: "business", rule: "onlineShop" },
+  { id: "shop", icon: "bi-globe", title: "Online shop and agents", server: true, scope: "business", rule: "onlineShop" },
   { id: "messenger", icon: "bi-chat-dots", title: "Messenger, points and privacy", server: true, scope: "business", rule: "onlineShop" },
   // 2026-12-19 voice ordering: Speak on per store, learning progress, words, the voice log and the owner's voice test (owner only).
   { id: "voice", icon: "bi-mic", title: "Voice ordering", server: true, scope: "business" },
@@ -229,18 +231,40 @@ export default function SettingsPanel({ role = "", onNavigate }: { role?: string
   const [printerTick, setPrinterTick] = useState(0);
   const [categories, setCategories] = useState<{ id: string; name: string }[]>([]); // product groups, for the quota promo
 
-  const [linkBusy, setLinkBusy] = useState(false);
-  const switchLinkOff = async () => {
-    if (!(await askConfirm("Switch the old web shop link off? Anyone who opens it will see \"Store not found\". Orders from your Facebook Pages are not affected.", { ok: "Switch it off", cancel: "Keep it", danger: true }))) return;
-    setLinkBusy(true);
+  // The web shop and the Sales agent sign-in: closed since 2026-12-23, because SE Corp Hub takes those orders.
+  // Each saves at once (not part of the Save bar) and can be opened again.
+  const [doorBusy, setDoorBusy] = useState(false);
+  const switchDoor = async (door: "shop" | "agents", on: boolean) => {
+    const ask = door === "shop"
+      ? on ? "Open the web shop again? It sells at Retail, with no wholesale price, promo or suki card. Its old links stay off: you get a new one here."
+        : "Close the web shop? Anyone who opens its link is sent to your Facebook Page. Orders from Facebook still come in."
+      : on ? "Open the Sales agent sign-in again? Orders written there are at Retail, with no wholesale price or promo."
+        : "Close the Sales agent sign-in? Agents can then take orders only in the SE Corp Hub.";
+    if (!(await askConfirm(ask, { ok: on ? "Open it" : "Close it", cancel: "Cancel", danger: !on }))) return;
+    setDoorBusy(true);
     try {
-      const res = await fetch(`${API_URL}/admin/store-link/revoke`, { method: "POST", headers: adminHeaders() });
-      if (!res.ok) { toast("Could not switch it off. Try again.", "danger"); return; }
-      setData((d) => (d && d.publicLink ? { ...d, publicLink: { ...d.publicLink, status: "REVOKED" } } : d));
-      toast("The old web shop link is off", "success");
-    } catch { toast("Could not switch it off. Check the internet.", "danger"); }
-    finally { setLinkBusy(false); }
+      const res = door === "shop"
+        ? await fetch(`${API_URL}/admin/store-link/${on ? "rotate" : "revoke"}`, { method: "POST", headers: adminHeaders() })
+        : await fetch(`${API_URL}/admin/agent-login`, { method: "POST", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify({ on }) });
+      if (!res.ok) { toast("Not saved. Try again.", "danger"); return; }
+      const saved = await res.json();
+      setData((d) => (!d ? d : door === "agents" ? { ...d, agentLoginOn: on }
+        : d.publicLink ? { ...d, publicLink: { ...d.publicLink, token: saved.token ?? d.publicLink.token, status: on ? "ACTIVE" : "REVOKED" } } : d));
+      toast(`${door === "shop" ? "The web shop" : "The Sales agent sign-in"} is ${on ? "open" : "closed"}`, "success");
+    } catch { toast("Not saved. Check the internet.", "danger"); }
+    finally { setDoorBusy(false); }
   };
+  const doorRow = (door: "shop" | "agents", title: string, on: boolean, says: ReactNode) => (
+    <div className="border rounded-3 p-3 mb-3 bg-light">
+      <div className="fw-semibold">{title} · {on ? "open" : "closed"}</div>
+      <div className="mb-2">{says}</div>
+      {isOwnerRole(role) && (
+        <button type="button" className={`btn ${on ? "btn-outline-danger" : "btn-outline-secondary"}`} disabled={offline || doorBusy} onClick={() => void switchDoor(door, !on)}>
+          {on ? "Close it" : "Open it again"}
+        </button>
+      )}
+    </div>
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -521,31 +545,21 @@ export default function SettingsPanel({ role = "", onNavigate }: { role?: string
       case "shop":
         return (
           <>
-            {/* Orders come from the Facebook Pages only (the owner's decision, 2026-11-12): the web shop link is not offered.
-                An old link that is still on can be switched off here; nothing in the app switches it back on. */}
-            {data?.publicLink?.slug && (
-              <div className="border rounded-3 p-3 mb-3 bg-light">
-                <div className="fw-semibold">Web shop link · {shopLinkOn(data.publicLink) ? "still on" : "switched off"}</div>
-                {shopLinkOn(data.publicLink) ? (
-                  <>
-                    <div className="mb-2">Not used: customers order through your Facebook Pages. Anyone who still has the old link can open the web shop and order there.</div>
-                    {isOwnerRole(role) && (
-                      <button type="button" className="btn btn-outline-danger" disabled={offline || linkBusy} onClick={() => void switchLinkOff()}>
-                        <i className="bi bi-x-octagon me-2" aria-hidden="true"></i>{linkBusy ? "Switching off…" : "Switch the old link off"}
-                      </button>
-                    )}
-                  </>
-                ) : <div>Nobody can open the old web shop. Orders from your Facebook Pages are not affected.</div>}
-              </div>
-            )}
-            <SwitchRow id="st-paused" label="Close the shop for now" checked={form.paused} onChange={(v) => set({ paused: v })}
-              help="No new online orders until you switch this off." />
+            {/* Orders come from the Facebook Pages and the agents in SE Corp Hub (the owner's decisions, 2026-11-12 and 2026-12-23). */}
+            {data?.publicLink?.slug && doorRow("shop", "Web shop", shopLinkOn(data.publicLink), shopLinkOn(data.publicLink)
+              ? <>Anyone with <a href={shopLinkUrl(data.publicLink)} target="_blank" rel="noreferrer">its link</a> can order there, at Retail.</>
+              : "Customers order on your Facebook Pages. Its old links send them there.")}
+            {doorRow("agents", "Sales agent sign-in", data?.agentLoginOn === true, data?.agentLoginOn
+              ? "Agents can write orders here, at Retail."
+              : "Agents take orders in the SE Corp Hub.")}
+            <SwitchRow id="st-paused" label="Stop all online orders for now" checked={form.paused} onChange={(v) => set({ paused: v })}
+              help="Facebook orders stop too. They wait in the SE Corp Hub, for 2 days at most." />
             {form.paused && (
               <Field id="st-closedmsg" label="Message while closed">
                 <input id="st-closedmsg" className="form-control form-control-lg" maxLength={160} value={form.closedMessage} onChange={(e) => set({ closedMessage: e.target.value })} placeholder="We're taking a break, back soon!" />
               </Field>
             )}
-            <SwitchRow id="st-guest" label="Customers can order without an account" checked={form.allowGuest} onChange={(v) => set({ allowGuest: v })} />
+            {shopLinkOn(data?.publicLink) && <SwitchRow id="st-guest" label="Web shop customers can order without an account" checked={form.allowGuest} onChange={(v) => set({ allowGuest: v })} />}
             <SwitchRow id="st-delivery" label="Delivery" checked={form.deliveryEnabled} onChange={(v) => set({ deliveryEnabled: v })} />
             <SwitchRow id="st-pickup" label="Pickup at the store" checked={form.pickupEnabled} onChange={(v) => set({ pickupEnabled: v })} />
             <div className="row g-3 mt-1">

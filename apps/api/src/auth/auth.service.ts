@@ -13,6 +13,7 @@ import { prisma } from "../persistence/prisma-repositories.js";
 import { bustMemberships } from "./membership-cache.js";
 import { accountBelongsToStore, alignGlobalRole } from "./account-scope.js";
 import { PIN_LOCK_MINUTES, PIN_MAX_FAILS, pinLockSecondsLeft } from "../domain/people.js";
+import { AGENT_LOGIN_CLOSED, onlyAClosedAgent } from "./agent-login.js";
 
 /** bcrypt of a random never-used PIN; compared against when the number has no PIN, to keep timing flat. */
 const DUMMY_PIN_HASH = "$2b$10$CwTycUXWue0Thq9StjUM0uJ8.8DqQ6E9QeE3n9gVnK6S2r1a4VJ7e";
@@ -186,6 +187,7 @@ export class AuthService {
           error: { type: "forbidden", message: "Your store is suspended or closed" },
         };
       }
+      if (await onlyAClosedAgent(user.id)) return { ok: false, error: { type: "forbidden", message: AGENT_LOGIN_CLOSED } };
     }
 
     const token = signToken(
@@ -256,6 +258,7 @@ export class AuthService {
     if (!usable && user.role !== "PLATFORM_ADMIN") {
       return { ok: false, error: { type: "forbidden", message: "This account has no active store" } };
     }
+    if (user.role !== "PLATFORM_ADMIN" && (await onlyAClosedAgent(user.id))) return { ok: false, error: { type: "forbidden", message: AGENT_LOGIN_CLOSED } };
     const token = signToken(
       { sub: user.id, role: user.role, email: user.email ?? "", phone: user.phone ?? undefined, storeId: usable?.storeId, tv: user.tokenVersion },
       this.config,
