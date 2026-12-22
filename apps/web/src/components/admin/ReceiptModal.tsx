@@ -5,6 +5,7 @@ import { printSlip, type Slip, type SlipLine } from "../../lib/slip-print";
 import { cachedGet } from "../../lib/offlineCache";
 import { kg, peso } from "../../lib/number-format";
 import { isKiloLine } from "../../lib/order-lines";
+import { discountRows } from "../../lib/order-discounts";
 
 // Printable receipt view (browser print). VAT display-only label per decision #2.
 
@@ -22,6 +23,8 @@ interface ReceiptData {
   subtotalMinor: number;
   deliveryFeeMinor: number;
   discountMinor: number;
+  /** What the discount is, by name; an order from before has none and shows one plain "Discount". */
+  discountParts?: unknown;
   totalMinor: number;
   paymentMethod: string;
   paymentStatus: string;
@@ -29,7 +32,7 @@ interface ReceiptData {
   createdAt: string;
   signatureData?: string;
   signatureAt?: string;
-  items: { productName: string; sku: string; unitPriceMinor: number; quantity: number; soldBy?: string | null; lineTotalMinor: number }[];
+  items: { productName: string; sku: string; unitPriceMinor: number; quantity: number; soldBy?: string | null; giftNote?: string | null; lineTotalMinor: number }[];
   payments: {
     id: string; method: string; methodLabel?: string; kind?: string;
     amountMinor: number; tenderedMinor?: number | null; changeMinor: number;
@@ -72,7 +75,7 @@ function receiptSlip(d: ReceiptData, header: string | null | undefined, footer: 
   const pesos = peso;
   const totals: SlipLine[] = [{ label: "Subtotal", value: pesos(d.subtotalMinor) }];
   if (d.deliveryFeeMinor > 0) totals.push({ label: "Delivery", value: pesos(d.deliveryFeeMinor) });
-  if (d.discountMinor > 0) totals.push({ label: "Discount", value: `-${pesos(d.discountMinor)}` });
+  for (const x of discountRows(d)) totals.push({ label: x.name, value: `-${pesos(x.amountMinor)}` });
   totals.push({ label: "TOTAL", value: pesos(d.totalMinor), strong: true });
   if (showVat && d.vat?.showOnReceipt && d.vat.enabled) {
     totals.push({ label: "VATable Sales", value: pesos(d.vat.vatableMinor) }, { label: `VAT ${(d.vat.rateBp / 100).toFixed(d.vat.rateBp % 100 === 0 ? 0 : 2)}%`, value: pesos(d.vat.vatMinor) });
@@ -90,7 +93,7 @@ function receiptSlip(d: ReceiptData, header: string | null | undefined, footer: 
     storeName: d.storeName, locationId: d.locationId, contact: d.receiptContact || undefined, title: "RECEIPT", reference: d.orderNumber, when: new Date(d.createdAt).toLocaleString("en-PH", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }),
     header: header || (d.vat?.tin ? `TIN ${d.vat.tin}` : null),
     lines: [{ label: "Customer", value: d.customerName?.trim() || "Walk-in" }],
-    rows: d.items.map((i) => ({ name: i.productName, qty: "", detail: isKiloLine(i) ? `${kg(i.quantity)} x ${pesos(i.unitPriceMinor)}/kg` : `${i.quantity} x ${pesos(i.unitPriceMinor)}`, amount: pesos(i.lineTotalMinor) })),
+    rows: d.items.map((i) => ({ name: i.productName, qty: "", detail: i.giftNote ? `${isKiloLine(i) ? kg(i.quantity) : i.quantity} free` : isKiloLine(i) ? `${kg(i.quantity)} x ${pesos(i.unitPriceMinor)}/kg` : `${i.quantity} x ${pesos(i.unitPriceMinor)}`, amount: i.giftNote ? "FREE" : pesos(i.lineTotalMinor) })),
     totals,
     signatures: d.signatureData ? [{ role: "Customer", name: d.customerName || "Customer", imageData: d.signatureData }] : [],
     footer: footer || "Salamat po!",
@@ -132,8 +135,8 @@ export default function ReceiptModal({ orderId, onClose }: { orderId: string; on
                       {data.items.map((i, idx) => (
                         <tr key={idx}>
                           <td>{i.productName}</td>
-                          <td className="text-end">{isKiloLine(i) ? kg(i.quantity) : i.quantity}</td>
-                          <td className="text-end">{pesos(i.lineTotalMinor)}</td>
+                          <td className="text-end text-nowrap">{isKiloLine(i) ? kg(i.quantity) : i.quantity}</td>
+                          <td className="text-end">{i.giftNote ? "FREE" : pesos(i.lineTotalMinor)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -143,9 +146,9 @@ export default function ReceiptModal({ orderId, onClose }: { orderId: string; on
                     {data.deliveryFeeMinor > 0 && (
                       <div className="d-flex justify-content-between"><span>Delivery</span><span>{pesos(data.deliveryFeeMinor)}</span></div>
                     )}
-                    {data.discountMinor > 0 && (
-                      <div className="d-flex justify-content-between text-danger"><span>Discount</span><span>-{pesos(data.discountMinor)}</span></div>
-                    )}
+                    {discountRows(data).map((x) => (
+                      <div key={`${x.kind}${x.name}`} className="d-flex justify-content-between gap-2 text-danger"><span>{x.name}</span><span className="text-nowrap">-{pesos(x.amountMinor)}</span></div>
+                    ))}
                     <div className="d-flex justify-content-between fw-bold"><span>TOTAL</span><span>{pesos(data.totalMinor)}</span></div>
                     {/* M4: BIR-style VAT breakdown. `showOnReceipt` is display-only — flipping it
                         on the Settings page only hides these lines, it never changes a total. */}

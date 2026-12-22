@@ -9,6 +9,7 @@ import { lockOrder, OrderChanged } from "../domain/order-lock.js";
 import type { Prisma } from "@prisma/client";
 import { orderWall } from "../auth/wall.js";
 import { manilaDate } from "../domain/reports.js";
+import { discountPartsOf } from "../domain/order-discounts.js";
 import { closedTodayRefusal } from "../day/day-gate.js";
 import { reverseSaleCharges } from "../payable/charges.js";
 import { prisma } from "../persistence/prisma-repositories.js";
@@ -298,6 +299,8 @@ export class PaymentsService {
       subtotalMinor: order.subtotalMinor,
       deliveryFeeMinor: order.deliveryFeeMinor,
       discountMinor: order.discountMinor,
+      // Each discount by name; an old order has one plain "Discount".
+      discountParts: discountPartsOf(order),
       totalMinor: order.totalMinor,
       paymentMethod: order.paymentMethod,
       paymentStatus: order.paymentStatus,
@@ -310,6 +313,9 @@ export class PaymentsService {
         unitPriceMinor: i.unitPriceMinor,
         quantity: i.quantity,
         lineTotalMinor: i.lineTotalMinor,
+        // Rice by the kilo is counted in grams, and a free item (₱0) says it is free.
+        soldBy: i.soldBy,
+        giftNote: i.giftNote,
         // Counter price override: the slip can show that staff changed this price.
         priceOverridden: i.priceOverridden,
         priceOverrideReason: i.priceOverrideReason,

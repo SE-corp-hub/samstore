@@ -5,6 +5,7 @@
 import { prisma } from "../persistence/prisma-repositories.js";
 import { manilaDate } from "../domain/reports.js";
 import { pagePriceLevel } from "../domain/page-price.js";
+import { discountPartsOf } from "../domain/order-discounts.js";
 import { manilaText, type Cell, type Column, type ColumnType, type Table } from "./table-files.js";
 
 export class ExportError extends Error {}
@@ -49,9 +50,9 @@ export class DataExportService {
         orderBy: { createdAt: "asc" },
         select: {
           id: true, orderNumber: true, status: true, source: true, deliveryType: true, sellingLocationId: true, occurredAt: true, createdAt: true,
-          subtotalMinor: true, discountMinor: true, deliveryFeeMinor: true, totalMinor: true, paymentMethod: true, paymentStatus: true,
+          subtotalMinor: true, discountMinor: true, discountParts: true, deliveryFeeMinor: true, totalMinor: true, paymentMethod: true, paymentStatus: true,
           customerName: true, customerPhone: true, storeCustomerId: true, agentUserId: true, paperSlipNo: true, encodedLater: true,
-          items: { select: { productId: true, productName: true, sku: true, soldBy: true, quantity: true, grams: true, unitPriceMinor: true, lineTotalMinor: true, unitCostMinor: true, priceOverridden: true, priceOverrideReason: true, catalogUnitPriceMinor: true, sourceLocationId: true } },
+          items: { select: { productId: true, productName: true, sku: true, soldBy: true, quantity: true, grams: true, unitPriceMinor: true, lineTotalMinor: true, unitCostMinor: true, priceOverridden: true, priceOverrideReason: true, catalogUnitPriceMinor: true, sourceLocationId: true, giftNote: true } },
         },
       }),
       prisma.stockMovement.findMany({ where: { storeId, createdAt: range, type: { notIn: RESERVED_ONLY } }, orderBy: { createdAt: "asc" }, select: { createdAt: true, warehouseId: true, productId: true, type: true, delta: true, balanceAfter: true, documentType: true, note: true } }),
@@ -81,7 +82,7 @@ export class DataExportService {
 
     tables.push({
       name: "Sales lines",
-      columns: cols([["Date", "datetime"], ["Day", "date"], ["Order no", "text"], ["Status", "text"], ["Is sale", "text"], ["Source", "text"], ["Location", "text"], ["Customer", "text"], ["Product", "text"], ["SKU", "text"], ["Variety", "text"], ["Sold by", "text"], ["Quantity", "number"], ["Unit", "text"], ["Unit price", "money"], ["Line total", "money"], ["Unit cost", "money"], ["Line cost", "money"], ["Profit", "money"], ["Price changed", "text"], ["Catalog price", "money"], ["Price change reason", "text"], ["Taken from", "text"], ["Payment", "text"]]),
+      columns: cols([["Date", "datetime"], ["Day", "date"], ["Order no", "text"], ["Status", "text"], ["Is sale", "text"], ["Source", "text"], ["Location", "text"], ["Customer", "text"], ["Product", "text"], ["SKU", "text"], ["Variety", "text"], ["Sold by", "text"], ["Quantity", "number"], ["Unit", "text"], ["Unit price", "money"], ["Line total", "money"], ["Unit cost", "money"], ["Line cost", "money"], ["Profit", "money"], ["Price changed", "text"], ["Catalog price", "money"], ["Price change reason", "text"], ["Taken from", "text"], ["Payment", "text"], ["Given free", "text"]]),
       rows: orders.flatMap((o) => {
         const when = o.occurredAt ?? o.createdAt;
         return o.items.map((i): Cell[] => {
@@ -92,7 +93,7 @@ export class DataExportService {
             when, when, o.orderNumber, o.status, o.status === "COMPLETED" ? "yes" : "no", o.source, locName(o.sellingLocationId), o.customerName || null,
             i.productName, i.sku, i.productId ? prod.get(i.productId)?.variety ?? null : null, i.soldBy ?? "PIECE", amount, loose ? "kg" : unitOf(i.productId) ?? "pc",
             pesos(i.unitPriceMinor), pesos(i.lineTotalMinor), pesos(i.unitCostMinor), pesos(cost), cost === null ? null : pesos(i.lineTotalMinor - cost),
-            i.priceOverridden ? (pagePriceLevel(i.priceOverrideReason) ? "price list" : "yes") : "no", pesos(i.catalogUnitPriceMinor), i.priceOverrideReason, locName(i.sourceLocationId), o.paymentMethod,
+            i.priceOverridden ? (pagePriceLevel(i.priceOverrideReason) ? "price list" : "yes") : "no", pesos(i.catalogUnitPriceMinor), i.priceOverrideReason, locName(i.sourceLocationId), o.paymentMethod, i.giftNote,
           ];
         });
       }),
@@ -100,10 +101,11 @@ export class DataExportService {
 
     tables.push({
       name: "Sales",
-      columns: cols([["Date", "datetime"], ["Day", "date"], ["Order no", "text"], ["Status", "text"], ["Is sale", "text"], ["Source", "text"], ["Delivery or pickup", "text"], ["Location", "text"], ["Customer", "text"], ["Phone", "text"], ["Items", "number"], ["Subtotal", "money"], ["Discount", "money"], ["Delivery fee", "money"], ["Total", "money"], ["Payment", "text"], ["Payment status", "text"], ["By agent", "text"], ["Paper slip no", "text"], ["Entered later", "text"]]),
+      columns: cols([["Date", "datetime"], ["Day", "date"], ["Order no", "text"], ["Status", "text"], ["Is sale", "text"], ["Source", "text"], ["Delivery or pickup", "text"], ["Location", "text"], ["Customer", "text"], ["Phone", "text"], ["Items", "number"], ["Subtotal", "money"], ["Discount", "money"], ["Delivery fee", "money"], ["Total", "money"], ["Payment", "text"], ["Payment status", "text"], ["By agent", "text"], ["Paper slip no", "text"], ["Entered later", "text"], ["What the discount is", "text"]]),
       rows: orders.map((o): Cell[] => {
         const when = o.occurredAt ?? o.createdAt;
-        return [when, when, o.orderNumber, o.status, o.status === "COMPLETED" ? "yes" : "no", o.source, o.deliveryType, locName(o.sellingLocationId), o.customerName || null, o.customerPhone || null, o.items.length, pesos(o.subtotalMinor), pesos(o.discountMinor), pesos(o.deliveryFeeMinor), pesos(o.totalMinor), o.paymentMethod, o.paymentStatus, o.agentUserId ? "yes" : "no", o.paperSlipNo, o.encodedLater ? "yes" : "no"];
+        return [when, when, o.orderNumber, o.status, o.status === "COMPLETED" ? "yes" : "no", o.source, o.deliveryType, locName(o.sellingLocationId), o.customerName || null, o.customerPhone || null, o.items.length, pesos(o.subtotalMinor), pesos(o.discountMinor), pesos(o.deliveryFeeMinor), pesos(o.totalMinor), o.paymentMethod, o.paymentStatus, o.agentUserId ? "yes" : "no", o.paperSlipNo, o.encodedLater ? "yes" : "no",
+          discountPartsOf(o).map((d) => `${d.name} ${pesos(d.amountMinor)}`).join("; ") || null];
       }),
     });
 

@@ -2,6 +2,8 @@
 // The NestJS modules depend on these INTERFACES; Prisma-backed implementations
 // will replace InMemoryRepository once DATABASE_URL is live — no service changes needed.
 
+import type { DiscountPart } from "../domain/order-discounts.js";
+
 export interface StoreRecord {
   id: string;
   slug: string;
@@ -113,6 +115,8 @@ export interface OrderRecord {
   subtotalMinor: number;
   deliveryFeeMinor: number;
   discountMinor: number;
+  /** The named parts of discountMinor (domain/order-discounts.ts); left out when there is no discount. */
+  discountParts?: DiscountPart[];
   totalMinor: number;
   /** M4: the frozen VAT breakdown — required on writes, defaulted to 0 for legacy readers. */
   vatableMinor?: number;
@@ -160,6 +164,10 @@ export interface OrderRecord {
     variantId?: string | null;
     variantName?: string | null;
     addons?: unknown[] | null;
+    /** Given free with the order (₱0), and why (hub orders). A per-kilo item is counted in grams, like at the counter. */
+    giftNote?: string | null;
+    soldBy?: string | null;
+    grams?: number | null;
   }[];
   createdAt: Date;
 }

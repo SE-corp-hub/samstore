@@ -13,7 +13,7 @@ import { PaymentsService } from "../payments/payments.service.js";
 import { RiceReportsService } from "./rice-reports.service.js";
 import { StoreReportService } from "./store-report.service.js";
 import { ReportsService } from "./reports.service.js";
-import { bookLines, bookTotals, salesBook } from "./sales-book.js";
+import { bookLines, bookPromos, bookTotals, salesBook } from "./sales-book.js";
 import { dayRange, manilaDate } from "../domain/reports.js";
 import type { Actor } from "../people/people.service.js";
 
@@ -282,4 +282,24 @@ test("Reports → Today's sales card (analytics/daily) reads the sales book: Man
   assert.equal(days[6]!.date, today, "today is last, by the Manila date");
   assert.deepEqual({ count: days[6]!.count, revenueMinor: days[6]!.revenueMinor }, { count: 1, revenueMinor: 130_000 });
   assert.equal(days[5]!.revenueMinor, 0, "nothing slid onto yesterday");
+});
+
+test("promos in the report: each discount by its name with its pesos, free items by how many; a sale taken back comes off, a return does not count", () => {
+  type Entry = Parameters<typeof bookPromos>[0][number];
+  const entry = (over: Partial<Entry>): Entry => ({ sign: 1, discounts: [], items: [], ...over }) as Entry;
+  const gift = (productName: string, quantity: number, soldBy = "PIECE") => ({ productName, quantity, soldBy, giftNote: "Free for a new customer" }) as Entry["items"][number];
+  const code = (amountMinor: number) => ({ kind: "code" as const, name: "Rice Week (RICEWEEK)", amountMinor });
+  const suki = { kind: "suki" as const, name: "Suki card reward", amountMinor: 10_000 };
+  const sold = [
+    entry({ discounts: [code(50_000), suki], items: [gift("Jasmine 5kg", 1)] }),
+    entry({ discounts: [code(10_000)], items: [gift("Sinandomeng (loose)", 1_000, "KILO")] }),
+    entry({ discounts: [suki] }),
+  ];
+  const free = [
+    { name: "Jasmine 5kg", sales: 1, amountMinor: 0, free: { quantity: 1, loose: false } },
+    { name: "Sinandomeng (loose)", sales: 1, amountMinor: 0, free: { quantity: 1_000, loose: true } },
+  ];
+  assert.deepEqual(bookPromos(sold), [{ name: "Rice Week (RICEWEEK)", sales: 2, amountMinor: 60_000 }, { name: "Suki card reward", sales: 2, amountMinor: 20_000 }, ...free]);
+  const back = bookPromos([...sold, entry({ sign: -1, discounts: [suki] }), entry({ sign: -1, returned: true, discounts: [code(10_000)] })]);
+  assert.deepEqual(back.slice(0, 2), [{ name: "Rice Week (RICEWEEK)", sales: 2, amountMinor: 60_000 }, { name: "Suki card reward", sales: 1, amountMinor: 10_000 }]);
 });

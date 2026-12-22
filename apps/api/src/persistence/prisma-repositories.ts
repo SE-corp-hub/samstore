@@ -454,6 +454,7 @@ export class PrismaOrderRepository implements OrderRepository {
           subtotalMinor: order.subtotalMinor,
           deliveryFeeMinor: order.deliveryFeeMinor,
           discountMinor: order.discountMinor,
+          ...(order.discountParts?.length ? { discountParts: order.discountParts as object[] } : {}),
           totalMinor: order.totalMinor,
           // M4: the tax breakdown travels with the order into the DB (not just the domain record).
           vatableMinor: order.vatableMinor ?? 0,
@@ -504,6 +505,9 @@ export class PrismaOrderRepository implements OrderRepository {
             unitPriceMinor: i.unitPriceMinor,
             quantity: i.quantity,
             lineTotalMinor: i.lineTotalMinor,
+            soldBy: i.soldBy ?? null,
+            grams: i.grams ?? null,
+            giftNote: i.giftNote ?? null,
           })),
         });
       }
@@ -557,6 +561,7 @@ export class PrismaOrderRepository implements OrderRepository {
           subtotalMinor: order.subtotalMinor,
           deliveryFeeMinor: order.deliveryFeeMinor,
           discountMinor: order.discountMinor,
+          ...(order.discountParts?.length ? { discountParts: order.discountParts as object[] } : {}),
           totalMinor: order.totalMinor,
           // M4: the tax breakdown travels with the order into the DB (not just the domain record).
           vatableMinor: order.vatableMinor ?? 0,
@@ -607,6 +612,9 @@ export class PrismaOrderRepository implements OrderRepository {
             unitPriceMinor: i.unitPriceMinor,
             quantity: i.quantity,
             lineTotalMinor: i.lineTotalMinor,
+            soldBy: i.soldBy ?? null,
+            grams: i.grams ?? null,
+            giftNote: i.giftNote ?? null,
           })),
         });
       }

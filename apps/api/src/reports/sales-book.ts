@@ -21,10 +21,11 @@ import { SOLD_STATES } from "../domain/order-state.js";
 import { lineCost, lineGrams } from "../domain/reports.js";
 import { isLooseP } from "../domain/counting.js";
 import { refundValue } from "../domain/utang.js";
+import { type DiscountPart, discountPartsOf } from "../domain/order-discounts.js";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
-export interface BookLine { productId: string | null; productName: string; soldBy: string | null; unitPriceMinor: number; quantity: number; grams: number | null; lineTotalMinor: number; unitCostMinor: number | null }
+export interface BookLine { productId: string | null; productName: string; soldBy: string | null; unitPriceMinor: number; quantity: number; grams: number | null; lineTotalMinor: number; unitCostMinor: number | null; /** Given free with the sale (₱0), and why. */ giftNote: string | null }
 export interface BookEntry {
   orderId: string; orderNumber: string; source: string | null;
   /** The store whose sale this is (the main store when the order names none). */
@@ -35,6 +36,8 @@ export interface BookEntry {
   /** When the order was written down (a pre-order or a delivery is sold later than this). */
   createdAt: Date;
   totalMinor: number; paymentMethod: string; encodedLater: boolean; customerName: string | null; storeCustomerId: string | null;
+  /** The sale's discount by name; none on rice returned from it (the money back is for the rice). */
+  discounts: DiscountPart[];
   items: BookLine[];
   /** Rule 7: this entry is rice returned from the sale (not the whole sale taken back). */
   returned?: true;
@@ -47,10 +50,10 @@ export interface SalesBook {
 }
 export type BookRange = { gte: Date; lt: Date };
 
-const lineSelect = { productId: true, productName: true, soldBy: true, unitPriceMinor: true, quantity: true, grams: true, lineTotalMinor: true, unitCostMinor: true } as const;
+const lineSelect = { productId: true, productName: true, soldBy: true, unitPriceMinor: true, quantity: true, grams: true, lineTotalMinor: true, unitCostMinor: true, giftNote: true } as const;
 const orderSelect = {
   id: true, orderNumber: true, source: true, sellingLocationId: true, totalMinor: true, paymentMethod: true, encodedLater: true,
-  customerName: true, storeCustomerId: true, occurredAt: true, createdAt: true, items: { select: lineSelect },
+  customerName: true, storeCustomerId: true, occurredAt: true, createdAt: true, discountMinor: true, discountParts: true, items: { select: lineSelect },
 } as const;
 
 /** A sold order that was cancelled afterwards: only a void or a refund writes this row. */
@@ -102,7 +105,7 @@ export async function salesBook(db: Db, storeId: string, range: BookRange, opts:
   type Row = (typeof sold)[number];
   const entry = (o: Row, sign: 1 | -1, at: Date): BookEntry => ({
     orderId: o.id, orderNumber: o.orderNumber, source: o.source, locationId: o.sellingLocationId ?? mainId, at, sign, createdAt: o.createdAt,
-    totalMinor: o.totalMinor, paymentMethod: o.paymentMethod, encodedLater: !!o.encodedLater, customerName: o.customerName, storeCustomerId: o.storeCustomerId,
+    totalMinor: o.totalMinor, paymentMethod: o.paymentMethod, encodedLater: !!o.encodedLater, customerName: o.customerName, storeCustomerId: o.storeCustomerId, discounts: discountPartsOf(o),
     items: o.items.map((i) => ({ ...i })),
   });
   const entries: BookEntry[] = sold.map((o) => entry(o, 1, o.occurredAt ?? o.createdAt));
@@ -156,7 +159,8 @@ export async function salesBook(db: Db, storeId: string, range: BookRange, opts:
       // The same rules as the money back (utang.service REFUND handler): a sale cancelled as a whole is
       // taken back whole (rule 4), and an agent order not paid yet gave nothing back.
       if (!o || o.status === "CANCELLED" || (o.source === "AGENT" && o.status !== "COMPLETED")) continue;
-      const line = o.items.find((i) => i.productId === r.productId);
+      // The line that was paid for: the same rice may also be on the sale as a free item.
+      const line = o.items.find((i) => i.productId === r.productId && !i.giftNote);
       if (!line) continue;
       const value = refundValue(line, r.quantity);
       if (value <= 0) continue;
@@ -165,6 +169,7 @@ export async function salesBook(db: Db, storeId: string, range: BookRange, opts:
       entries.push({
         ...entry(o, -1, when.get(r.id)!),
         totalMinor: value,
+        discounts: [],
         returned: true,
         items: [{
           ...line, quantity: units, lineTotalMinor: value,
@@ -225,6 +230,36 @@ export function bookTotals(entries: BookEntry[], splits: SalesBook["splits"] = n
     else t.otherMinor += s * e.totalMinor;
   }
   return t;
+}
+
+export interface BookPromo {
+  name: string;
+  /** Sales that had it, less the ones taken back. */
+  sales: number;
+  /** Pesos it took off; 0 for a free item. */
+  amountMinor: number;
+  /** A free item: how many were given (grams for rice by the kilo). */
+  free?: { quantity: number; loose: boolean };
+}
+
+/** What each promo and discount took off the sales, by name, biggest first; then the items given free. */
+export function bookPromos(entries: BookEntry[]): BookPromo[] {
+  const off = new Map<string, BookPromo>();
+  const free = new Map<string, BookPromo>();
+  for (const e of entries) {
+    if (e.returned) continue;
+    for (const d of e.discounts) {
+      const p = off.get(d.name) ?? { name: d.name, sales: 0, amountMinor: 0 };
+      off.set(d.name, { ...p, sales: p.sales + e.sign, amountMinor: p.amountMinor + e.sign * d.amountMinor });
+    }
+    for (const i of e.items.filter((x) => x.giftNote)) {
+      const loose = i.soldBy === "KILO";
+      const p = free.get(i.productName) ?? { name: i.productName, sales: 0, amountMinor: 0, free: { quantity: 0, loose } };
+      free.set(i.productName, { ...p, sales: p.sales + e.sign, free: { quantity: p.free!.quantity + e.sign * i.quantity, loose } });
+    }
+  }
+  // A sale made and taken back inside the same dates adds up to nothing.
+  return [...[...off.values()].sort((a, b) => b.amountMinor - a.amountMinor), ...free.values()].filter((p) => p.sales !== 0 || p.amountMinor !== 0);
 }
 
 export interface BookProduct { id: string; costMinor: number | null; stockBaseUnit: string | null; stockBaseQuantity: number | null }

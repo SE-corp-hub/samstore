@@ -1,5 +1,6 @@
 // Admin helpers — calls the protected admin API.
 import { API_URL } from "../config";
+import type { DiscountPart, PromoCheck } from "./order-discounts";
 
 /**
  * The sign-in lives in the phone's own storage (localStorage), not the tab's (sessionStorage):
@@ -102,8 +103,14 @@ export interface AdminOrder {
   subtotalMinor?: number;
   deliveryFeeMinor?: number;
   discountMinor?: number;
-  /** The list sends name + quantity only; the order's own page adds the money columns. */
-  items?: { productName: string; quantity: number; soldBy?: string | null; lineTotalMinor?: number; unitPriceMinor?: number; priceOverridden?: boolean; priceOverrideReason?: string | null }[];
+  /** What the discount is, by name (lib/order-discounts.ts). */
+  discountParts?: DiscountPart[];
+  /** A changed Facebook order whose prices or discounts should now be different; null when there is nothing to decide. */
+  promoCheck?: PromoCheck | null;
+  /** The list's own mark for the same thing. */
+  checkDiscount?: boolean;
+  /** The list sends name + quantity only; the order's own page adds the money columns. giftNote: a free item, and why. */
+  items?: { productName: string; quantity: number; soldBy?: string | null; giftNote?: string | null; lineTotalMinor?: number; unitPriceMinor?: number; priceOverridden?: boolean; priceOverrideReason?: string | null }[];
   /** M3: the explicit DELIVERY | PICKUP (deliveryType defaults to "delivery" even for counter holds). */
   fulfillmentType?: string | null;
   statusHistory?: { fromStatus: string | null; toStatus: string; createdAt: string; reason?: string | null; actorType?: string }[];
@@ -180,6 +187,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: "pos", label: "POS", icon: "bi-basket", hint: "Sell rice at the counter" },
       { id: "preorders", label: "Pre-order", icon: "bi-bag-check", hint: "Take an order for later" },
       { id: "orders", label: "Orders", icon: "bi-receipt", hint: "Every order and its next step; agent orders too" },
+      { id: "promos", label: "Promos today", icon: "bi-tag", hint: "What the Facebook Pages offer now, to answer a customer" },
       { id: "agentorders", label: "Agent orders", icon: "bi-person-lines-fill", hint: "Orders sent in by sales agents" },
       { id: "agent", label: "New order (agent)", icon: "bi-phone", hint: "Write a new order for a customer" },
     ],
@@ -310,7 +318,7 @@ export function toneFor(id: string): NavTone {
 
 // 2026-11-12 (one screen per job): Agent orders opens from Orders (a switch at the top), and Analytics
 // (platform-wide trends) is for the platform admin only; Purchases and Store Link are hidden (see NAV_GROUPS).
-const OWNER_TABS = ["overview", "pos", "preorders", "orders", "utang", "products", "inventory", "cash", "expenses", "team", "customers", "reports", "settings", "warehouses", "approvals", "moves", "returns", "resack", "drafts", "kargadors", "pasok", "truck", "purchaseorders", "utangrice", "bilangin", "storereport", "profit", "payable", "ulat", "export", "storeprices", "zreads", "whatican"];
+const OWNER_TABS = ["overview", "pos", "preorders", "orders", "utang", "products", "inventory", "cash", "expenses", "team", "customers", "reports", "settings", "warehouses", "approvals", "moves", "returns", "resack", "drafts", "kargadors", "pasok", "truck", "purchaseorders", "utangrice", "bilangin", "storereport", "profit", "payable", "ulat", "export", "storeprices", "zreads", "whatican", "promos"];
 
 /** Tab visibility per staff role (GET-level permissions from live API probes). */
 export const TABS_BY_ROLE: Record<string, string[]> = {
@@ -324,7 +332,7 @@ export const TABS_BY_ROLE: Record<string, string[]> = {
   // 2026-11-20 (owner's ask "hide reports on staff"): no report screens for staff — no Reports, Today,
   // Closing & stock, Store report, Money or Z-reads. Staff close the day on Count ("Close the store")
   // or with Close day on POS, so they do not need the Closing screen.
-  STAFF: ["pos", "preorders", "orders", "utang", "products", "inventory", "cash", "expenses", "customers", "countersettings", "moves", "returns", "resack", "drafts", "kargadors", "pasok", "utangrice", "bilangin", "whatican"],
+  STAFF: ["pos", "preorders", "orders", "utang", "products", "inventory", "cash", "expenses", "customers", "countersettings", "moves", "returns", "resack", "drafts", "kargadors", "pasok", "utangrice", "bilangin", "whatican", "promos"],
   SALES_AGENT: ["agent", "overview", "orders", "customers", "reports"],
   DELIVERY: [],
   // 2026-12-13 (owner's ask): the Inventory manager — stock work at ONE store, no selling, no money, no

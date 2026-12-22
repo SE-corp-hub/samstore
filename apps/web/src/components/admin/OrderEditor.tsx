@@ -17,6 +17,7 @@ import PriceReason, { reasonOk } from "./PriceReason";
 import { askBelowCost, saveUnitCost } from "./BelowCostDialog";
 import { toast } from "../../lib/toast";
 import { pagePriceLevel } from "../../lib/page-price";
+import { lineText } from "../../lib/order-lines";
 
 interface Product { id: string; name: string; sku: string; priceMinor: number; hiddenAtIds?: string[]; availableQuantity?: number; category?: { name: string } | null; stockBaseUnit?: string | null; stockBaseQuantity?: number | null }
 interface Line {
@@ -52,12 +53,16 @@ export default function OrderEditor({ orderId, orderNumber, customerName, onClos
   orderNumber: string;
   customerName?: string;
   onClose: () => void;
-  onSaved: (totalMinor: number) => void;
+  /** checkDiscount: the prices or discounts of this Facebook order should now be different (PromoCheckCard). */
+  onSaved: (totalMinor: number, checkDiscount: boolean) => void;
 }) {
   const role = getAdminRole();
   const seesCost = seesCostRole(role);
   const [lines, setLines] = useState<Line[] | null>(null);
   const [extraMinor, setExtraMinor] = useState(0); // delivery fee − discount: kept as they are
+  // Free items that came with the order (a Page promo): not priced and not counted here, only kept or taken off.
+  const [gifts, setGifts] = useState<{ productName: string; quantity: number; soldBy?: string | null; giftNote: string }[]>([]);
+  const [dropGifts, setDropGifts] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
   const [floors, setFloors] = useState<Map<string, Floor>>(new Map());
   // The order's own store and its own prices: the usual price of a line is its store's price, not the main one.
@@ -84,8 +89,9 @@ export default function OrderEditor({ orderId, orderNumber, customerName, onClos
         setStorePrices(d?.storePrices && typeof d.storePrices === "object" ? d.storePrices as Record<string, number> : {});
         setStoreName(typeof d?.sellingLocationName === "string" ? d.sellingLocationName : null);
         setStoreAt(typeof d?.sellingLocationId === "string" ? d.sellingLocationId : null);
-        setLines(((d?.items ?? []) as { productId: string | null; productName: string; quantity: number; unitPriceMinor: number; lineTotalMinor?: number; soldBy?: string | null; enteredAmountMinor?: number | null; catalogUnitPriceMinor?: number | null; priceOverridden?: boolean; priceOverrideReason?: string | null }[])
-          .filter((i) => i.productId)
+        setGifts(((d?.items ?? []) as { productName: string; quantity: number; soldBy?: string | null; giftNote?: string | null }[]).flatMap((i) => (i.giftNote ? [{ ...i, giftNote: i.giftNote }] : [])));
+        setLines(((d?.items ?? []) as { productId: string | null; productName: string; quantity: number; giftNote?: string | null; unitPriceMinor: number; lineTotalMinor?: number; soldBy?: string | null; enteredAmountMinor?: number | null; catalogUnitPriceMinor?: number | null; priceOverridden?: boolean; priceOverrideReason?: string | null }[])
+          .filter((i) => i.productId && !i.giftNote)
           .map((i) => ({
             productId: i.productId!,
             name: i.productName,
@@ -211,6 +217,7 @@ export default function OrderEditor({ orderId, orderNumber, customerName, onClos
             quantity: l.quantity,
             ...(changed(l) ? { unitPriceMinorOverride: l.price, priceOverrideReason: l.reason } : {}),
           })),
+          ...(dropGifts ? { dropGifts: true } : {}),
         }),
       });
       const d = await readJson(res);
@@ -218,7 +225,7 @@ export default function OrderEditor({ orderId, orderNumber, customerName, onClos
         setError(d?.message ?? (Array.isArray(d?.errors) ? d.errors.join(" ") : "Could not save the changes. Check the internet and try again."));
         return;
       }
-      onSaved(typeof d?.totalMinor === "number" ? d.totalMinor : total);
+      onSaved(typeof d?.totalMinor === "number" ? d.totalMinor : total, !!d?.promoCheck);
     } catch {
       setError("No answer from the server. Check the internet and try again.");
     } finally {
@@ -306,6 +313,18 @@ export default function OrderEditor({ orderId, orderNumber, customerName, onClos
                   </div>
                 );
               })}
+
+              {gifts.map((g) => (
+                <div key={g.productName} className="border-bottom py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                  <div className={dropGifts ? "text-decoration-line-through text-muted" : ""}>
+                    <span className="fw-semibold">{lineText({ ...g, giftNote: null })}</span> <span className="badge text-bg-success ms-1">Free</span>
+                    <span className="d-block text-muted">{g.giftNote}</span>
+                  </div>
+                  <button type="button" className="btn btn-outline-dark" onClick={() => setDropGifts((v) => !v)}>
+                    {dropGifts ? "Put it back" : "Take it off"}
+                  </button>
+                </div>
+              ))}
 
               <h3 className="fs-5 fw-bold mt-4 mb-2"><label htmlFor="order-edit-find" className="mb-0">Add a product</label></h3>
               <input id="order-edit-find" type="search" className="form-control form-control-lg mb-2" placeholder="Type a rice name…" value={find} onChange={(e) => setFind(e.target.value)} autoComplete="off" />

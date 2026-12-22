@@ -36,7 +36,7 @@ import { OPEN_ORDER_EVENT, OPEN_ORDER_KEY } from "../../../lib/order-pulse";
 import { anyLockFor, isScreenClosed, isScreenLocked, lockAgain, storeLockOf, whoLocks, useFeatureLock } from "../../../lib/feature-lock";
 
 /** Rice Ops M10: the store screens get the large, high-contrast look (globals.css .rice-ui). */
-const RICE_TABS = new Set(["zreads", "pos", "preorders", "orders", "utang", "utangrice", "agentorders", "agent", "approvals", "moves", "returns", "resack", "pasok", "truck", "purchaseorders", "bilangin", "storereport", "profit", "payable", "ulat", "drafts", "kargadors", "settings", "expenses", "cash", "storeprices", "storelock", "mystore", "whatican", "storelink",
+const RICE_TABS = new Set(["zreads", "pos", "preorders", "orders", "utang", "utangrice", "agentorders", "agent", "approvals", "moves", "returns", "resack", "pasok", "truck", "purchaseorders", "bilangin", "storereport", "profit", "payable", "ulat", "drafts", "kargadors", "settings", "expenses", "cash", "storeprices", "storelock", "mystore", "whatican", "storelink", "promos",
   // 2026-11-12, step 4 of the app review: the last old-look screens get the same large, easy-read look.
   "products", "inventory", "warehouses", "customers", "overview", "reports"]);
 // The landing panel stays eager (it is the first paint); every other panel loads when
@@ -71,6 +71,7 @@ const panel = (loader: () => Promise<{ default: React.ComponentType<PanelProps> 
 interface PanelProps { onNavigate?: (tab: string) => void; role?: string; onAgentOrders?: () => void }
 
 const OrdersPanel = panel(() => import("../../../components/admin/OrdersPanel"));
+const PromosTodayPanel = panel(() => import("../../../components/admin/PromosTodayPanel"));
 const ProductsPanel = panel(() => import("../../../components/admin/ProductsPanel"));
 const SettingsPanel = panel(() => import("../../../components/admin/SettingsPanel"));
 import { roleWord } from "../../../lib/who-can";
@@ -501,6 +502,7 @@ export default function AdminDashboard() {
       case "reports": return <ReportsPanel />;
       case "export": return <ExportPanel />;
       case "orders": return BAR_ROLES.includes(role) ? <OrdersWithAgents /> : <OrdersPanel />;
+      case "promos": return <PromosTodayPanel />;
       case "products": return <ProductsPanel role={role} />;
       case "settings": return <SettingsPanel role={role} onNavigate={setTab} />;
       case "whatican": return <WhatICanDo role={role} />;

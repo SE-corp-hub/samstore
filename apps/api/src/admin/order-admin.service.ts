@@ -19,6 +19,9 @@ import type { NotificationsService } from "../notifications/notifications.servic
 import { settleHandedOverOrder } from "../selling/settle-sale.js";
 import { priceAt } from "../domain/selling.js";
 import { txOptions } from "../persistence/tx-options.js";
+import { type DiscountPart, discountPartsOf, fitDiscountParts, sumParts } from "../domain/order-discounts.js";
+import { readPromoCheck } from "../integrations/hub-promo-check.js";
+import { Prisma } from "@prisma/client";
 import type { ApiError } from "@sam-store/contracts";
 
 /** Largest kilo rice line in Change items: 1,000 kg (in grams). */
@@ -26,6 +29,16 @@ const MAX_KILO_LINE_GRAMS = 1_000_000;
 
 /** One line of an edited order: a changed price needs its reason (see domain/price-override). */
 export interface OrderEditLine { productId: string; quantity: number; unitPriceMinorOverride?: number | null; priceOverrideReason?: string | null }
+
+/** What else an edit may change besides the lines. */
+export interface OrderEditOptions {
+  /** Take the free items off too. Left out: they stay on the order. */
+  dropGifts?: boolean;
+  /** The order's discounts from now on (the owner's or a manager's decision on a changed order). Left out: they stay. */
+  discounts?: DiscountPart[];
+  /** The history line, when it was not just "items edited". */
+  why?: string;
+}
 
 export type AdminResult<T> = { ok: true; value: T } | { ok: false; error: ApiError };
 
@@ -143,7 +156,7 @@ export class OrderAdminService {
     const own = order.sellingLocationId
       ? await prisma.locationPrice.findMany({ where: { storeId, warehouseId: order.sellingLocationId }, select: { productId: true, priceMinor: true } })
       : [];
-    return { ...order, sellingLocationName: store?.name ?? null, storePrices: Object.fromEntries(own.map((x) => [x.productId, x.priceMinor])) };
+    return { ...order, discountParts: discountPartsOf(order), promoCheck: readPromoCheck(order.promoCheck), sellingLocationName: store?.name ?? null, storePrices: Object.fromEntries(own.map((x) => [x.productId, x.priceMinor])) };
   }
 
   // ─────────────────────────────── W1: edit + routing ───────────────────────────────
@@ -156,8 +169,9 @@ export class OrderAdminService {
    * price of each. A price that differs from the list price needs a reason (domain/price-override), like POS.
    * Stock follows the edit: an order that still HOLDS stock (online / SE Corp Hub checkout) moves its hold to
    * the new lines; any other order gives back its old lines and takes the new ones (stock delta).
+   * Free items (giftNote) are not in `items`: they stay as they are unless `opts.dropGifts`.
    */
-  async replaceOrderItems(storeId: string, orderId: string, items: OrderEditLine[], actorId: string | null = null, /** The login changing the order (the screen always sends it): staff may change a price only down to the lowest price. */ role?: string): Promise<AdminResult<{ id: string; status: string; totalMinor: number }>> {
+  async replaceOrderItems(storeId: string, orderId: string, items: OrderEditLine[], actorId: string | null = null, /** The login changing the order (the screen always sends it): staff may change a price only down to the lowest price. */ role?: string, opts: OrderEditOptions = {}): Promise<AdminResult<{ id: string; status: string; totalMinor: number }>> {
     if (!Array.isArray(items) || items.length === 0) {
       return { ok: false, error: { type: "validation", errors: ["At least one item with positive quantity is required"] } };
     }
@@ -194,12 +208,15 @@ export class OrderAdminService {
     if (products.length !== ids.length) {
       return { ok: false, error: { type: "not_found", message: "One or more products not found or inactive" } };
     }
-    const oldItems = await prisma.orderItem.findMany({ where: { orderId } });
+    const before = await prisma.orderItem.findMany({ where: { orderId } });
+    const oldItems = before.filter((o) => !o.giftNote);
+    const gifts = opts.dropGifts ? [] : before.filter((o) => o.giftNote);
     // What this order already has of a product counts as available to it (it holds or took those units).
-    const mine = (productId: string) => oldItems.filter((o) => o.productId === productId).reduce((s, o) => s + o.quantity, 0);
+    const mine = (productId: string) => before.filter((o) => o.productId === productId).reduce((s, o) => s + o.quantity, 0);
+    const given = (productId: string) => gifts.filter((o) => o.productId === productId).reduce((s, o) => s + o.quantity, 0);
     for (const it of items) {
       const p = products.find((x) => x.id === it.productId)!;
-      const available = availableOf(p, p.stockLevels.reduce((s, l) => s + l.quantityOnHand, 0), p.stockLevels.reduce((s, l) => s + l.quantityReserved, 0)) + mine(p.id);
+      const available = availableOf(p, p.stockLevels.reduce((s, l) => s + l.quantityOnHand, 0), p.stockLevels.reduce((s, l) => s + l.quantityReserved, 0)) + mine(p.id) - given(p.id);
       if (available < it.quantity && !preOrder) {
         return { ok: false, error: { type: "conflict", message: `Only ${isKiloItem(p) ? formatKilos(Math.max(0, available)) : available} in stock for ${p.name}` } };
       }
@@ -251,7 +268,10 @@ export class OrderAdminService {
     }
     // Totals (no delivery fee change: keep the order's original decision; recompute lines only)
     const totals = computeOrderTotals({ lines: newLines.map((l) => ({ unitPriceMinor: l.lineTotalMinor, quantity: 1 })) });
-    const totalMinor = Math.max(0, totals.totalMinor + order.deliveryFeeMinor - order.discountMinor);
+    const discountMinor = opts.discounts ? sumParts(opts.discounts) : order.discountMinor;
+    const totalMinor = Math.max(0, totals.totalMinor + order.deliveryFeeMinor - discountMinor);
+    // The free items keep their stock (or give it back) with the rest of the order.
+    const stockLines = [...newLines, ...gifts.filter((g) => g.productId).map((g) => ({ productId: g.productId!, quantity: g.quantity }))];
     const actor = actorId ?? "admin";
     const overriddenAt = new Date();
 
@@ -266,7 +286,7 @@ export class OrderAdminService {
           if (locked.status !== "RECEIVED") throw new OrderChanged("This agent order was approved meanwhile. Open it again.");
         } else if (reserved) {
           // Online / hub order: the units are still on the shelf, only the hold moves to the new lines.
-          await moveOrderReservation(tx, { id: orderId, storeId }, newLines, actor);
+          await moveOrderReservation(tx, { id: orderId, storeId }, stockLines, actor);
         } else {
           // Stock-delta: restore old, deduct new (net effect = difference) + ledger.
           // Rice Ops M1: the old lines go back to the location they came from, the new
@@ -277,11 +297,11 @@ export class OrderAdminService {
             select: { warehouseId: true },
           });
           await restoreStock(tx, storeId, nowItems.map((oi) => ({ productId: oi.productId ?? "", quantity: oi.quantity })), { type: "RELEASE", orderId, createdBy: actor, documentType: "ORDER_EDIT", documentId: orderId });
-          for (const nl of newLines) {
+          for (const nl of stockLines) {
             await deductStock(tx, storeId, [{ productId: nl.productId, quantity: nl.quantity }], { type: "CONSUME", orderId, createdBy: actor, warehouseId: firstTake?.warehouseId ?? order.sellingLocationId ?? null, documentType: "ORDER_EDIT", documentId: orderId, allowBelowZero: preOrder });
           }
         }
-        await tx.orderItem.deleteMany({ where: { orderId } });
+        await tx.orderItem.deleteMany({ where: { orderId, ...(opts.dropGifts ? {} : { giftNote: null }) } });
         await tx.orderItem.createMany({
           data: newLines.map((l) => ({
             orderId, storeId, productId: l.productId, productName: l.productName, sku: l.sku,
@@ -299,16 +319,19 @@ export class OrderAdminService {
           data: {
             subtotalMinor: totals.subtotalMinor,
             totalMinor,
+            ...(opts.discounts ? { discountMinor, discountParts: fitDiscountParts(opts.discounts, discountMinor) as object[] } : {}),
+            // A warning about the old lines says nothing about these: the door asks again after the save.
+            promoCheck: Prisma.DbNull,
             // M4: re-freeze the VAT breakdown — the edited basket may carry different exemptions.
             ...(await taxColumnsFor(storeId, newLines.map((l) => ({ productId: l.productId, lineTotalMinor: l.lineTotalMinor })), {
-              discountMinor: order.discountMinor,
+              discountMinor,
               deliveryFeeMinor: order.deliveryFeeMinor,
             })),
             snapshot: { lines: newLines, source: order.source, paymentMethod: order.paymentMethod } as object,
           },
         });
         await tx.orderStatusHistory.create({
-          data: { orderId, storeId, fromStatus: order.status, toStatus: order.status, reason: "items edited", actorType: "admin", actorId },
+          data: { orderId, storeId, fromStatus: order.status, toStatus: order.status, reason: opts.why ?? (opts.dropGifts && before.some((o) => o.giftNote) ? "items edited, free item taken off" : "items edited"), actorType: "admin", actorId },
         });
       });
     } catch (e) {

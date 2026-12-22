@@ -1537,6 +1537,8 @@ model Order {
   subtotalMinor        Int
   deliveryFeeMinor     Int                  @default(0)
   discountMinor        Int                  @default(0)
+  discountParts        Json? // the named parts of discountMinor (domain/order-discounts.ts); null = an order from before 22 Dec 2026
+  promoCheck           Json? // a changed hub order whose prices or discounts the owner or a manager must decide (integrations/hub-promo-check.ts)
   totalMinor           Int
   snapshot             Json // immutable product names/SKUs/prices at purchase; catalog edits never change history
   // M4: immutable tax breakdown of this sale, frozen with the order like every other money field.
@@ -1647,6 +1649,7 @@ model OrderItem {
   enteredAmountMinor Int? // by peso: what the customer asked for (= the line total)
   sourceLocationId   String? // served from another location (Kunin sa ibang tindahan)
   unitCostMinor      Int? // Rice Ops M9: cost frozen with the sale (per piece, or per kilo for loose rice)
+  giftNote           String? // given free with the order (₱0), and why; its stock moves like any line's
 
   // A sale's lines were found by reading every line of the store (no index at all), on each
   // receipt, order, pre-order and the counter's most-sold count: slower with every sale.

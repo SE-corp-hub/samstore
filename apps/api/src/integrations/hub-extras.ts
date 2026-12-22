@@ -168,7 +168,12 @@ export function hubChannel(source: string | null): string {
   return s === "hub" ? "hub" : s === "online" ? "shop" : s === "agent" ? "agent" : "counter";
 }
 
-export function hubExtras(prisma: PrismaClient, replaceItems: ReplaceItems): Omit<HubExtras, "buys"> {
+export function hubExtras(
+  prisma: PrismaClient,
+  replaceItems: ReplaceItems,
+  /** Works out a changed order's prices and discounts again (hub-promo-check.ts). */
+  recheck: (storeId: string, orderId: string) => Promise<unknown> = async () => {},
+): Omit<HubExtras, "buys"> {
   /** This store's customer for a hub order: the one the hub named, else the one with this mobile number, else a new one. */
   async function customerFor(storeId: string, info: PlacedInfo, locationId: string | null): Promise<string | null> {
     if (info.customerRef) {
@@ -259,7 +264,7 @@ export function hubExtras(prisma: PrismaClient, replaceItems: ReplaceItems): Omi
     async afterPlace(storeId, orderNumber, info) {
       const order = await prisma.order.findFirst({
         where: { storeId, orderNumber, source: "hub" },
-        select: { id: true, storeCustomerId: true, sellingLocationId: true, items: { select: { id: true, productId: true, priceOverridden: true } } },
+        select: { id: true, storeCustomerId: true, sellingLocationId: true, items: { where: { giftNote: null }, select: { id: true, productId: true, priceOverridden: true } } },
       });
       if (!order) return;
       if (!order.storeCustomerId) {
@@ -280,13 +285,15 @@ export function hubExtras(prisma: PrismaClient, replaceItems: ReplaceItems): Omi
     async change(storeId, change) {
       const order = await prisma.order.findFirst({
         where: { storeId, orderNumber: change.orderNumber, source: "hub" },
-        select: { id: true, items: { orderBy: { id: "asc" }, select: { productId: true, productName: true, sku: true, quantity: true, unitPriceMinor: true, priceOverridden: true, priceOverrideReason: true } } },
+        select: { id: true, promoCheck: true, items: { where: { giftNote: null }, orderBy: { id: "asc" }, select: { productId: true, productName: true, sku: true, quantity: true, unitPriceMinor: true, priceOverridden: true, priceOverrideReason: true } } },
       });
       if (!order) return "Sam Store has no such order from the hub";
       const plan = priceChangeLines(order.items, change);
       if ("error" in plan) return plan.error;
       if (!plan.lines) return null; // already at these prices (the hub asked again after a lost answer)
       const done = await replaceItems(storeId, order.id, plan.lines, null, change.role === "owner" ? "STORE_OWNER" : "MANAGER");
+      // The change clears a warning that was waiting on this order: work it out again with the new price.
+      if (done.ok && order.promoCheck) await recheck(storeId, order.id);
       return done.ok ? null : done.error.errors?.join("; ") || done.error.message || "Sam Store could not change the price";
     },
 

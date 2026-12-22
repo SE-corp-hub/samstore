@@ -33,6 +33,7 @@ import { shelvesFor } from "../domain/sources.js";
 import { freezeLineCosts, settleHandedOverOrder, settleSaleAtStore } from "../selling/settle-sale.js";
 import { Prisma } from "@prisma/client";
 import { formatOrderNumber } from "../domain/order-number.js";
+import { type DiscountPart, discountPartsOf, fitDiscountParts } from "../domain/order-discounts.js";
 import { randomId } from "../persistence/repositories.js";
 import { CreditService } from "../credit/credit.service.js";
 import { LoyaltyService } from "../loyalty/loyalty.service.js";
@@ -63,6 +64,9 @@ export interface LoadedLine {
 /** Who is doing it: the full login (role + home store), or a bare user id (no home store: may act anywhere, as before). */
 export type PosActor = Actor | string;
 const actorOf = (who: PosActor): Actor => (typeof who === "string" ? { userId: who, role: "", homeLocationId: null } : who);
+
+/** Points used on a counter sale, as a named part of its discount. */
+const pointsPart = (amountMinor: number): DiscountPart => ({ kind: "points", name: "Loyalty points", amountMinor });
 
 export class PosService {
   private readonly sequences = new PrismaOrderSequenceRepository();
@@ -318,7 +322,7 @@ export class PosService {
   private async makeOrder(tx: any, storeId: string, actorId: string, data: {
     id: string; orderNumber: string; status: string; paymentMethod: string; paymentStatus: string;
     currencyCode: string; totals: any; storeCustomerId: string | null; customerName: string; lines: LoadedLine[];
-    source?: string; discountMinor?: number; totalMinor?: number;
+    source?: string; discountMinor?: number; discountParts?: DiscountPart[]; totalMinor?: number;
     signatureData?: string | null; signatureAt?: Date | null;
     preorder?: { startAt: string; dueAt: string | null } | null;
     registerSessionId?: string | null; // N1: cash drawer shift this counter sale belongs to
@@ -349,7 +353,7 @@ export class PosService {
       data: {
         id: data.id, orderNumber: data.orderNumber, storeId, status: data.status, source,
         currencyCode: data.currencyCode, subtotalMinor: data.totals.subtotalMinor, deliveryFeeMinor: 0,
-        discountMinor, totalMinor: finalTotal,
+        discountMinor, ...(data.discountParts?.length ? { discountParts: data.discountParts as object[] } : {}), totalMinor: finalTotal,
         ...taxCols,
         snapshot: {
           lines: items, source: source.toLowerCase(), paymentMethod: data.paymentMethod,
@@ -563,7 +567,7 @@ export class PosService {
         id, orderNumber, status: "COMPLETED", paymentMethod: input.paymentMethod,
         paymentStatus: kinds.hasCredit ? "PENDING" : "COLLECTED",
         currencyCode: store.currencyCode, totals, storeCustomerId: custId, customerName: displayName, lines,
-        discountMinor, totalMinor: finalTotal,
+        discountMinor, discountParts: fitDiscountParts([pointsPart(discountMinor)], discountMinor), totalMinor: finalTotal,
         signatureData: kinds.hasCredit ? input.signatureData : null,
         registerSessionId,
         idempotencyKey: key,
@@ -1140,7 +1144,9 @@ export class PosService {
           paymentStatus: kinds.hasCredit ? "PENDING" : "COLLECTED",
           customerName: displayName,
           storeCustomerId: custId,
-          discountMinor,
+          // The discount the order came with (a Facebook or online order paid here) stays on it; points add to it.
+          discountMinor: hold.discountMinor + discountMinor,
+          ...(discountMinor > 0 ? { discountParts: fitDiscountParts([...discountPartsOf(hold), pointsPart(discountMinor)], hold.discountMinor + discountMinor) as object[] } : {}),
           totalMinor: finalTotal,
           ...(input.paymentMethod === "credit"
             ? { signatureData: input.signatureData, signatureAt }
