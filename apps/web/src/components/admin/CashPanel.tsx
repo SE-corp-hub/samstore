@@ -15,7 +15,7 @@ import StoreBar, { type StoreOption } from "./StoreBar";
 interface Handover { id: string; amountMinor: number; note: string | null; at: string; handedBy: string | null; received: boolean; receivedBy: string | null; cancelled: boolean; cancelReason: string | null }
 interface CashDay {
   date: string; location: { id: string; name: string }; canCancel: boolean;
-  cash: { inMinor: number; creditPaidMinor: number; addedMinor?: number; givenBackMinor: number; paidOutMinor: number; handedOverMinor: number; handoverWaitingMinor?: number; expectedMinor: number };
+  cash: { inMinor: number; creditPaidMinor: number; addedMinor?: number; givenBackMinor: number; paidOutMinor: number; handedOverMinor: number; handoverWaitingMinor?: number; doorCashMinor?: number; doorCashCount?: number; expectedMinor: number };
   handovers: Handover[];
 }
 const errOf = (d: unknown, fallback: string) => { const e = d as { errors?: string[]; message?: string } | null; return e?.errors?.[0] ?? e?.message ?? fallback; };
@@ -128,6 +128,9 @@ export default function CashPanel() {
               </div>
               {(c.handoverWaitingMinor ?? 0) > 0 && (
                 <p className="mb-0 mt-2"><i className="bi bi-hourglass-split me-1" aria-hidden="true"></i>{peso(c.handoverWaitingMinor ?? 0)} handed over is waiting for the owner to tap Received. It still counts as in the drawer until then.</p>
+              )}
+              {(c.doorCashMinor ?? 0) > 0 && (
+                <p className="mb-0 mt-2"><i className="bi bi-truck me-1" aria-hidden="true"></i>{peso(c.doorCashMinor ?? 0)} of the cash taken in is delivery cash, collected at the door from {c.doorCashCount ?? 0} deliver{c.doorCashCount === 1 ? "y" : "ies"} today. It is in the drawer only after the delivery person hands it in.</p>
               )}
               {c.expectedMinor < 0 && <p className="text-danger mb-0 mt-1">More cash went out than came in today. Check the hand-overs and the expenses.</p>}
               <p className="small text-muted mb-0 mt-2">The change money the day started with is not counted here.</p>

@@ -11,6 +11,11 @@
 //                      (cancelled ones left out)
 //   = expected         what the count of the drawer should show
 //
+// Delivery cash (hub "One agent, one list" plan, gap 2, 2026-12-22). Cash a delivery person collected
+// at the door is this store's cash from the moment they tap Delivered, but it reaches the drawer only
+// when they are back. It stays inside "cash in" and "expected" (nothing about the sum changes); it is
+// also given on its own line, so a count made before they are back can be read: short by up to that much.
+//
 // A hand-over the owner has not marked Received yet is still the drawer's cash: it is shown on its
 // own line ("waiting for the owner") but does NOT lower the expected cash (2026-11-21, review
 // finding 7). So cash that never reached the owner shows up as short at the count.
@@ -21,6 +26,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { dayRange } from "../domain/reports.js";
 import { mainLocationId, paymentsOfStore } from "../reports/sales-book.js";
+import { COD_NOTE } from "../selling/settle-sale.js";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -39,6 +45,9 @@ export interface CashOfDay {
   handedOverMinor: number;
   /** Cash handed over but not yet marked Received by the owner: still counted as in the drawer. */
   handoverWaitingMinor: number;
+  /** Of the cash in: cash on delivery collected at the door (a Delivered tap), and how many deliveries. Part of expected. */
+  doorCashMinor: number;
+  doorCashCount: number;
   /** What should be in the drawer: in + added − given back − paid out − handed over. */
   expectedMinor: number;
   /** Credit paid here for a sale of another store (the cash is in THIS drawer). */
@@ -61,7 +70,7 @@ export async function cashOfDay(db: Db, storeId: string, locationId: string, dat
 
   const handoverWhen = opts.upTo || opts.after ? { createdAt: { ...(opts.after ? { gt: opts.after } : {}), ...(opts.upTo ? { lt: opts.upTo } : {}) } } : {};
   const [paid, back, voids, expenses, handovers, forOthers, byOthers, added, waiting] = await Promise.all([
-    db.payment.findMany({ where: { storeId, type: "payment", method: "cash", receivedAt: when, ...here }, select: { amountMinor: true, orderId: true } }),
+    db.payment.findMany({ where: { storeId, type: "payment", method: "cash", receivedAt: when, ...here }, select: { amountMinor: true, orderId: true, note: true } }),
     db.payment.findMany({ where: { storeId, type: "refund", method: "cash", receivedAt: when, ...here }, select: { amountMinor: true } }),
     // A void writes a ₱0 row; the cash given back is what that sale took in cash.
     db.payment.findMany({ where: { storeId, type: "void", receivedAt: when, orderId: { not: null }, ...here }, select: { orderId: true } }),
@@ -77,6 +86,15 @@ export async function cashOfDay(db: Db, storeId: string, locationId: string, dat
     ? (await db.payment.aggregate({ where: { storeId, type: "payment", method: "cash", orderId: { in: voidedIds } }, _sum: { amountMinor: true } }))._sum.amountMinor ?? 0
     : 0;
 
+  // Cash on delivery of an order that went out for delivery: collected at the door, not at the counter.
+  const codIds = [...new Set(paid.filter((p) => p.orderId && p.note?.startsWith(COD_NOTE)).map((p) => p.orderId!))];
+  const atDoor = new Set(
+    codIds.length
+      ? (await db.order.findMany({ where: { storeId, id: { in: codIds }, fulfillmentType: "DELIVERY" }, select: { id: true } })).map((o) => o.id)
+      : [],
+  );
+  const doorCashMinor = paid.filter((p) => p.orderId && atDoor.has(p.orderId) && p.note?.startsWith(COD_NOTE)).reduce((s, p) => s + p.amountMinor, 0);
+
   const inByOrder = new Map<string | null, number>();
   for (const p of paid) inByOrder.set(p.orderId, (inByOrder.get(p.orderId) ?? 0) + p.amountMinor);
   const inMinor = paid.reduce((s, p) => s + p.amountMinor, 0);
@@ -89,6 +107,7 @@ export async function cashOfDay(db: Db, storeId: string, locationId: string, dat
   const held = (rows: { id: string | null; sum: number | null }[]) => rows.filter((r) => r.id && r.id !== locationId && (r.sum ?? 0) !== 0).map((r) => ({ locationId: r.id!, amountMinor: r.sum ?? 0 }));
   return {
     inMinor, creditPaidMinor: inByOrder.get(null) ?? 0, addedMinor, givenBackMinor, paidOutMinor, handedOverMinor, handoverWaitingMinor,
+    doorCashMinor, doorCashCount: atDoor.size,
     expectedMinor: inMinor + addedMinor - givenBackMinor - paidOutMinor - handedOverMinor,
     heldForOthers: held(forOthers.map((r) => ({ id: r.forLocationId, sum: r._sum.amountMinor }))),
     heldByOthers: held(byOthers.map((r) => ({ id: r.locationId, sum: r._sum.amountMinor }))),
