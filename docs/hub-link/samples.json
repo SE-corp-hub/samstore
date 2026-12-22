@@ -1,6 +1,6 @@
 {
   "about": "Sample messages of the link between Sam Store and SE Corp Hub. The SAME file is kept in both repositories (Sam Store: docs/hub-link/samples.json, the hub: test/hub-link-samples.json) and read by the tests of both. Change it in both, in the same step, and raise the link number when a field is added to an order.",
-  "link": 8,
+  "link": 9,
   "goods": {
     "store": "sam-store",
     "location": "S3",
@@ -561,5 +561,17 @@
         }
       ]
     }
+  },
+  "short": {
+    "about": "A delivery paid short that the customer owes: the hub offers it in `shorts`, Sam Store puts the unpaid part on the customer's credit and answers { id, ok: true } or { id, error } in `shorts`. No answer = not delivered in Sam Store yet, ask again.",
+    "offered": {
+      "id": 4212,
+      "store": "sam-store",
+      "orderNumber": "SAM-000011",
+      "shortMinor": 5000,
+      "by": "lucy"
+    },
+    "taken": { "id": 4212, "ok": true },
+    "refused": { "id": 4212, "error": "This order has no customer in Sam Store to put the credit under" }
   }
 }

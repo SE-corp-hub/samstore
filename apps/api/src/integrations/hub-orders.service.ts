@@ -14,13 +14,14 @@ import type { HubShelf } from "./hub-extras.js";
 import { type HubListIn, type HubSpecialsIn, readHubLists, readHubSpecials } from "./hub-prices.js";
 import type { HubTap, HubTapApplier } from "./hub-taps.js";
 import { readTruckMove, type HubTruckApplier, type HubTruckMove } from "./hub-truck.js";
+import { type HubShort, type HubShortAnswer, type HubShortApplier, readShort } from "./hub-shorts.js";
 import type { HubCheckAnswer, HubCheckAsk } from "./hub-promo-check.js";
 import { type AskHubCode, readHubCode } from "./hub-code.js";
 import { type AskHubCard, type HubRewardNews, readHubCard } from "./hub-suki.js";
 import { type DiscountPart, readDiscountParts } from "../domain/order-discounts.js";
 
 /** What this Sam Store understands of the hub link; sent on every call (see syncWithHub). */
-export const HUB_LINK_VERSION = 8;
+export const HUB_LINK_VERSION = 9;
 
 export const HUB_CHANNELS = ["messenger", "order_form", "comment", "live", "agent", "counter"] as const;
 
@@ -188,6 +189,8 @@ export interface HubExtras {
   rewards: (keys: string[], stores: string[]) => Promise<HubRewardNews[]>;
   /** The same for the sales that used a promo code (integrations/hub-code.ts). */
   codes: (keys: string[], stores: string[]) => Promise<HubRewardNews[]>;
+  /** Puts the unpaid part of a delivery on the customer's credit when the hub says the customer owes it (hub-shorts.ts). */
+  short: HubShortApplier;
 }
 const NO_EXTRAS: HubExtras = {
   kiloIds: async () => new Set(),
@@ -201,6 +204,7 @@ const NO_EXTRAS: HubExtras = {
   specials: async () => {},
   rewards: async () => [],
   codes: async () => [],
+  short: async () => ({ error: "This Sam Store cannot take a delivery short yet" }),
 };
 
 /** Where a hub order stands in Sam Store now: the hub follows it, since orders are changed here, not there. */
@@ -345,6 +349,15 @@ export class HubOrderService {
   async truck(storeSlug: string, move: HubTruckMove): Promise<string | null> {
     const store = await this.stores.findBySlug(storeSlug);
     return store ? this.applyTruck(store.id, move) : "Store not found";
+  }
+
+  /**
+   * A delivery paid short that the hub's owner put on the customer: the unpaid part goes on their credit here, once.
+   * "later" when the order is not delivered here yet, so the hub offers it again.
+   */
+  async short(storeSlug: string, short: HubShort): Promise<HubShortAnswer> {
+    const store = await this.stores.findBySlug(storeSlug);
+    return store ? this.extras.short(store.id, short) : { error: "Store not found" };
   }
 
   /**
@@ -709,7 +722,8 @@ export async function syncWithHub(
   // items, and today's promos (asked for on a full beat, every five minutes). 6 = the price list for the counter
   // (asked for on every full beat, sent only when it changed), and with the promos who gets the Special price. 7 = the
   // suki card at the counter (askHubCard), and what became of the sales that took its reward. 8 = promo codes at the
-  // counter, the same way (askHubCode).
+  // counter, the same way (askHubCode). 9 = a delivery paid short goes on the customer's credit here when the hub's owner
+  // says the customer owes it (hub-shorts.ts).
   const headers = { "x-hub-secret": secret, "content-type": "application/json", "x-samstore-link": String(HUB_LINK_VERSION) };
   link.lastTryAt = new Date().toISOString();
   try {
@@ -731,8 +745,10 @@ export async function syncWithHub(
     const trucks = Array.isArray(got.truck) ? got.truck.slice(0, 20) : [];
     // Price changes the owner or a manager asked for in the hub, on orders that live here.
     const asked = Array.isArray((got as { changes?: unknown }).changes) ? (got as { changes: unknown[] }).changes.slice(0, 50) : [];
+    // Deliveries paid short that the customer owes, for the customer's credit here (see hub-shorts.ts).
+    const shorts = Array.isArray((got as { shorts?: unknown }).shorts) ? (got as { shorts: unknown[] }).shorts.slice(0, 50) : [];
     // Quick beat with nothing waiting: no answer, so the hub's copy of items and orders is not rewritten every 15 s.
-    if (opts.full === false && offered.length === 0 && tapped.length === 0 && trucks.length === 0 && asked.length === 0) {
+    if (opts.full === false && offered.length === 0 && tapped.length === 0 && trucks.length === 0 && asked.length === 0 && shorts.length === 0) {
       link.stuck = [];
       link.lastOkAt = new Date().toISOString();
       link.lastError = null;
@@ -850,6 +866,26 @@ export async function syncWithHub(
         console.warn(`[sam-store] hub truck move ${id}: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
+    // Shorts come after the taps (the Delivered tap of the same order may be in this very answer) and before
+    // `customers` is built, so the same answer can show the hub the customer's new credit. Each one is answered: done,
+    // or why not. One that must wait, or that crashed, is left alone, and the hub offers it again.
+    const shortAnswers: ({ id: number; ok: true } | { id: number; error: string })[] = [];
+    for (const s of shorts) {
+      const id = (s as { id?: unknown } | null)?.id;
+      if (typeof id !== "number" || !Number.isSafeInteger(id)) continue;
+      const read = readShort(s);
+      if (!read) {
+        shortAnswers.push({ id, error: "Sam Store could not read this short" });
+        continue;
+      }
+      try {
+        const r = await hub.short(read.store, read.short);
+        if (r === "done") shortAnswers.push({ id, ok: true });
+        else if (r !== "later") shortAnswers.push({ id, error: r.error.slice(0, 300) });
+      } catch (e) {
+        console.warn(`[sam-store] hub short ${id}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
     const products = [];
     const updates = [];
     const stores = Array.isArray(got.stores) ? got.stores.filter((s): s is string => typeof s === "string").slice(0, 20) : [];
@@ -902,7 +938,7 @@ export async function syncWithHub(
     const answer = await send(door, {
       method: "POST",
       headers,
-      body: JSON.stringify({ results, products, kilos, updates: updates.slice(0, 200), ...(customers.length ? { customers } : {}), ...(buys.length ? { buys } : {}), ...(rewards.length ? { rewards } : {}), ...(codes.length ? { codes } : {}), ...(refusedTaps.length ? { taps: refusedTaps } : {}), ...(truckAnswers.length ? { truck: truckAnswers } : {}), ...(changeAnswers.length ? { changes: changeAnswers } : {}), ...(days.length ? { days } : {}) }),
+      body: JSON.stringify({ results, products, kilos, updates: updates.slice(0, 200), ...(customers.length ? { customers } : {}), ...(buys.length ? { buys } : {}), ...(rewards.length ? { rewards } : {}), ...(codes.length ? { codes } : {}), ...(refusedTaps.length ? { taps: refusedTaps } : {}), ...(truckAnswers.length ? { truck: truckAnswers } : {}), ...(shortAnswers.length ? { shorts: shortAnswers } : {}), ...(changeAnswers.length ? { changes: changeAnswers } : {}), ...(days.length ? { days } : {}) }),
       signal: AbortSignal.timeout(20_000),
     });
     if (!answer.ok) throw new Error(`hub answered ${answer.status}`);
