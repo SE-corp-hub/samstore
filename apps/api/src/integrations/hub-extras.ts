@@ -2,6 +2,7 @@
 // calls them on its usual beat):
 //
 //   kiloIds     per-kilo rice is weighed at the counter, so the Page is never offered it.
+//   costs       what one of each item costs the store, for the hub owner's "You earn per sack" (owners only there).
 //   afterPlace  a hub order goes under its customer (found by the hub's reference, else by mobile number, else
 //               made), so a Facebook customer earns points and has one history here; and a line the hub sold at
 //               another price than ours is marked as a changed price, with why and who.
@@ -13,6 +14,8 @@
 
 import type { PrismaClient } from "@prisma/client";
 import { isKiloItem } from "../domain/kilo.js";
+import { costModeOf, effectiveCost } from "../domain/shelf-cost.js";
+import { consignmentMain } from "../payable/charges.js";
 import { customerAdded } from "../domain/added-where.js";
 import { MAX_REASON_LENGTH } from "../domain/price-override.js";
 import { dayRange, manilaDate } from "../domain/reports.js";
@@ -192,6 +195,27 @@ export function hubExtras(prisma: PrismaClient, replaceItems: ReplaceItems): Omi
     async kiloIds(storeId) {
       const rows = await prisma.product.findMany({ where: { storeId, stockBaseUnit: { equals: "g", mode: "insensitive" }, stockBaseQuantity: 1 }, select: { id: true, stockBaseUnit: true, stockBaseQuantity: true } });
       return new Set(rows.filter(isKiloItem).map((p) => p.id));
+    },
+
+    async costs(storeId, locationId) {
+      const [products, mode] = await Promise.all([
+        prisma.product.findMany({ where: { storeId, isActive: true }, select: { id: true, costMinor: true } }),
+        costModeOf(prisma, storeId),
+      ]);
+      // A store that counts cost per location: the shelf's own cost, and for a consignment store the main store's
+      // (the cost its sales are measured against, as on POS). A shelf with no cost of its own uses the product's.
+      const shelf = new Map<string, number>();
+      if (mode === "PER_LOCATION" && locationId) {
+        const costLoc = (await consignmentMain(prisma, storeId, locationId)) ?? locationId;
+        const levels = await prisma.stockLevel.findMany({ where: { storeId, warehouseId: costLoc, costMinor: { not: null } }, select: { productId: true, costMinor: true } });
+        for (const l of levels) shelf.set(l.productId, l.costMinor!);
+      }
+      const out = new Map<string, number>();
+      for (const p of products) {
+        const cost = effectiveCost(mode, shelf.get(p.id), p.costMinor);
+        if (cost > 0) out.set(p.id, cost);
+      }
+      return out;
     },
 
     async afterPlace(storeId, orderNumber, info) {

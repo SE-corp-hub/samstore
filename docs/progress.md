@@ -1582,3 +1582,13 @@ Owner, 21 Dec 2026: "re run the build, have a test, find gaps and other need to 
 - **The test list on a small Claude account**: "busy" (too many requests a minute) used to stop the whole run. It now waits and tries the sentence again (15, 30, 45, 60 s), and only stops after four waits in a row. The test list that re-runs by itself goes two at a time, so it leaves room for real orders.
 - **Clearer words**: no money left on the Claude account now says so ("Add credits on platform.claude.com"), instead of "busy or ran out".
 - Tests: `voice/voice-pos-db.test.ts` (1 new: unsafe numbers, kept by another login), `voice/voice.test.ts` (1 new: busy, still busy, no money), web `lib/voice-card.test.ts` (2 new). Word rules tried with 47 more tricky sentences (corrections, prices, "libre", "utang", count after the rice): right or silent on all. New rows checked in the real app at 5 sizes × 2 text sizes.
+
+## 2026-12-22 — What each item costs, for SE Corp Hub's "You earn per sack"
+
+Owner, 22 Dec 2026, "Next" on the hub's item, price and promo plan: its last item. On the hub's Prices page the owner sets Wholesale and Special prices without seeing what a sack earns, because the hub only learned a cost after an order. No database change here; nothing is written.
+
+- Each item in `products` (the list the store sends the hub on its usual beat) may now carry `costMinor`: what one costs the store. It is the product's latest buying cost; where the store counts cost per location, a location's list carries that shelf's own cost, and a consignment store's list the main store's (the cost its sales are measured against, as on POS).
+- An item with no cost yet sends no `costMinor`, so the hub keeps what its owner typed there. Per-kilo items are not in the list, as before.
+- The hub shows the cost to its owners only (hub `src/sales/earn.ts`). An older hub ignores the new field.
+- Two reads more on the beat (the store's active products and its cost setting; a third only for a location of a store that counts per location).
+- Code: `costs` in `apps/api/src/integrations/hub-extras.ts`, `HubExtras.costs` and `products()` in `hub-orders.service.ts`. Tests: `hub-orders.service.test.ts` (1 new), `hub-extras-db.test.ts` (1 new: shared cost, per location, consignment, another store's costs never in the answer).
