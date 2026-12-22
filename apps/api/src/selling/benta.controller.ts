@@ -77,6 +77,13 @@ export class BentaController {
     return unwrap(await this.benta.sukiCard(storeId, actor, str(locationId), str(customerId)));
   }
 
+  /** POST /admin/benta/statutory-used — { id } → { usedMinor }: what this senior citizen or PWD got off this week. A POST, so the ID stays out of the address and the logs. */
+  @Post("benta/statutory-used")
+  async statutoryUsed(@Req() req: Req_, @Body() body: Record<string, unknown>, @Headers("x-store-id") h?: string) {
+    const { storeId } = await this.ctx(req, h);
+    return unwrap(await this.benta.statutoryUsed(storeId, str(body?.id)));
+  }
+
   /**
    * GET /admin/benta/promo-code?code=&locationId=&customerId=&phone=&sumMinor=&sacks= — is this promo code good for the
    * sale on the screen? { code } with what it gives, or { why } in words for the staff (needPhone: ask for a mobile number).
@@ -163,7 +170,7 @@ export class BentaController {
       customerId: str(body?.customerId), customerName: str(body?.customerName),
       newCustomerName: str(body?.newCustomerName), newCustomerPhone: str(body?.newCustomerPhone), newCustomerAddress: str(body?.newCustomerAddress), signatures: signaturesFrom(body?.signatures),
       paperSlip: paper ? { slipNo: paper.slipNo, occurredAt: paper.occurredAt } : undefined,
-      soldAt: body?.soldAt, cashToOwner: body?.cashToOwner === true, sukiOffMinor: body?.sukiOffMinor, promoCode: obj(body?.promoCode),
+      soldAt: body?.soldAt, cashToOwner: body?.cashToOwner === true, sukiOffMinor: body?.sukiOffMinor, promoCode: obj(body?.promoCode), statutory: obj(body?.statutory),
     }));
   }
 

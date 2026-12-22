@@ -23,9 +23,11 @@ import { pagePriceReason } from "../../lib/page-price";
 import PriceLevelNote, { tagWords } from "./PriceLevelNote";
 import CodeRow, { type UsedCode } from "./CodeRow";
 import SendForDelivery from "./SendForDelivery";
+import StatutoryRow, { type StatutoryPerson } from "./StatutoryRow";
 import SukiRow from "./SukiRow";
 import { type SukiCard, sukiAfter, sukiOff } from "../../lib/suki-card";
 import { codeOff, codeWhyNot, type HubCode } from "../../lib/promo-code";
+import { statutoryName, statutoryOff } from "../../lib/statutory-discount";
 import { cachedGet, offlineRef, savedCopy, savedThenFresh, useOffline } from "../../lib/offlineCache";
 import { takeOffShelf, waitingShelf } from "../../lib/offline-stock";
 
@@ -182,7 +184,7 @@ export default function BentaPanel() {
   const [slipTime, setSlipTime] = useState("");
   const [slipPhoto, setSlipPhoto] = useState<string | null>(null);
   const [staffSig, setStaffSig] = useState<string | null>(null);
-  const [last, setLast] = useState<{ status: "COMPLETED" | "WAITING_OWNER" | "DECLINED"; /** Saved on this tablet, not sent yet. */ offline?: boolean; /** Printed on the receipt; empty = walk-in. */ customerName?: string | null; smsStatus: string | null; /** Not there for a sale kept on this tablet. */ orderId?: string; orderNumber: string; totalMinor: number; changeMinor: number; lines: { name: string; soldBy: string | null; quantity: number; grams: number | null; unitPriceMinor?: number | null; lineTotalMinor: number }[]; /** How it was paid, for the receipt. */ payLabel?: string | null; tenderedMinor?: number | null; releases: { docNumber: string }[]; zeroCheck: { productId: string; name: string }[]; belowCost?: string[]; /** What came off, by name. */ discounts?: { name: string; amountMinor: number }[]; /** The suki card after this sale. */ suki?: ReturnType<typeof sukiAfter> } | null>(null);
+  const [last, setLast] = useState<{ status: "COMPLETED" | "WAITING_OWNER" | "DECLINED"; /** Saved on this tablet, not sent yet. */ offline?: boolean; /** Printed on the receipt; empty = walk-in. */ customerName?: string | null; smsStatus: string | null; /** Not there for a sale kept on this tablet. */ orderId?: string; orderNumber: string; totalMinor: number; changeMinor: number; lines: { name: string; soldBy: string | null; quantity: number; grams: number | null; unitPriceMinor?: number | null; lineTotalMinor: number }[]; /** How it was paid, for the receipt. */ payLabel?: string | null; tenderedMinor?: number | null; releases: { docNumber: string }[]; zeroCheck: { productId: string; name: string }[]; belowCost?: string[]; /** What came off, by name. */ discounts?: { name: string; amountMinor: number }[]; /** The suki card after this sale. */ suki?: ReturnType<typeof sukiAfter>; /** Whose senior citizen or PWD discount it was. */ statutory?: (Omit<StatutoryPerson, "usedMinor"> & { offMinor: number }) | null } | null>(null);
   const [checking, setChecking] = useState<{ productId: string; name: string } | null>(null);
   // "Open a sack" (sell per kilo): the kilo rice whose sack to open (null = choose it first, from the "Open sacks" button);
   // `addAfter` = a tap on it asked for one more kilo. `openCount` = how many sacks (filling the display rack).
@@ -244,6 +246,9 @@ export default function BentaPanel() {
   const [takesCodes, setTakesCodes] = useState(false);
   const [promoCode, setPromoCode] = useState<UsedCode | null>(null);
   useEffect(() => { setPromoCode(null); }, [locationId]);
+  // A senior citizen or PWD buying, where the owner turned their discount on (Settings; it comes with the price list).
+  const [takesStatutory, setTakesStatutory] = useState(false);
+  const [statutory, setStatutory] = useState<StatutoryPerson | null>(null);
   const keptBelow = useRef(new Set<string>()); // below-cost prices someone chose to sell at anyway
   const sameSpot = useMemo(() => tapGuard(), []); // two quick taps on one spot = the same rice, even when the list moved
   // Owner: "Start a sale" asks the store and who is buying first; both start empty for every sale.
@@ -284,6 +289,7 @@ export default function BentaPanel() {
       setPromo(promoFrom(d.quotaPromo as Parameters<typeof promoFrom>[0]));
       setHubPrices((d.hubPrices as LevelRules | null | undefined) ?? null);
       setTakesCodes(d.takesCodes === true);
+      setTakesStatutory(d.statutory === true);
       shown = (d.location as Loc).id;
       setLocationId(shown);
     };
@@ -478,9 +484,18 @@ export default function BentaPanel() {
   const itemsMinor = computed.reduce((s, c) => s + c.totalMinor, 0);
   // What comes off: a promo code first, then the suki reward. 0 = none.
   const sacks = saleSacks(levelLines);
-  const codeMinor = codeOff(promoCode, itemsMinor, sacks, offline);
-  const suki = sukiOff(sukiCard, useSuki, itemsMinor - codeMinor, offline);
-  const total = itemsMinor - codeMinor - suki;
+  const codeCould = codeOff(promoCode, itemsMinor, sacks, offline);
+  const sukiCould = sukiOff(sukiCard, useSuki, itemsMinor - codeCould, offline);
+  // A senior citizen or PWD gets the bigger one, their 5% or the promos, never both. A promo that is not used stays theirs.
+  const seniorCould = statutory ? statutoryOff(priced.map((l, i) => {
+    const it = byId.get(l.productId);
+    const regular = storeItems.find((x) => x.id === l.productId)?.priceMinor ?? 0;
+    return { totalMinor: computed[i]!.totalMinor, unitMinor: l.price ?? it?.priceMinor ?? 0, regularUnitMinor: regular, units: computed[i]!.units, loose: !!it?.loose };
+  }), statutory.usedMinor) : 0;
+  const seniorMinor = seniorCould > codeCould + sukiCould ? seniorCould : 0;
+  const codeMinor = seniorMinor ? 0 : codeCould;
+  const suki = seniorMinor ? 0 : sukiCould;
+  const total = itemsMinor - codeMinor - suki - seniorMinor;
   const change = pay === "cash" && tendered ? toMinor(tendered) - total : 0;
   const customer = customers.find((c) => c.id === customerId);
   // A customer with a limit who would pass it must pay first (the server refuses it too).
@@ -493,7 +508,7 @@ export default function BentaPanel() {
     if (isNewId(priceCustomer) && !offline) void savedThenFresh<{ customers?: Customer[] }>("/admin/customers", (cs) => { if (cs?.customers) setCustomers(cs.customers as Customer[]); });
     setPriceCustomer("");
     setCart([]); setStep("pick"); setPay(null); setCashTo(""); setTendered(""); setReference(""); setParts([{ method: "cash", amount: "", reference: "" }, { method: "gcash", amount: "", reference: "" }]); setCustomerId(""); setCustomerSig(null);
-    setPaper(false); setMorePay(false); setSlipNo(""); setSlipTime(""); setSlipPhoto(null); setStaffSig(null); setError(null); setPromoCode(null);
+    setPaper(false); setMorePay(false); setSlipNo(""); setSlipTime(""); setSlipPhoto(null); setStaffSig(null); setError(null); setPromoCode(null); setStatutory(null);
     // The next sale starts at the customer again; the store stays (shown with Change on the start card, 2026-11-22).
     setStorePicked(!!locationId && rememberedStore() === locationId); setWalkIn(false); setStartOpen(true);
   };
@@ -552,9 +567,11 @@ export default function BentaPanel() {
       ...(asksCashTo && cashTo === "owner" ? { cashToOwner: true } : {}),
       ...(suki ? { sukiOffMinor: suki } : {}),
       ...(promoCode && codeMinor ? { promoCode: { code: promoCode.code, offMinor: codeMinor, phone: promoCode.phone } } : {}),
+      ...(statutory && seniorMinor ? { statutory: { ...statutory, offMinor: seniorMinor } } : {}),
       signatures,
       soldAt: new Date().toISOString(), // a sale that waits offline keeps its real time
     };
+    const senior = statutory && seniorMinor ? { type: statutory.type, id: statutory.id, name: statutory.name, offMinor: seniorMinor } : null;
     try {
       // Rice Ops M10: with no signal the sale waits on the phone and is sent later — once (same key).
       // A sale with a promo code or the suki reward is never kept: the hub has to give it.
@@ -569,6 +586,7 @@ export default function BentaPanel() {
             return { name: it?.name ?? "Item", soldBy: l.mode === "PIECE" ? "PIECE" : "WEIGHT", quantity: c.units, grams: c.grams, unitPriceMinor: l.price ?? it?.priceMinor ?? null, lineTotalMinor: c.totalMinor };
           }),
           releases: [], zeroCheck: [], customerName: buyerName, payLabel, tenderedMinor, suki: sukiAfter(sukiCard, total, 0),
+          ...(senior ? { statutory: senior, discounts: [{ name: statutoryName(senior.type), amountMinor: senior.offMinor }] } : {}),
         });
         setTextInfo(null);
         // What this sale took leaves the shelf on this tablet too (the server catalog cannot be read offline),
@@ -602,9 +620,14 @@ export default function BentaPanel() {
           setError(`${why} It is off this sale now.`);
           setStep("check");
         }
+        // They bought at another store of this business a moment ago, or a price changed: ask again what they used.
+        if (sent.data && statutory && /^the senior or PWD discount changed/i.test(why)) {
+          await giveStatutory(statutory);
+          setStep("check");
+        }
         return;
       }
-      setLast({ ...(d as unknown as NonNullable<typeof last>), customerName: buyerName, payLabel, tenderedMinor, suki: sukiAfter(sukiCard, Number(d.totalMinor) || total, suki) });
+      setLast({ ...(d as unknown as NonNullable<typeof last>), customerName: buyerName, payLabel, tenderedMinor, suki: sukiAfter(sukiCard, Number(d.totalMinor) || total, suki), statutory: senior });
       setTextInfo(pay === "utang" && customer ? { customerId: customer.id, name: customer.name, phone: customer.phone, balanceAfterMinor: customer.creditBalanceMinor + total } : null);
       setTextPhone(customer?.phone ?? "");
       toast(d.status === "WAITING_OWNER" ? `Waiting for the owner: ${String(d.orderNumber)}` : `Sold: ${String(d.orderNumber)}`);
@@ -695,6 +718,7 @@ export default function BentaPanel() {
             <div>{last.orderNumber}</div>
             {last.offline && <div className="small">Offline — saved on this tablet. Upload it with &quot;Upload now&quot; at the top when you have Wi-Fi.</div>}
             {last.suki && <div className="fw-semibold mt-1"><i className="bi bi-star-fill me-1" aria-hidden="true"></i>Suki card: {last.suki.card}{last.suki.note && <span className="small fw-normal"> · {last.suki.note}</span>}</div>}
+            {last.statutory && <div className="fw-semibold mt-1"><i className="bi bi-journal-check me-1" aria-hidden="true"></i>Write in their booklet: {peso(last.statutory.offMinor)} off</div>}
             {last.smsStatus === "QUEUED" && <div className="small">Sending a text to the customer.</div>}
             {last.smsStatus === "SKIPPED" && <div className="small">No text — the customer has no mobile number.</div>}
           </div>
@@ -967,11 +991,26 @@ export default function BentaPanel() {
       return { why: "No signal, so the code can't be checked now." };
     }
   };
+  /** Puts their discount on the sale, with what this business already gave them this week when that is more than the booklet says. */
+  const giveStatutory = async (p: StatutoryPerson) => {
+    let here = 0;
+    if (!offline) {
+      try {
+        const res = await fetch(`${API_URL}/admin/benta/statutory-used`, { method: "POST", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify({ id: p.id }) });
+        if (res.ok) here = Number(((await res.json()) as { usedMinor?: number }).usedMinor) || 0;
+      } catch { /* no signal: the booklet says it */ }
+    }
+    setStatutory({ ...p, usedMinor: Math.max(p.usedMinor, here) });
+  };
+  const seniorRow = (typing: boolean) => (
+    <StatutoryRow person={statutory} offMinor={seniorMinor} busy={busy} buyerName={buyer?.name} onUse={typing && takesStatutory ? giveStatutory : undefined} onTakeOff={() => setStatutory(null)} />
+  );
+  const promoBeaten = seniorMinor ? "Senior or PWD discount is bigger" : null;
   const codeRow = (typing: boolean) => (
-    <CodeRow used={promoCode} offMinor={codeMinor} whyNot={promoCode && codeWhyNot(promoCode, itemsMinor, sacks, offline)} offline={offline} busy={busy}
+    <CodeRow used={promoCode} offMinor={codeMinor} whyNot={promoCode && (codeWhyNot(promoCode, itemsMinor, sacks, offline) ?? promoBeaten)} offline={offline} busy={busy}
       onCheck={typing && takesCodes ? checkPromoCode : undefined} onTakeOff={() => setPromoCode(null)} />
   );
-  const sukiRow = <SukiRow card={sukiCard} offMinor={suki} itemsMinor={itemsMinor - codeMinor} offline={offline} onUse={setUseSuki} busy={busy} />;
+  const sukiRow = <SukiRow card={sukiCard} offMinor={suki} itemsMinor={itemsMinor - codeMinor} offline={offline} onUse={setUseSuki} busy={busy} beaten={useSuki ? promoBeaten : null} />;
   const cartCard = cart.length > 0 && (
     <div className={`sale-card fit-card${fit || wide ? "" : " position-sticky bottom-0 sticky-above-bar shadow"}${upright ? " fit-bottom" : ""}${orderBig ? " order-big" : ""}`}>
       <div className="card-body">
@@ -1041,6 +1080,7 @@ export default function BentaPanel() {
           })}
         </ul>
         {codeRow(false)}
+        {seniorRow(false)}
         {sukiRow}
         <div className="sale-total mb-2"><span className="label">Total</span><span className="amount">{peso(total)}</span></div>
         {!fit && voice.speak("cart")}
@@ -1374,7 +1414,7 @@ export default function BentaPanel() {
     <OrderCheck wide={wide} allFrom={allFrom} sellingId={locationId} mustPickFrom={pickFrom} storeName={saleStore ? `${saleStore.code ? `${saleStore.code} · ` : ""}${saleStore.name}` : null} who={whoTagged}
       totalMinor={total} itemsText={`${cartCount} ${cartCount === 1 ? "item" : "items"}`} goLabel={`Correct — Pay ${peso(total)}`}
       onBack={() => setStep("pick")} onGo={() => { if (!pay) setPay("cash"); setStep("pay"); }}
-      note={offline ? "No internet: the sale is saved on this tablet and sent later." : null} beforeTotal={<>{codeRow(true)}{sukiRow}</>}
+      note={offline ? "No internet: the sale is saved on this tablet and sent later." : null} beforeTotal={<><div className="sale-extras">{codeRow(true)}{seniorRow(true)}</div>{sukiRow}</>}
       lines={priced.map((l, idx) => {
         const it = byId.get(l.productId);
         const c = computed[idx]!;
@@ -1508,6 +1548,7 @@ export default function BentaPanel() {
                 <div className="text-muted">Customer pays</div>
                 <div className="big-amount">{peso(total)}</div>
                 {codeMinor > 0 && codeRow(false)}
+                {seniorMinor > 0 && seniorRow(false)}
                 {suki > 0 && sukiRow}
               </div>
               <div className="d-flex align-items-center justify-content-between gap-2 mb-1">

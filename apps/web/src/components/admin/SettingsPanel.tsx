@@ -171,7 +171,7 @@ function problems(g: ServerGroup, f: Form): Partial<Record<keyof Form, string>> 
 const GROUPS: { id: Group; icon: string; title: string; server: boolean; scope: Scope; rule?: string }[] = [
   { id: "business", icon: "bi-shop-window", title: "Business name", server: true, scope: "business", rule: "businessName" },
   { id: "managers", icon: "bi-person-gear", title: "Managers and Products", server: true, scope: "business", rule: "managerProducts" },
-  { id: "receipt", icon: "bi-percent", title: "VAT and tax", server: true, scope: "business", rule: "vat" },
+  { id: "receipt", icon: "bi-percent", title: "VAT, seniors and PWD", server: true, scope: "business", rule: "vat" },
   { id: "credit", icon: "bi-journal-text", title: "Credit (utang)", server: true, scope: "business", rule: "credit" },
   { id: "counter", icon: "bi-cash-coin", title: "Quota promo", server: true, scope: "business", rule: "quotaPromo" },
   { id: "shop", icon: "bi-globe", title: "Online shop and agents", server: true, scope: "business", rule: "onlineShop" },
@@ -375,7 +375,7 @@ export default function SettingsPanel({ role = "", onNavigate }: { role?: string
       case "store": return "Each store's Open day and Z-read, drawer, per kilo, receipt details";
       case "counter": return saved.promoOn ? `On · ${saved.promoMin} sacks or more, ${peso(toMinor(saved.promoOff))} less each${data?.hubPricesAt?.length ? ` · not at ${data.hubPricesAt.join(", ")}` : ""}` : "Off";
       case "credit": return toMinor(saved.creditLimit) > 0 ? `New customers ${peso(toMinor(saved.creditLimit))} · ${saved.creditTermDays} days to pay` : `No default limit · ${saved.creditTermDays} days to pay`;
-      case "receipt": return `${saved.vatEnabled ? `VAT ${saved.vatRate}%${saved.pricesIncludeVat ? " included" : " added"}` : "No VAT"}${saved.tin ? " · TIN set" : ""}${saved.seniorPwd ? " · Senior/PWD 20%" : ""}`;
+      case "receipt": return `${saved.vatEnabled ? `VAT ${saved.vatRate}%${saved.pricesIncludeVat ? " included" : " added"}` : "No VAT"}${saved.tin ? " · TIN set" : ""}${saved.seniorPwd ? " · Senior and PWD 5% on" : " · Senior and PWD 5% off"}`;
       case "shop": return saved.paused ? "Closed for now" : `${saved.allowGuest ? "Open to guests" : "Open"} · ${[saved.deliveryEnabled && "delivery", saved.pickupEnabled && "pickup"].filter(Boolean).join(" and ") || "no delivery or pickup"}`;
       case "messenger": return `${saved.messengerConnected ? "Messenger connected" : "Messenger not connected"} · ${saved.loyaltyOn ? `${saved.loyaltyRate} point per ₱1` : "points off"}`;
       case "lock": return lockSummary(savedCopy<FeatureLock>(LOCK_PATH));
@@ -508,6 +508,8 @@ export default function SettingsPanel({ role = "", onNavigate }: { role?: string
       case "receipt":
         return (
           <>
+            <SwitchRow id="st-senior" label="Senior citizen and PWD 5% discount" checked={form.seniorPwd} onChange={(v) => set({ seniorPwd: v })}
+              help="In POS: 5% off, up to ₱125 a week for each person. The law asks this of every store with no BMBE certificate." />
             <SwitchRow id="st-vat" label="Charge VAT" checked={form.vatEnabled} onChange={(v) => set({ vatEnabled: v })}
               help="Off: no VAT anywhere. Totals stay the same either way." />
             {form.vatEnabled && (
@@ -523,8 +525,6 @@ export default function SettingsPanel({ role = "", onNavigate }: { role?: string
                 <SwitchRow id="st-vatlabel" label="Show “VAT included” on order receipts" checked={form.showVat} onChange={(v) => set({ showVat: v })} />
               </>
             )}
-            <SwitchRow id="st-senior" label="Senior citizen / PWD 20% discount" checked={form.seniorPwd} onChange={(v) => set({ seniorPwd: v })}
-              help="Customers can claim it at checkout. Their ID and name are saved on the order." />
             <Field id="st-tin" label="TIN (printed on receipts)">
               <input id="st-tin" className="form-control form-control-lg" inputMode="numeric" value={form.tin} onChange={(e) => set({ tin: e.target.value })} placeholder="123-456-789-000" style={{ maxWidth: 320 }} />
             </Field>

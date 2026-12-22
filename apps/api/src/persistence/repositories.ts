@@ -23,7 +23,7 @@ export interface StoreRecord {
   vatEnabled?: boolean;
   vatRateBp?: number;
   pricesIncludeVat?: boolean;
-  // P3b: statutory senior/PWD discount toggle
+  // senior citizen / PWD 5% discount switch
   seniorPwdDiscountEnabled?: boolean;
   /** P3i: order-number prefix — when set, numbers read PREFIX-YYYY-NNNNNN. */
   orderNumberPrefix?: string | null;
@@ -148,7 +148,7 @@ export interface OrderRecord {
   /** P5a: delivery zone snapshot (name + ETA) when the store prices by zone. */
   deliveryZoneName?: string | null;
   etaMinutes?: number | null;
-  /** P3b: statutory 20% discount capture (senior/pwd + ID + cardholder name). */
+  /** Senior citizen / PWD 5% discount: whose it was (senior/pwd + ID + cardholder name). */
   statutoryType?: string | null;
   statutoryId?: string | null;
   statutoryName?: string | null;

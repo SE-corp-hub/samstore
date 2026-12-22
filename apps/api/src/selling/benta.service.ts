@@ -45,6 +45,8 @@ import { isPhMobile } from "../domain/phone.js";
 import { saleSacks } from "../domain/price-levels.js";
 import { checkListPrices, PRICES_CHANGED } from "./hub-list-price.js";
 import { lowestPriceRefusal } from "./lowest-price.js";
+import { normalizeStatutoryId, STATUTORY_WEEK_MINOR, statutoryName, statutoryOff, type StatutoryType, validateStatutoryClaim } from "../domain/statutory-discount.js";
+import { statutoryUsed } from "../domain/statutory-week.js";
 import { taxColumnsFor } from "../domain/tax-store.js";
 import { cashTimeFor, dayGate } from "../day/day-gate.js";
 import { checkPaperSlip, isLoose, mergeQuantity, offlineSoldAt, planManualItem, priceAt, priceLine, saleKey, SellingError, shortMessage, type ManualItemAsk, type PricedLine } from "../domain/selling.js";
@@ -123,6 +125,8 @@ export interface BentaInput {
   sukiOffMinor?: unknown;
   /** A promo code of SE Corp Hub is used on this sale: { code, offMinor: what the customer was told, phone? }. */
   promoCode?: { code?: unknown; offMinor?: unknown; phone?: unknown } | null;
+  /** The senior citizen or PWD discount on this sale: whose it is, what the booklet says they used this week, and the money off they were told. */
+  statutory?: { type?: unknown; id?: unknown; name?: unknown; usedMinor?: unknown; offMinor?: unknown } | null;
 }
 
 export interface BentaSaleView {
@@ -166,6 +170,16 @@ function promoCodeOf(v: BentaInput["promoCode"]): { code: string; offMinor: numb
   const code = codeOf(v.code);
   if (!code || !Number.isSafeInteger(v.offMinor) || (v.offMinor as number) <= 0) throw new SellingError("Wrong promo code");
   return { code, offMinor: v.offMinor as number, ...(typeof v.phone === "string" && v.phone.trim() ? { phone: v.phone.trim().slice(0, 30) } : {}) };
+}
+/** The senior citizen or PWD discount asked for; null = none. */
+function statutoryOf(v: BentaInput["statutory"]): { type: StatutoryType; id: string; name: string; usedMinor: number; offMinor: number } | null {
+  if (!v) return null;
+  const text = (x: unknown) => (typeof x === "string" ? x : "");
+  const wrong = validateStatutoryClaim({ statutoryType: text(v.type), statutoryId: text(v.id), statutoryName: text(v.name) });
+  if (wrong.length) throw new SellingError(wrong.join(". "));
+  if (!Number.isSafeInteger(v.offMinor) || (v.offMinor as number) <= 0) throw new SellingError("Wrong senior or PWD discount");
+  if (v.usedMinor !== undefined && (!Number.isSafeInteger(v.usedMinor) || (v.usedMinor as number) < 0)) throw new SellingError("Type what the booklet says they used this week");
+  return { type: v.type as StatutoryType, id: normalizeStatutoryId(text(v.id)), name: text(v.name).trim(), usedMinor: (v.usedMinor as number | undefined) ?? 0, offMinor: v.offMinor as number };
 }
 const SPLIT_PARTS: Record<string, string> = { cash: "cash", gcash: "gcash", maya: "maya", bank: "bank_transfer" };
 
@@ -281,7 +295,7 @@ export class BentaService {
         prisma.stockLevel.findMany({ where: { storeId, warehouseId: { not: null } }, select: { productId: true, warehouseId: true, quantityOnHand: true, quantityReserved: true, costMinor: true } }),
         soldLast30Days(storeId),
         costModeOf(prisma, storeId),
-        prisma.storeSettings.findUnique({ where: { storeId }, select: { quotaPromoEnabled: true, quotaPromoMinSacks: true, quotaPromoOffMinor: true, quotaPromoCategoryIds: true } }),
+        prisma.storeSettings.findUnique({ where: { storeId }, select: { quotaPromoEnabled: true, quotaPromoMinSacks: true, quotaPromoOffMinor: true, quotaPromoCategoryIds: true, seniorPwdDiscountEnabled: true } }),
         // Products → Group names (the owner's price-list sections): the group buttons on the product list.
         prisma.category.findMany({ where: { storeId }, select: { id: true, name: true } }),
         // Display racks: the sacks that can fill each kilo rice (besides its own sack).
@@ -352,7 +366,9 @@ export class BentaService {
       return { location: { ...loc, sellPerKilo: found.sellPerKilo }, locations, takeFrom, products: ordered, seesCost: seesCost(actor.role), quotaPromo,
         hubPrices: hubList ? { page: hubList.page, wholesaleFrom: hubList.wholesaleFrom, discountFrom: hubList.discountFrom } : null,
         /** A promo code of SE Corp Hub runs here today: the order check offers a place to type it. */
-        takesCodes: hubTakesCodes(store?.slug ?? "", found.code) };
+        takesCodes: hubTakesCodes(store?.slug ?? "", found.code),
+        /** Senior citizens and PWDs get their 5% here (Settings): the order check offers it. */
+        statutory: promo?.seniorPwdDiscountEnabled === true };
     });
   }
 
@@ -395,6 +411,14 @@ export class BentaService {
     return this.run(async () => {
       const loc = await this.location(storeId, actor, locationId);
       return { card: storeCustomerId ? await sukiCard(prisma, this.askCard, storeId, loc.id, storeCustomerId) : null };
+    });
+  }
+
+  /** What the holder of a senior citizen or PWD ID already got off this week, at every store of this business. */
+  async statutoryUsed(storeId: string, id: string | undefined): Promise<BentaResult<{ usedMinor: number }>> {
+    return this.run(async () => {
+      if (!id?.trim()) throw new SellingError("Type the ID number");
+      return { usedMinor: await statutoryUsed(prisma, storeId, id) };
     });
   }
 
@@ -530,7 +554,25 @@ export class BentaService {
       // A promo code of the hub, taken last in the same way.
       const promo = promoCodeOf(input.promoCode);
       if (promo && (input.paperSlip || fromCount)) throw new SellingError("A promo code is only for a sale at the counter");
-      const off = sukiOff + (promo?.offMinor ?? 0);
+      // Senior citizen or PWD: 5% of the regular prices, up to ₱125 a week, and never on top of a promo. A sale that already
+      // happened keeps what the customer was given; when that is not what the rule says, the history tells the owner.
+      const senior = statutoryOf(input.statutory);
+      if (senior) {
+        if (sukiOff || promo) throw new SellingError("The senior or PWD discount does not go with a promo code or the suki reward");
+        const soldAt = input.paperSlip ? checkPaperSlip(input.paperSlip, new Date()).occurredAt : offlineSoldAt(input.soldAt, new Date()) ?? new Date();
+        const [settings, usedHere] = await Promise.all([
+          prisma.storeSettings.findUnique({ where: { storeId }, select: { seniorPwdDiscountEnabled: true } }),
+          statutoryUsed(prisma, storeId, senior.id, soldAt),
+        ]);
+        const due = !settings?.seniorPwdDiscountEnabled ? 0 : statutoryOff(priced.map((l) => ({
+          totalMinor: l.lineTotalMinor, unitMinor: l.unitPriceMinor, regularUnitMinor: priceAt(l.product.priceMinor, prices.get(l.product.id)), units: l.stockQty, loose: isLoose(l.product),
+        })), Math.max(usedHere, senior.usedMinor));
+        if (senior.offMinor !== due) {
+          if (!happened || senior.offMinor > STATUTORY_WEEK_MINOR) throw new SellingError("The senior or PWD discount changed. Check it again.");
+          passed.push(`senior or PWD discount ${pesoText(senior.offMinor)}, the rule says ${pesoText(due)}`);
+        }
+      }
+      const off = sukiOff + (promo?.offMinor ?? 0) + (senior?.offMinor ?? 0);
       if (off >= subtotal) throw new SellingError(`${pesoText(off)} comes off: the sale must be more than that`);
       const total = subtotal - off;
 
@@ -624,7 +666,7 @@ export class BentaService {
       // Not for the owner's own sale.
       const afterClose = !paper && !fromCount && at.getTime() < now.getTime() && cashAt === now && !ALL_LOCATION_ROLES.includes(actor.role as never);
       const releases: { id: string; docNumber: string }[] = [];
-      const discounts: DiscountPart[] = [];
+      const discounts: DiscountPart[] = senior ? [{ kind: senior.type, name: statutoryName(senior.type), amountMinor: senior.offMinor }] : [];
       const coded: (CodeSale & { key: string; offMinor: number }) | null = promo ? { locationId: loc.id, storeCustomerId: pcust?.id, ...promo, sumMinor: subtotal, sacks: saleSacks(sized), key } : null;
       if (coded) {
         const taken = await takeCode(prisma, this.askCode, storeId, coded);
@@ -648,6 +690,7 @@ export class BentaService {
             data: {
               id: orderId, orderNumber, storeId, status: waitOwner ? "ON_HOLD" : "COMPLETED", source: waitOwner ? "UTANG_PENDING" : "pos", currencyCode: store.currencyCode,
               subtotalMinor: subtotal, deliveryFeeMinor: 0, discountMinor: off, ...(discounts.length ? { discountParts: discounts as object[] } : {}), totalMinor: total, ...taxCols,
+              ...(senior ? { statutoryType: senior.type, statutoryId: senior.id, statutoryName: senior.name } : {}),
               snapshot: { lines: items, source: "benta", paymentMethod: PAY_CODE[method], locationId: loc.id, ...(fromCount ? { fromCount: { countId: fromCount.countId, docNumber: fromCount.countDoc } } : {}), ...(paper ? { paperSlip: { slipNo: paper.slipNo, occurredAt: paper.occurredAt.toISOString() } } : {}) } as Prisma.InputJsonValue,
               paymentMethod: PAY_CODE[method], paymentStatus: method === "utang" ? "PENDING" : "COLLECTED",
               idempotencyKey: key, cartToken: "", customerName, customerPhone: "", deliveryAddressLine1: "",
@@ -728,7 +771,7 @@ export class BentaService {
             }
           }
           await tx.auditLog.create({
-            data: { storeId, actorType: "USER", actorId: actor.userId, action: paper ? "benta.paper_slip" : fromCount ? "benta.count_walk_in" : "benta.sell", entityType: "Order", entityId: orderId, after: { orderNumber, totalMinor: total, ...(sukiOff ? { sukiOffMinor: sukiOff } : {}), ...(promo ? { promoCode: promo.code, promoOffMinor: promo.offMinor } : {}), method, locationId: loc.id, ...(paper ? { slipNo: paper.slipNo, occurredAt: paper.occurredAt.toISOString() } : at !== now ? { soldOfflineAt: at.toISOString() } : {}) } },
+            data: { storeId, actorType: "USER", actorId: actor.userId, action: paper ? "benta.paper_slip" : fromCount ? "benta.count_walk_in" : "benta.sell", entityType: "Order", entityId: orderId, after: { orderNumber, totalMinor: total, ...(sukiOff ? { sukiOffMinor: sukiOff } : {}), ...(promo ? { promoCode: promo.code, promoOffMinor: promo.offMinor } : {}), ...(senior ? { statutory: senior.type, statutoryOffMinor: senior.offMinor } : {}), method, locationId: loc.id, ...(paper ? { slipNo: paper.slipNo, occurredAt: paper.occurredAt.toISOString() } : at !== now ? { soldOfflineAt: at.toISOString() } : {}) } },
           });
           if (afterClose && !waitOwner) {
             await requestApproval(tx, {

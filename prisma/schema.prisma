@@ -301,7 +301,7 @@ model StoreSettings {
   tin                       String? // BIR taxpayer identification number, printed on the slip
   requireOpenShift          Boolean        @default(true) // N1: counter cash sales require an open register shift
   dayOpenClose              Boolean        @default(false) // Open day + Close day (Z-read) on POS: each store opens and closes its own day; no sale without an open day
-  // P3b: statutory 20% discount for Senior Citizens & PWDs (RA 9994 / RA 10754)
+  // senior citizen / PWD 5% discount on basic goods (JAO 24-02; domain/statutory-discount.ts)
   seniorPwdDiscountEnabled  Boolean        @default(false)
   dailySalesTargetMinor     Int            @default(0) // Overview: daily sales target (0 = off)
   hidePricePreOrder         Boolean        @default(false) // Hide per-product prices in Pre Orders screen
@@ -1593,7 +1593,7 @@ model Order {
   deliveryZoneName     String?
   etaMinutes           Int?
   notes                String?
-  // P3b: statutory 20% discount for Senior Citizens / PWDs — type, ID captured, name on card.
+  // senior citizen / PWD 5% discount: whose it was (type, ID, name on the card).
   statutoryType        String? // senior | pwd
   statutoryId          String?
   statutoryName        String?

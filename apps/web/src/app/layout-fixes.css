@@ -504,6 +504,10 @@ main.has-staff-bar .modal { padding-bottom: var(--staff-bar-h, 0px); }
 /* One row of store buttons always (four stores), names may take two lines inside a button. */
 .order-check .check-all-from.by-name .check-from-stores { flex-wrap: nowrap; gap: 0.35rem; }
 .order-check .check-all-from.by-name .check-from-store { min-width: 0; white-space: normal; }
+/* On a phone four stores do not fit in one row: two by two, or the card scrolls sideways. */
+@media (max-width: 599.98px) {
+  .order-check .check-all-from.by-name .check-from-stores { display: grid; grid-template-columns: 1fr 1fr; }
+}
 
 /* ── Products: hide per store, Select many, Delete (2026-11-30) ─────────────────────────────────────
    Store buttons: green outline = shows there, grey filled = hidden there. 3rem tall (44 px+ at every

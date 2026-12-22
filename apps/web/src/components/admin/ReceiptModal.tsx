@@ -5,7 +5,7 @@ import { printSlip, type Slip, type SlipLine } from "../../lib/slip-print";
 import { cachedGet } from "../../lib/offlineCache";
 import { kg, peso } from "../../lib/number-format";
 import { isKiloLine } from "../../lib/order-lines";
-import { discountRows } from "../../lib/order-discounts";
+import { discountRows, statutoryHolder } from "../../lib/order-discounts";
 
 // Printable receipt view (browser print). VAT display-only label per decision #2.
 
@@ -25,6 +25,10 @@ interface ReceiptData {
   discountMinor: number;
   /** What the discount is, by name; an order from before has none and shows one plain "Discount". */
   discountParts?: unknown;
+  /** Whose senior citizen or PWD discount it is. */
+  statutoryType?: string | null;
+  statutoryId?: string | null;
+  statutoryName?: string | null;
   totalMinor: number;
   paymentMethod: string;
   paymentStatus: string;
@@ -76,6 +80,8 @@ function receiptSlip(d: ReceiptData, header: string | null | undefined, footer: 
   const totals: SlipLine[] = [{ label: "Subtotal", value: pesos(d.subtotalMinor) }];
   if (d.deliveryFeeMinor > 0) totals.push({ label: "Delivery", value: pesos(d.deliveryFeeMinor) });
   for (const x of discountRows(d)) totals.push({ label: x.name, value: `-${pesos(x.amountMinor)}` });
+  const holder = statutoryHolder(d);
+  if (holder) totals.push(holder);
   totals.push({ label: "TOTAL", value: pesos(d.totalMinor), strong: true });
   if (showVat && d.vat?.showOnReceipt && d.vat.enabled) {
     totals.push({ label: "VATable Sales", value: pesos(d.vat.vatableMinor) }, { label: `VAT ${(d.vat.rateBp / 100).toFixed(d.vat.rateBp % 100 === 0 ? 0 : 2)}%`, value: pesos(d.vat.vatMinor) });
@@ -149,6 +155,7 @@ export default function ReceiptModal({ orderId, onClose }: { orderId: string; on
                     {discountRows(data).map((x) => (
                       <div key={`${x.kind}${x.name}`} className="d-flex justify-content-between gap-2 text-danger"><span>{x.name}</span><span className="text-nowrap">-{pesos(x.amountMinor)}</span></div>
                     ))}
+                    {statutoryHolder(data) && <div className="d-flex justify-content-between gap-2"><span className="text-nowrap">{statutoryHolder(data)!.label}</span><span className="text-end text-break">{statutoryHolder(data)!.value}</span></div>}
                     <div className="d-flex justify-content-between fw-bold"><span>TOTAL</span><span>{pesos(data.totalMinor)}</span></div>
                     {/* M4: BIR-style VAT breakdown. `showOnReceipt` is display-only — flipping it
                         on the Settings page only hides these lines, it never changes a total. */}

@@ -11,7 +11,7 @@ import { adminHeaders, type AdminOrder, getAdminRole, getHomeLocation, isStoreLo
 import ReceiptModal from "./ReceiptModal";
 import OrderEditor from "./OrderEditor";
 import PromoCheckCard from "./PromoCheckCard";
-import { discountRows } from "../../lib/order-discounts";
+import { discountRows, statutoryHolder } from "../../lib/order-discounts";
 import { isKiloLine, lineText } from "../../lib/order-lines";
 import Steps from "./Steps";
 import { markOwnOrderChange, onOrderChanges, OPEN_ORDER_EVENT, OPEN_ORDER_KEY } from "../../lib/order-pulse";
@@ -817,6 +817,7 @@ export default function OrdersPanel({ onAgentOrders }: { /** Opens Agent orders 
             )}
           </table>
         )}
+        {statutoryHolder(o) && <p className="mb-2 text-break">{statutoryHolder(o)!.label}: {statutoryHolder(o)!.value}</p>}
         {(o.paymentStatus || o.paymentMethod) && (
           <p className="mb-2">Payment: {o.paymentMethod === "credit" ? "Credit" : o.paymentMethod === "cod" ? "Cash on delivery" : o.paymentMethod === "gcash" ? "GCash" : o.paymentMethod}{o.paymentStatus ? ` · ${o.paymentStatus === "COLLECTED" ? "paid" : o.paymentStatus === "PENDING" ? "not paid yet" : o.paymentStatus === "RECEIVED" ? "to check in Payment review" : o.paymentStatus === "REVIEWED" ? "money received" : o.paymentStatus.toLowerCase().replace(/_/g, " ")}` : ""}</p>
         )}
