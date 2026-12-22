@@ -69,7 +69,7 @@ export function FromButtons({ choice, sellingId, label, anyStore = false, byName
  * total with the buttons on the right; upright the list is on top and only the list scrolls.
  */
 export default function OrderCheck({
-  storeName, who, lines, totalMinor, itemsText, goLabel, backLabel = "Back — change", onBack, onGo, busy = false, wide = false, note, money = peso, allFrom, sellingId, storeSlot,
+  storeName, who, lines, totalMinor, itemsText, goLabel, backLabel = "Back — change", onBack, onGo, busy = false, wide = false, note, beforeTotal, money = peso, allFrom, sellingId, storeSlot,
   mustPickFrom = false, anyStore = false,
 }: {
   storeName?: string | null;
@@ -85,6 +85,8 @@ export default function OrderCheck({
   wide?: boolean;
   /** One line under the total, e.g. "Saved on this tablet, sent when the internet is back." */
   note?: string | null;
+  /** A row above the total (POS: the customer's suki card). */
+  beforeTotal?: ReactNode;
   /** How an amount is written (a login that may not see prices passes one that shows "—"). */
   money?: (minor: number) => string;
   /** "All from": one row of stores that moves every line's stock to one store (owner POS). */
@@ -219,9 +221,12 @@ export default function OrderCheck({
     </dl>
   );
   const total = (
-    <div className="sale-total check-total" aria-live="polite">
-      <span className="label">Total · {itemsText}</span><span className="amount">{money(totalMinor)}</span>
-    </div>
+    <>
+      {beforeTotal}
+      <div className="sale-total check-total" aria-live="polite">
+        <span className="label">Total · {itemsText}</span><span className="amount">{money(totalMinor)}</span>
+      </div>
+    </>
   );
   const actions = (
     <div className="check-actions">

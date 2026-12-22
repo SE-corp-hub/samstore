@@ -43,6 +43,8 @@ interface StoreSettings {
   publicLink: { slug: string; token: string; status: string } | null;
   /** The stores whose counter uses SE Corp Hub's price list (names): no quota promo there. */
   hubPricesAt?: string[];
+  /** How many customers have points, and how many ever used some. */
+  pointsInUse?: { have: number; used: number };
   settings: {
     allowGuestOrders: boolean;
     orderingPaused: boolean;
@@ -72,6 +74,7 @@ interface StoreSettings {
     managersFullProducts?: boolean;
     messengerConnected: boolean;
     messengerPageId: string | null;
+    loyaltyOn?: boolean;
     loyaltyPointsPerPeso: number;
     loyaltyWelcomeBonusPoints: number;
     loyaltyExpiryMonths: number;
@@ -89,7 +92,7 @@ interface Form {
   receiptHeader: string; receiptFooter: string;
   allowGuest: boolean; paused: boolean; deliveryEnabled: boolean; pickupEnabled: boolean;
   deliveryFee: string; minOrder: string; orderCutoff: string; maxOpenOrders: string; closedMessage: string; orderPrefix: string;
-  messengerConnected: boolean; messengerPageId: string; loyaltyRate: string; loyaltyWelcome: string; loyaltyExpiry: string; privacyDays: string;
+  messengerConnected: boolean; messengerPageId: string; loyaltyOn: boolean; loyaltyRate: string; loyaltyWelcome: string; loyaltyExpiry: string; privacyDays: string;
 }
 
 const pesos = (minor: number | undefined) => (minor ?? 0) > 0 ? String((minor ?? 0) / 100) : "";
@@ -108,7 +111,7 @@ function formFrom(s: StoreSettings["settings"]): Form {
     deliveryFee: pesos(s.deliveryFeeMinor), minOrder: pesos(s.minOrderAmountMinor), orderCutoff: s.orderCutoff ?? "",
     maxOpenOrders: String(s.maxOpenOrdersPerCustomer ?? 10), closedMessage: s.closedStoreMessage ?? "", orderPrefix: s.orderNumberPrefix ?? "",
     messengerConnected: s.messengerConnected ?? false, messengerPageId: s.messengerPageId ?? "",
-    loyaltyRate: String(s.loyaltyPointsPerPeso ?? 1), loyaltyWelcome: String(s.loyaltyWelcomeBonusPoints ?? 0),
+    loyaltyOn: s.loyaltyOn !== false, loyaltyRate: String(s.loyaltyPointsPerPeso ?? 1), loyaltyWelcome: String(s.loyaltyWelcomeBonusPoints ?? 0),
     loyaltyExpiry: String(s.loyaltyExpiryMonths ?? 0), privacyDays: String(s.privacyRetentionDays ?? 0),
   };
 }
@@ -136,7 +139,7 @@ const PAYLOAD: Record<ServerGroup, (f: Form) => Record<string, unknown>> = {
   }),
   messenger: (f) => ({
     messengerConnected: f.messengerConnected, messengerPageId: f.messengerPageId.trim() || null,
-    loyaltyPointsPerPeso: toInt(f.loyaltyRate, 1), loyaltyWelcomeBonusPoints: toInt(f.loyaltyWelcome, 0),
+    loyaltyOn: f.loyaltyOn, loyaltyPointsPerPeso: toInt(f.loyaltyRate, 1), loyaltyWelcomeBonusPoints: toInt(f.loyaltyWelcome, 0),
     loyaltyExpiryMonths: toInt(f.loyaltyExpiry, 0), privacyRetentionDays: toInt(f.privacyDays, 0),
   }),
 };
@@ -350,7 +353,7 @@ export default function SettingsPanel({ role = "", onNavigate }: { role?: string
       case "credit": return toMinor(saved.creditLimit) > 0 ? `New customers ${peso(toMinor(saved.creditLimit))} · ${saved.creditTermDays} days to pay` : `No default limit · ${saved.creditTermDays} days to pay`;
       case "receipt": return `${saved.vatEnabled ? `VAT ${saved.vatRate}%${saved.pricesIncludeVat ? " included" : " added"}` : "No VAT"}${saved.tin ? " · TIN set" : ""}${saved.seniorPwd ? " · Senior/PWD 20%" : ""}`;
       case "shop": return saved.paused ? "Closed for now" : `${saved.allowGuest ? "Open to guests" : "Open"} · ${[saved.deliveryEnabled && "delivery", saved.pickupEnabled && "pickup"].filter(Boolean).join(" and ") || "no delivery or pickup"}`;
-      case "messenger": return `${saved.messengerConnected ? "Messenger connected" : "Messenger not connected"} · ${saved.loyaltyRate} point per ₱1`;
+      case "messenger": return `${saved.messengerConnected ? "Messenger connected" : "Messenger not connected"} · ${saved.loyaltyOn ? `${saved.loyaltyRate} point per ₱1` : "points off"}`;
       case "lock": return lockSummary(savedCopy<FeatureLock>(LOCK_PATH));
       case "account": return getAuthItem("samstore.admin.email") ?? "Name, email and password";
       case "voice": return "Speak on per store, learning progress, new words, test";
@@ -581,7 +584,9 @@ export default function SettingsPanel({ role = "", onNavigate }: { role?: string
         return (
           <>
             <h3 className="h6 text-uppercase text-muted">Loyalty points</h3>
-            <div className="row g-3">
+            <SwitchRow id="st-lon" label="Customers earn points" checked={form.loyaltyOn} onChange={(v) => set({ loyaltyOn: v })}
+              help={<>Off: the suki card is the only reward. Points customers have can still be used.{data?.pointsInUse && <> <strong>Now: {data.pointsInUse.have} {data.pointsInUse.have === 1 ? "customer has" : "customers have"} points, {data.pointsInUse.used} used some.</strong></>}</>} />
+            {form.loyaltyOn && <div className="row g-3">
               <div className="col-12 col-md-4">
                 <Field id="st-lrate" label="Points per ₱1" problem={p.loyaltyRate}>
                   <WholeInput id="st-lrate" className={`form-control form-control-lg${p.loyaltyRate ? " is-invalid" : ""}`} value={form.loyaltyRate} onChange={(v) => set({ loyaltyRate: v })}
@@ -598,7 +603,7 @@ export default function SettingsPanel({ role = "", onNavigate }: { role?: string
                   <WholeInput id="st-lexpiry" className="form-control form-control-lg" value={form.loyaltyExpiry} onChange={(v) => set({ loyaltyExpiry: v })} />
                 </Field>
               </div>
-            </div>
+            </div>}
 
             <h3 className="h6 text-uppercase text-muted mt-2">Messenger</h3>
             <div className="alert alert-secondary py-2">

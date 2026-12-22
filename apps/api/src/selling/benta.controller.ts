@@ -67,6 +67,13 @@ export class BentaController {
     return unwrap(await this.customerPrices.list(storeId, customerId));
   }
 
+  /** GET /admin/benta/suki-card?customerId=&locationId= — { card } of a customer picked at the counter (null = none to show). */
+  @Get("benta/suki-card")
+  async sukiCard(@Req() req: Req_, @Query("customerId") customerId?: string, @Query("locationId") locationId?: string, @Headers("x-store-id") h?: string) {
+    const { storeId, actor } = await this.ctx(req, h);
+    return unwrap(await this.benta.sukiCard(storeId, actor, str(locationId), str(customerId)));
+  }
+
   /** POST /admin/benta/customer-prices — { customerId, productId, priceMinor } (owner/manager). */
   @Post("benta/customer-prices")
   async customerPriceSet(@Req() req: Req_, @Body() body: Record<string, unknown>, @Headers("x-store-id") h?: string) {
@@ -122,7 +129,7 @@ export class BentaController {
       customerId: str(body?.customerId), customerName: str(body?.customerName),
       newCustomerName: str(body?.newCustomerName), newCustomerPhone: str(body?.newCustomerPhone), newCustomerAddress: str(body?.newCustomerAddress), signatures: signaturesFrom(body?.signatures),
       paperSlip: paper ? { slipNo: paper.slipNo, occurredAt: paper.occurredAt } : undefined,
-      soldAt: body?.soldAt, cashToOwner: body?.cashToOwner === true,
+      soldAt: body?.soldAt, cashToOwner: body?.cashToOwner === true, sukiOffMinor: body?.sukiOffMinor,
     }));
   }
 

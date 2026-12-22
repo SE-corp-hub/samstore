@@ -1,6 +1,6 @@
 {
   "about": "Sample messages of the link between Sam Store and SE Corp Hub. The SAME file is kept in both repositories (Sam Store: docs/hub-link/samples.json, the hub: test/hub-link-samples.json) and read by the tests of both. Change it in both, in the same step, and raise the link number when a field is added to an order.",
-  "link": 6,
+  "link": 7,
   "goods": {
     "store": "sam-store",
     "location": "S3",
@@ -356,6 +356,73 @@
         "sacks": 11,
         "level": "Wholesale",
         "each": [90000, 140000]
+      }
+    ]
+  },
+  "suki": {
+    "about": "The suki card at the counter. Sam Store asks the hub for a customer's card (POST { card: ask }), asks with `use` to take the reward for a sale, and answers `rewardsAsked` in `rewards`.",
+    "card": {
+      "ask": {
+        "store": "sam-store",
+        "location": "S3",
+        "id": "sc-lina"
+      },
+      "answer": {
+        "card": {
+          "have": 7,
+          "every": 10,
+          "offMinor": 5000,
+          "ready": false,
+          "minMinor": 50000,
+          "today": false
+        }
+      }
+    },
+    "none": {
+      "ask": {
+        "store": "sam-store",
+        "location": "S3",
+        "id": "sc-lina"
+      },
+      "answer": {
+        "card": null
+      }
+    },
+    "use": {
+      "ask": {
+        "store": "sam-store",
+        "location": "S3",
+        "id": "sc-lina",
+        "use": "sale:tablet-1"
+      },
+      "answer": {
+        "card": {
+          "have": 10,
+          "every": 10,
+          "offMinor": 5000,
+          "ready": true,
+          "minMinor": 50000,
+          "today": false
+        }
+      }
+    },
+    "refused": {
+      "ask": {
+        "store": "sam-store",
+        "location": "S3",
+        "id": "sc-lina",
+        "use": "sale:tablet-2"
+      },
+      "answer": {
+        "error": "The suki reward was already used, or the card is not full."
+      }
+    },
+    "rewardsAsked": ["sale:tablet-1"],
+    "rewards": [
+      {
+        "key": "sale:tablet-1",
+        "state": "sold",
+        "orderNumber": "SAM-000009"
       }
     ]
   }

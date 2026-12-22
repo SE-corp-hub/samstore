@@ -56,7 +56,7 @@ export class LoyaltyService implements LoyaltyGateway {
     if (existing) return { storeCustomerId: existing.id };
 
     const settings = await prisma.storeSettings.findUnique({ where: { storeId } });
-    const welcome = Math.max(0, settings?.loyaltyWelcomeBonusPoints ?? 0);
+    const welcome = settings?.loyaltyOn === false ? 0 : Math.max(0, settings?.loyaltyWelcomeBonusPoints ?? 0);
 
     return prisma.$transaction(async (tx) => {
       const sc = await tx.storeCustomer.create({
@@ -96,6 +96,7 @@ export class LoyaltyService implements LoyaltyGateway {
 
     // P3h: earn rate is store-configurable.
     const settings = await prisma.storeSettings.findUnique({ where: { storeId: order.storeId } });
+    if (settings?.loyaltyOn === false) return; // the owner stopped points: the ones a customer has stay
     const rate = Math.max(1, settings?.loyaltyPointsPerPeso ?? 1);
     const points = pointsEarnedFor(order.totalMinor, rate);
     if (points <= 0) return;
@@ -235,6 +236,15 @@ export class LoyaltyService implements LoyaltyGateway {
         },
       });
     });
+  }
+
+  /** How many customers have points, and how many ever used some: for the owner's points switch. */
+  async pointsInUse(storeId: string): Promise<{ have: number; used: number }> {
+    const [have, used] = await Promise.all([
+      prisma.storeCustomer.count({ where: { storeId, loyaltyBalancePoints: { gt: 0 } } }),
+      prisma.loyaltyEntry.groupBy({ by: ["storeCustomerId"], where: { storeId, type: "REDEEM" } }),
+    ]);
+    return { have, used: used.length };
   }
 
   /** Customer ledger + balance (public, customer-authed). */

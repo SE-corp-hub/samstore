@@ -1249,7 +1249,7 @@ export class AdminController {
       pickupEnabled?: boolean; orderCutoff?: string | null; maxOpenOrdersPerCustomer?: number;
       seniorPwdDiscountEnabled?: boolean;
       messengerConnected?: boolean; messengerPageId?: string | null;
-      loyaltyPointsPerPeso?: number; loyaltyWelcomeBonusPoints?: number; loyaltyExpiryMonths?: number;
+      loyaltyOn?: boolean; loyaltyPointsPerPeso?: number; loyaltyWelcomeBonusPoints?: number; loyaltyExpiryMonths?: number;
       orderNumberPrefix?: string | null;
       privacyRetentionDays?: number;
       quotaPromoEnabled?: boolean; quotaPromoMinSacks?: number; quotaPromoOffMinor?: number; quotaPromoCategoryIds?: string[];
