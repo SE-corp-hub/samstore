@@ -31,10 +31,10 @@ export async function cacheSet(key: string, value: unknown, ttlMs: number = DEFA
   const prefix = key.split(":")[0];
   const registryKey = `__reg:${prefix}`;
   const members = (await r.get<string[]>(registryKey)) ?? [];
-  if (!members.includes(key)) {
-    members.push(key);
-    await r.set(registryKey, members, ttlMs * 4);
-  }
+  if (!members.includes(key)) members.push(key);
+  // Written again each time, so the list outlives its keys. It used to end four lives after a key was FIRST cached, and
+  // a copy made just before that could not be busted: a changed setting showed the old one for up to a minute.
+  await r.set(registryKey, members, ttlMs * 4);
 }
 
 /**

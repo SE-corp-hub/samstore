@@ -1,7 +1,7 @@
-// P3b: statutory 20% discount (Senior Citizen / PWD) + DPA consent gate
+// Senior citizen / PWD 5% discount + DPA consent gate
 // through the real checkout path (real DB + Prisma repos).
 // Covers: consent required, senior discount maths, invalid claims rejected,
-// store toggle off → conflict, stacking after vouchers (capped), ConsentRecord.
+// store toggle off → conflict, the bigger of voucher and 5%, ConsentRecord.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { prisma } from "../persistence/prisma-repositories.js";
@@ -160,7 +160,7 @@ test("an order cannot be placed without the DPA privacy consent", async () => {
   if (!r.ok) assert.match(msgOf(r.error), /privacy consent/i);
 });
 
-test("senior discount: 20% of the subtotal (delivery excluded) is applied and captured", async () => {
+test("senior discount: 5% of the subtotal (delivery excluded) is applied and captured", async () => {
   const fx = await makeFixture({ seniorPwdEnabled: true });
   const svc = makeCheckoutService();
   const r = await svc.checkout(request(fx.cart.token, {
@@ -171,10 +171,10 @@ test("senior discount: 20% of the subtotal (delivery excluded) is applied and ca
   }));
   assert.equal(r.ok, true);
   if (!r.ok) return;
-  // subtotal 10000 → 20% = 2000 off; + delivery 5000 → total 13000
-  assert.equal(r.value.totalMinor, 13000);
+  // subtotal 10000 → 5% = 500 off; + delivery 5000 → total 14500
+  assert.equal(r.value.totalMinor, 14500);
   const order = await prisma.order.findUnique({ where: { id: r.value.orderId } });
-  assert.equal(order?.discountMinor, 2000);
+  assert.equal(order?.discountMinor, 500);
   assert.equal(order?.statutoryType, "senior");
   assert.equal(order?.statutoryId, "SC-123-456", "ID normalized to upper case");
   assert.equal(order?.statutoryName, "Maria Santos");
@@ -222,21 +222,17 @@ test("a store that disabled the statutory discount rejects the claim", async () 
   if (!r.ok) assert.match(msgOf(r.error), /does not accept statutory discounts/i);
 });
 
-test("statutory stacks after a voucher but never exceeds the remaining subtotal", async () => {
-  const fx = await makeFixture({ seniorPwdEnabled: true, voucherDiscountMinor: 9000 });
+test("a voucher and the 5% never add up: the bigger one counts", async () => {
+  const claim = { statutoryType: "senior" as const, statutoryId: "SC-123-456", statutoryName: "Maria Santos" };
   const svc = makeCheckoutService();
-  const r = await svc.checkout(request(fx.cart.token, {
-    voucherCode: fx.voucher?.code,
-    statutoryType: "senior",
-    statutoryId: "SC-123-456",
-    statutoryName: "Maria Santos",
-  }));
-  assert.equal(r.ok, true);
-  if (!r.ok) return;
-  // subtotal 10000 → voucher 9000 + statutory capped at remaining 1000 → total 15000 − 10000 = 5000
-  assert.equal(r.value.totalMinor, 5000);
-  const order = await prisma.order.findUnique({ where: { id: r.value.orderId } });
-  assert.equal(order?.discountMinor, 10000);
+  // ₱100 of items: a ₱90 voucher beats ₱5.
+  const big = await makeFixture({ seniorPwdEnabled: true, voucherDiscountMinor: 9000 });
+  const a = await svc.checkout(request(big.cart.token, { voucherCode: big.voucher?.code, ...claim }));
+  assert.equal(a.ok && a.value.totalMinor, 6000);
+  // A ₱2 voucher does not: ₱3 more comes off, ₱5 in all.
+  const small = await makeFixture({ seniorPwdEnabled: true, voucherDiscountMinor: 200 });
+  const b = await svc.checkout(request(small.cart.token, { voucherCode: small.voucher?.code, ...claim }));
+  assert.equal(b.ok && b.value.totalMinor, 14500);
 });
 
 test("a customer-account checkout records an auditable DPA ConsentRecord", async () => {

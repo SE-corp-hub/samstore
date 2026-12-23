@@ -39,7 +39,7 @@ export interface StoreSettingsInput {
   quotaPromoMinSacks?: number;
   quotaPromoOffMinor?: number;
   quotaPromoCategoryIds?: string[];
-  seniorPwdDiscountEnabled?: boolean; // P3b: statutory 20% senior/PWD discount
+  seniorPwdDiscountEnabled?: boolean; // senior citizen / PWD 5% discount (domain/statutory-discount.ts)
   managersFullProducts?: boolean; // 2026-11-23: managers change everything on Products, like the owner
   // P3g: Website→Messenger bridge — recorded connection state (sends stay suppressed).
   messengerConnected?: boolean;

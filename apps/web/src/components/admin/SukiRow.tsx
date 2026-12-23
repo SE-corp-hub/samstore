@@ -5,7 +5,7 @@
 import { peso } from "../../lib/number-format";
 import { type SukiCard, sukiWhyNot } from "../../lib/suki-card";
 
-export default function SukiRow({ card, offMinor, itemsMinor, offline, onUse, busy = false }: {
+export default function SukiRow({ card, offMinor, itemsMinor, offline, onUse, busy = false, beaten = null }: {
   card: SukiCard | null;
   /** What it takes off this sale now; 0 = not used. */
   offMinor: number;
@@ -13,6 +13,8 @@ export default function SukiRow({ card, offMinor, itemsMinor, offline, onUse, bu
   offline: boolean;
   onUse: (use: boolean) => void;
   busy?: boolean;
+  /** Someone chose to use it, but another discount on this sale is bigger: the card stays full. */
+  beaten?: string | null;
 }) {
   if (!card) return null;
   const off = peso(card.offMinor).replace(/\.00$/, "");
@@ -27,7 +29,7 @@ export default function SukiRow({ card, offMinor, itemsMinor, offline, onUse, bu
     );
   }
   if (!card.ready) return <div className="suki-row">{star}Suki card <strong className="ms-1">{card.have} of {card.every}</strong></div>;
-  const why = sukiWhyNot(card, itemsMinor, offline);
+  const why = sukiWhyNot(card, itemsMinor, offline) ?? beaten;
   return (
     <div className="suki-row full" role="status">
       <span><span className="fw-semibold">{star}Suki card full: <span className="text-nowrap">{off} off</span></span>{why && <span className="small text-muted d-block">{why}</span>}</span>

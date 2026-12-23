@@ -4,6 +4,11 @@
 
 export interface DiscountPart { kind: string; name: string; amountMinor: number }
 
+/** Whose senior citizen or PWD discount an order has: "Senior ID", "OSCA-0412 Maria Santos"; null = nobody's. */
+export function statutoryHolder(o: { statutoryType?: string | null; statutoryId?: string | null; statutoryName?: string | null }): { label: string; value: string } | null {
+  return o.statutoryType ? { label: o.statutoryType === "senior" ? "Senior ID" : "PWD ID", value: [o.statutoryId, o.statutoryName].filter(Boolean).join(" ") } : null;
+}
+
 /** The rows to show, always adding up to the order's own discount. */
 export function discountRows(o: { discountMinor?: number | null; discountParts?: unknown }): DiscountPart[] {
   const total = Math.max(0, o.discountMinor ?? 0);

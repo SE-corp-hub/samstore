@@ -308,6 +308,9 @@ html[data-text-size] .btn:focus-visible { box-shadow: none; }
 .suki-row i { color: #a86f00; }
 .suki-row .btn { flex: 0 0 auto; min-height: 44px; padding-left: 0.75rem; padding-right: 0.75rem; white-space: nowrap; }
 .suki-row .suki-off { flex: 0 0 auto; margin-left: auto; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* The buttons for a promo code and for a senior or PWD, side by side; an open one takes the whole row. */
+.sale-extras { display: flex; flex-wrap: wrap; column-gap: 0.5rem; }
+.sale-extras > .full, .sale-extras > .code-form { flex: 1 0 100%; }
 /* Typing a promo code, above the total. */
 .suki-row.full { margin-top: 0.35rem; }
 .code-form { padding: 0.5rem 0.6rem; margin: 0.5rem 0 0.25rem; border-radius: 0.5rem; border: 1px solid #c9bfae; text-align: left; }

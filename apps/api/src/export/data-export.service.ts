@@ -50,7 +50,7 @@ export class DataExportService {
         orderBy: { createdAt: "asc" },
         select: {
           id: true, orderNumber: true, status: true, source: true, deliveryType: true, sellingLocationId: true, occurredAt: true, createdAt: true,
-          subtotalMinor: true, discountMinor: true, discountParts: true, deliveryFeeMinor: true, totalMinor: true, paymentMethod: true, paymentStatus: true,
+          subtotalMinor: true, discountMinor: true, discountParts: true, statutoryType: true, statutoryId: true, statutoryName: true, deliveryFeeMinor: true, totalMinor: true, paymentMethod: true, paymentStatus: true,
           customerName: true, customerPhone: true, storeCustomerId: true, agentUserId: true, paperSlipNo: true, encodedLater: true,
           items: { select: { productId: true, productName: true, sku: true, soldBy: true, quantity: true, grams: true, unitPriceMinor: true, lineTotalMinor: true, unitCostMinor: true, priceOverridden: true, priceOverrideReason: true, catalogUnitPriceMinor: true, sourceLocationId: true, giftNote: true } },
         },
@@ -101,11 +101,12 @@ export class DataExportService {
 
     tables.push({
       name: "Sales",
-      columns: cols([["Date", "datetime"], ["Day", "date"], ["Order no", "text"], ["Status", "text"], ["Is sale", "text"], ["Source", "text"], ["Delivery or pickup", "text"], ["Location", "text"], ["Customer", "text"], ["Phone", "text"], ["Items", "number"], ["Subtotal", "money"], ["Discount", "money"], ["Delivery fee", "money"], ["Total", "money"], ["Payment", "text"], ["Payment status", "text"], ["By agent", "text"], ["Paper slip no", "text"], ["Entered later", "text"], ["What the discount is", "text"]]),
+      columns: cols([["Date", "datetime"], ["Day", "date"], ["Order no", "text"], ["Status", "text"], ["Is sale", "text"], ["Source", "text"], ["Delivery or pickup", "text"], ["Location", "text"], ["Customer", "text"], ["Phone", "text"], ["Items", "number"], ["Subtotal", "money"], ["Discount", "money"], ["Delivery fee", "money"], ["Total", "money"], ["Payment", "text"], ["Payment status", "text"], ["By agent", "text"], ["Paper slip no", "text"], ["Entered later", "text"], ["What the discount is", "text"], ["Senior or PWD", "text"]]),
       rows: orders.map((o): Cell[] => {
         const when = o.occurredAt ?? o.createdAt;
         return [when, when, o.orderNumber, o.status, o.status === "COMPLETED" ? "yes" : "no", o.source, o.deliveryType, locName(o.sellingLocationId), o.customerName || null, o.customerPhone || null, o.items.length, pesos(o.subtotalMinor), pesos(o.discountMinor), pesos(o.deliveryFeeMinor), pesos(o.totalMinor), o.paymentMethod, o.paymentStatus, o.agentUserId ? "yes" : "no", o.paperSlipNo, o.encodedLater ? "yes" : "no",
-          discountPartsOf(o).map((d) => `${d.name} ${pesos(d.amountMinor)}`).join("; ") || null];
+          discountPartsOf(o).map((d) => `${d.name} ${pesos(d.amountMinor)}`).join("; ") || null,
+          o.statutoryType ? [o.statutoryType === "senior" ? "Senior" : "PWD", o.statutoryId, o.statutoryName].filter(Boolean).join(" · ") : null];
       }),
     });
 

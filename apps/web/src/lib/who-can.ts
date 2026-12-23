@@ -30,7 +30,7 @@ export interface Rule {
 export const RULES: Rule[] = [
   // ── Whole business ──
   { id: "businessName", what: "Business name", where: "Settings → Business name", scope: "business", rights: { owner: "yes", manager: "look", head: "no", staff: "no" } },
-  { id: "vat", what: "VAT and tax", where: "Settings → VAT and tax", scope: "business", rights: { owner: "yes", manager: "look", head: "no", staff: "no" } },
+  { id: "vat", what: "VAT, and the senior and PWD discount", where: "Settings → VAT, seniors and PWD", scope: "business", rights: { owner: "yes", manager: "look", head: "no", staff: "no" } },
   { id: "credit", what: "Credit (utang) rules for new customers", where: "Settings → Credit", scope: "business", rights: { owner: "yes", manager: "look", head: "no", staff: "no" } },
   { id: "quotaPromo", what: "Quota promo", where: "Settings → Quota promo", scope: "business", rights: { owner: "yes", manager: "look", head: "no", staff: "no" } },
   { id: "onlineShop", what: "Online shop, agent sign-in, Messenger and points", where: "Settings → Online shop and agents, Messenger", scope: "business", rights: { owner: "yes", manager: "look", head: "no", staff: "no" } },

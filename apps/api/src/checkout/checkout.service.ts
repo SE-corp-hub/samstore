@@ -14,7 +14,8 @@ import { taxColumnsFor } from "../domain/tax-store.js";
 import { normalizeIdempotencyKey, InvalidIdempotencyKeyError } from "../domain/idempotency.js";
 import { formatOrderNumber } from "../domain/order-number.js";
 import { InsufficientStockError } from "../domain/movements.js";
-import { statutoryDiscountMinor, validateStatutoryClaim, normalizeStatutoryId } from "../domain/statutory-discount.js";
+import { statutoryName, statutoryOff, validateStatutoryClaim, normalizeStatutoryId } from "../domain/statutory-discount.js";
+import { statutoryUsed } from "../domain/statutory-week.js";
 import { signClaimToken } from "../domain/claim-token.js";
 import { fitDiscountParts, type DiscountPart } from "../domain/order-discounts.js";
 import type {
@@ -389,8 +390,8 @@ export class CheckoutService {
       parts.push({ kind: "points", name: "Loyalty points", amountMinor: redeemResult.discountMinor });
     }
 
-    // 6c-2. P3b statutory 20% discount (Senior Citizen / PWD): applies to the SUBTOTAL
-    // (delivery fee excluded), stacked after voucher/loyalty, capped so the total stays ≥ 0.
+    // 6c-2. Senior citizen / PWD discount: 5% of the SUBTOTAL (delivery fee excluded), at most ₱125 a week, and never
+    // on top of a voucher: the bigger one counts (domain/statutory-discount.ts). Points are the customer's own.
     let statutory: { type: "senior" | "pwd"; id: string; name: string } | null = null;
     if (request.statutoryType) {
       if (!store.seniorPwdDiscountEnabled) {
@@ -407,11 +408,12 @@ export class CheckoutService {
       if (statutoryErrors.length > 0) {
         return { ok: false, error: { type: "validation", errors: statutoryErrors } };
       }
-      const claim = statutoryDiscountMinor(totals.subtotalMinor);
-      const cap = Math.max(0, totals.subtotalMinor - discountMinor);
-      const applied = Math.min(claim, cap);
+      const voucherMinor = parts.filter((p) => p.kind === "voucher").reduce((sum, p) => sum + p.amountMinor, 0);
+      const all = { totalMinor: totals.subtotalMinor, unitMinor: 0, regularUnitMinor: 0, units: 1, loose: false }; // this shop sells at the regular price
+      const claim = statutoryOff([all], await statutoryUsed(prisma, store.id, request.statutoryId!), voucherMinor);
+      const applied = Math.min(claim, Math.max(0, totals.subtotalMinor - discountMinor));
       discountMinor += applied;
-      parts.push({ kind: request.statutoryType, name: request.statutoryType === "senior" ? "Senior Citizen discount" : "PWD discount", amountMinor: applied });
+      if (applied > 0) parts.push({ kind: request.statutoryType, name: statutoryName(request.statutoryType), amountMinor: applied });
       statutory = {
         type: request.statutoryType,
         id: normalizeStatutoryId(request.statutoryId!),

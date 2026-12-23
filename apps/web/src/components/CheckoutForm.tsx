@@ -76,7 +76,7 @@ export default function CheckoutForm({ cartToken, store, subtotalMinor, delivery
   const [paymentMethod, setPaymentMethod] = useState<"cod" | "credit">("cod");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // P3b: statutory 20% discount (Senior Citizen / PWD) + DPA consent
+  // Senior citizen / PWD 5% discount (lib/statutory-discount.ts) + DPA consent
   const [statutory, setStatutory] = useState<{ type: "" | "senior" | "pwd"; id: string; name: string }>({ type: "", id: "", name: "" });
   const [consentGranted, setConsentGranted] = useState(false);
 
@@ -405,9 +405,9 @@ export default function CheckoutForm({ cartToken, store, subtotalMinor, delivery
             <input id="checkout-notes" className="form-control" value={form.notes} onChange={set("notes")} />
           </div>
 
-          {/* P3b: statutory 20% discount (Senior Citizen / PWD) */}
+          {/* Senior citizen / PWD 5% discount */}
           <div className="border rounded p-2 mb-3">
-            <div className="small fw-semibold mb-1">Statutory discount (20%)</div>
+            <div className="small fw-semibold mb-1">Senior or PWD discount (5%)</div>
             <div className="d-flex gap-2 mb-1">
               <button type="button" className={`btn btn-sm ${statutory.type === "senior" ? "btn-primary" : "btn-outline-primary"}`} onClick={() => setStatutory({ type: statutory.type === "senior" ? "" : "senior", id: "", name: "" })}>Senior Citizen</button>
               <button type="button" className={`btn btn-sm ${statutory.type === "pwd" ? "btn-primary" : "btn-outline-primary"}`} onClick={() => setStatutory({ type: statutory.type === "pwd" ? "" : "pwd", id: "", name: "" })}>PWD</button>
@@ -420,7 +420,7 @@ export default function CheckoutForm({ cartToken, store, subtotalMinor, delivery
                 <div className="col-7">
                   <input className="form-control form-control-sm" placeholder="Name on card" value={statutory.name} onChange={(e) => setStatutory({ ...statutory, name: e.target.value })} />
                 </div>
-                <small className="text-muted mt-1">20% off your subtotal — we&apos;ll verify your ID at {delivery ? "delivery" : "pickup"}.</small>
+                <small className="text-muted mt-1">5% off, up to ₱125 a week. Show your ID and booklet at {delivery ? "delivery" : "pickup"}.</small>
               </div>
             )}
           </div>
@@ -486,7 +486,7 @@ export default function CheckoutForm({ cartToken, store, subtotalMinor, delivery
               <div className="d-flex justify-content-between"><span className="text-muted">{delivery ? "Delivery" : "Pickup"}</span>
                 <span>{delivery ? toPesos(fee) : "Free — self pickup"}</span></div>
               {form.voucherCode.trim() && <div className="d-flex justify-content-between text-success"><span>Voucher {form.voucherCode.toUpperCase()}</span><span>applies at checkout</span></div>}
-              {statutory.type && <div className="d-flex justify-content-between text-success"><span>Statutory discount ({statutory.type === "senior" ? "Senior" : "PWD"})</span><span>20% applies at checkout</span></div>}
+              {statutory.type && <div className="d-flex justify-content-between text-success"><span>{statutory.type === "senior" ? "Senior" : "PWD"} discount</span><span>5% applies at checkout</span></div>}
               <hr className="my-2" />
               <div className="d-flex justify-content-between fw-bold"><span>Total</span><span>{toPesos(total)}</span></div>
               <div className="text-muted mt-1"><i className="bi bi-cash me-1"></i>{paymentMethod === "cod" ? "Cash on delivery" : "Pay on credit"}</div>

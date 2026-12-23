@@ -302,6 +302,10 @@ export class PaymentsService {
       discountMinor: order.discountMinor,
       // Each discount by name; an old order has one plain "Discount".
       discountParts: discountPartsOf(order),
+      // Whose senior citizen or PWD discount it was.
+      statutoryType: order.statutoryType,
+      statutoryId: order.statutoryId,
+      statutoryName: order.statutoryName,
       totalMinor: order.totalMinor,
       paymentMethod: order.paymentMethod,
       paymentStatus: order.paymentStatus,

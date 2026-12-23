@@ -3,6 +3,7 @@
 
 import type { Slip, SlipLine } from "./slip-print";
 import { peso, kg } from "./number-format";
+import { statutoryHolder } from "./order-discounts";
 
 /** One sale line on the receipt: "2 x ₱1,250.00" for sacks and pieces, "1.785 kg x ₱52.00/kg" for loose rice. */
 export function receiptDetail(x: { soldBy: string | null; quantity: number; grams: number | null; unitPriceMinor?: number | null }): string {
@@ -22,16 +23,19 @@ export function saleReceipt(l: {
   discounts?: { name: string; amountMinor: number }[];
   /** The customer's suki card after this sale: "8 of 10". */
   sukiCard?: string | null;
+  /** Whose senior citizen or PWD discount it was. */
+  statutory?: { type: string; id: string; name: string } | null;
 }, storeName: string, locationId?: string | null, at: Date = new Date()): Slip {
   const totals: SlipLine[] = [...(l.discounts ?? []).map((d) => ({ label: d.name, value: `−${peso(d.amountMinor)}` })), { label: "TOTAL", value: peso(l.totalMinor), strong: true }];
   if (l.payLabel) totals.push({ label: "Paid by", value: l.payLabel });
   if (l.tenderedMinor && l.tenderedMinor > 0) totals.push({ label: "Cash given", value: peso(l.tenderedMinor) });
   if (l.changeMinor > 0) totals.push({ label: "Change", value: peso(l.changeMinor) });
   if (l.sukiCard) totals.push({ label: "Suki card", value: l.sukiCard });
+  const holder = l.statutory ? statutoryHolder({ statutoryType: l.statutory.type, statutoryId: l.statutory.id, statutoryName: l.statutory.name }) : null;
   return {
     storeName, locationId, title: "SALES RECEIPT", reference: l.orderNumber,
     when: at.toLocaleString("en-PH", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }),
-    lines: [{ label: "Customer", value: l.customerName || "Walk-in" }],
+    lines: [{ label: "Customer", value: l.customerName || "Walk-in" }, ...(holder ? [holder] : [])],
     rows: l.lines.map((x) => ({ name: x.name, qty: "", detail: receiptDetail(x), amount: peso(x.lineTotalMinor) })),
     totals,
     footer: l.status === "WAITING_OWNER" ? "Waiting for owner approval" : l.offline ? "Saved offline · Salamat po!" : "Salamat po!",

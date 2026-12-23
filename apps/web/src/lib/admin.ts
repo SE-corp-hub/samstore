@@ -105,6 +105,10 @@ export interface AdminOrder {
   discountMinor?: number;
   /** What the discount is, by name (lib/order-discounts.ts). */
   discountParts?: DiscountPart[];
+  /** Whose senior citizen or PWD discount it is. */
+  statutoryType?: string | null;
+  statutoryId?: string | null;
+  statutoryName?: string | null;
   /** A changed Facebook order whose prices or discounts should now be different; null when there is nothing to decide. */
   promoCheck?: PromoCheck | null;
   /** The list's own mark for the same thing. */
