@@ -11,7 +11,9 @@ import { differenceText, pesoText as peso } from "../../lib/count-view";
 import { kg } from "../../lib/number-format";
 import { photoToJpeg } from "../../lib/photo";
 import { toast } from "../../lib/toast";
+import { usePosKeys } from "../../lib/pos-keys";
 import SignaturePad from "./SignaturePad";
+import { useVoiceForm } from "./VoiceForm";
 
 type ApiBody = { message?: string; errors?: string[] } & Record<string, unknown>;
 const errText = (d: ApiBody | null, f: string) => d?.errors?.join(", ") ?? d?.message ?? f;
@@ -34,8 +36,11 @@ interface Check {
   openedSacks: OpenedSack[]; openedAutomatic: boolean;
 }
 
-export default function CountCheck({ countId, docNumber, onBack, onSubmitted, closing = false, steps }: {
-  countId: string; docNumber: string; onBack: () => void; onSubmitted: (data: ApiBody) => void;
+export default function CountCheck({ countId, docNumber, locationId, placeName, onBack, onSubmitted, closing = false, steps }: {
+  countId: string; docNumber: string;
+  /** The store being counted (for Speak). */
+  locationId: string; placeName: string;
+  onBack: () => void; onSubmitted: (data: ApiBody) => void;
   /** "Close the store": the one-tap "all short = sold to walk-ins" comes first. */
   closing?: boolean;
   /** The step bar of "Close the store", shown above the heading. */
@@ -60,24 +65,26 @@ export default function CountCheck({ countId, docNumber, onBack, onSubmitted, cl
   }, [countId]);
   useEffect(() => { void load(); }, [load]);
 
-  const setReason = async (l: DiffLine, reason: string) => {
+  const setReasons = async (list: { productId: string; reason: string; note?: string }[]): Promise<boolean> => {
     setError(null);
-    setCheck((c) => c && { ...c, lines: c.lines.map((x) => (x.productId === l.productId ? { ...x, reason } : x)) });
-    const r = await call("POST", `/admin/counts/${countId}/reasons`, { lines: [{ productId: l.productId, reason, note: notes[l.productId] || undefined }] });
-    if (!r.ok) { setError(errText(r.data, "Could not save the reason")); await load(); }
+    const by = new Map(list.map((x) => [x.productId, x] as const));
+    setCheck((c) => c && { ...c, lines: c.lines.map((x) => (by.has(x.productId) ? { ...x, reason: by.get(x.productId)!.reason, note: by.get(x.productId)!.note ?? x.note } : x)) });
+    const r = await call("POST", `/admin/counts/${countId}/reasons`, { lines: list.map((x) => ({ productId: x.productId, reason: x.reason, note: x.note ?? (notes[x.productId] || undefined) })) });
+    if (!r.ok) { setError(errText(r.data, list.length === 1 ? "Could not save the reason" : "Could not save the reasons")); await load(); }
+    return r.ok;
   };
+  const setReason = async (l: DiffLine, reason: string) => { await setReasons([{ productId: l.productId, reason }]); };
   /** One tap: every short item without a reason yet is "Sold but not rung up" (one call for all). */
-  const allShortSold = async () => {
+  const allShort = async (code: string) => {
     if (!check) return;
-    const todo = check.lines.filter((l) => l.varianceQty < 0 && !l.reason && l.reasons.some((r) => r.code === SOLD));
+    const todo = check.lines.filter((l) => l.varianceQty < 0 && !l.reason && l.reasons.some((r) => r.code === code));
     if (!todo.length) return;
-    setBusy(true); setError(null);
-    setCheck((c) => c && { ...c, lines: c.lines.map((x) => (todo.some((t) => t.productId === x.productId) ? { ...x, reason: SOLD } : x)) });
-    const r = await call("POST", `/admin/counts/${countId}/reasons`, { lines: todo.map((l) => ({ productId: l.productId, reason: SOLD, note: notes[l.productId] || undefined })) });
+    setBusy(true);
+    const ok = await setReasons(todo.map((l) => ({ productId: l.productId, reason: code })));
     setBusy(false);
-    if (!r.ok) { setError(errText(r.data, "Could not save the reasons")); await load(); return; }
-    toast(`${todo.length} item${todo.length === 1 ? "" : "s"}: Sold but not rung up`);
+    if (ok) toast(`${todo.length} item${todo.length === 1 ? "" : "s"}: ${todo[0]!.reasons.find((r) => r.code === code)?.label ?? code}`);
   };
+  const allShortSold = () => allShort(SOLD);
   const saveNote = async (l: DiffLine) => {
     if (!l.reason || (notes[l.productId] ?? "") === (l.note ?? "")) return;
     const r = await call("POST", `/admin/counts/${countId}/reasons`, { lines: [{ productId: l.productId, reason: l.reason, note: notes[l.productId] || undefined }] });
@@ -110,6 +117,36 @@ export default function CountCheck({ countId, docNumber, onBack, onSubmitted, cl
     onSubmitted(r.data ?? {});
   };
 
+  // Voice (2026-12-25): "Alsa natapon, Planters pinamigay", "lahat ng kulang nabenta". Reasons are saved, so the card
+  // always shows first. A new number only opens "Count again" filled in. The signature and Submit stay taps.
+  const posKeys = usePosKeys();
+  const voice = useVoiceForm<null>({
+    kind: "countcheck", locationId, placeName, keys: posKeys.on, hidden: !check?.lines.length || busy,
+    getCtx: () => {
+      const lines = check?.lines ?? [];
+      return {
+        kind: "countcheck", here: locationId, locations: [], only: lines.map((l) => l.productId),
+        now: Object.fromEntries(lines.map((l) => [l.productId, l.loose ? l.countedQty / 1000 : l.countedQty])),
+        differs: Object.fromEntries(lines.map((l) => [l.productId, { short: l.varianceQty < 0, reason: l.reason, whys: l.reasons }])),
+        items: lines.map((l) => ({ id: l.productId, name: l.name, loose: l.loose, priceMinor: 0, costMinor: null, stock: {}, tracked: false })),
+      };
+    },
+    lines: () => (check?.lines ?? []).map((l) => ({ key: l.productId, productId: l.productId, qty: l.loose ? l.countedQty / 1000 : l.countedQty })),
+    apply: async (plan) => {
+      if (plan.reasons.length) {
+        const ok = await setReasons(plan.reasons.map((r) => ({ productId: r.productId, reason: r.why, ...(r.note ? { note: r.note } : {}) })));
+        if (ok) { setNotes((cur) => ({ ...cur, ...Object.fromEntries(plan.reasons.filter((r) => r.note).map((r) => [r.productId, r.note!])) })); toast(plan.reasons.length === 1 ? "Reason saved" : `${plan.reasons.length} reasons saved`); }
+      }
+      if (plan.allShort) await allShort(plan.allShort);
+      const redo = plan.fills.find((f) => f.qty !== null);
+      if (redo) {
+        setAgain({ productId: redo.productId, value: String(redo.qty) });
+        return `${check?.lines.find((l) => l.productId === redo.productId)?.name ?? "Rice"}: tap Save on its line to count it again.`;
+      }
+      return null;
+    },
+  });
+
   if (!check) return <div style={{ maxWidth: 720 }}>{error ? <div className="alert alert-danger">{error}</div> : <p className="text-muted">Checking the count…</p>}<button type="button" className="btn btn-outline-secondary" onClick={onBack}>← Back to counting</button></div>;
   const noReason = check.lines.filter((l) => !l.reason).length;
   const needPhoto = check.lines.some((l) => Math.abs(l.varianceValueMinor ?? 0) >= check.lookLimitMinor && check.lookLimitMinor > 0);
@@ -119,7 +156,12 @@ export default function CountCheck({ countId, docNumber, onBack, onSubmitted, cl
     <div style={{ maxWidth: 720 }}>
       <button type="button" className="btn btn-link px-0 mb-2" onClick={onBack}>← Back to counting</button>
       {steps}
-      <h2 className="h5">{docNumber} · Check the count</h2>
+      <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
+        <h2 className="h5 mb-0 me-auto">{docNumber} · Check the count</h2>
+        {voice.speak("inline", "Speak the reasons")}
+      </div>
+      {voice.overlays}
+      {voice.floating}
       <p className="mb-2">
         {check.counted} item{check.counted === 1 ? "" : "s"} counted · <strong className="text-success">{check.correct} correct</strong> · <strong className={check.lines.length ? "text-danger" : ""}>{check.lines.length} differ{check.lines.length === 1 ? "s" : ""}</strong>
         {check.notCounted > 0 && <> · {check.notCounted} not counted (they stay as they are)</>}

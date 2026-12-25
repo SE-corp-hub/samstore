@@ -10,7 +10,10 @@ import { API_URL } from "../../config";
 import { adminHeaders } from "../../lib/admin";
 import { toast } from "../../lib/toast";
 import { ageText, searchItems, staleCount, staleFirst, titleCase, type CountItem } from "../../lib/count-view";
+import { countDraft, saveDraft } from "../../lib/voice-draft";
+import { usePosKeys } from "../../lib/pos-keys";
 import QuickCount from "./QuickCount";
+import { useVoiceForm } from "./VoiceForm";
 
 type ApiBody = { message?: string; errors?: string[] } & Record<string, unknown>;
 const errText = (d: ApiBody | null, f: string) => d?.errors?.join(", ") ?? d?.message ?? f;
@@ -41,6 +44,7 @@ export default function CountHome({ locationId, owner, onOpen, onChanged, onErro
   const [items, setItems] = useState<CountItem[] | null>(null);
   const [q, setQ] = useState("");
   const [picked, setPicked] = useState<CountItem | null>(null);
+  const [said, setSaid] = useState(""); // the number said with that item
   const [setup, setSetup] = useState(false);
   const [suggest, setSuggest] = useState(false);
 
@@ -53,12 +57,52 @@ export default function CountHome({ locationId, owner, onOpen, onChanged, onErro
 
   const results = useMemo(() => (items ? (q.trim() ? searchItems(items, q) : staleFirst(items, 5)) : []), [items, q]);
 
+  // Voice (2026-12-25): "bilangin lahat", "bilangin ang mga Dinorado", "Alsa walo". A count is started from the card's
+  // button only; one rice opens its own count, and several with numbers start a list with the numbers filled in.
+  const posKeys = usePosKeys();
+  const voice = useVoiceForm<null>({
+    kind: "counthome", locationId, placeName: storeName, keys: posKeys.on,
+    hidden: !items || !!picked || setup || suggest,
+    getCtx: () => {
+      const list = items ?? [];
+      const kinds = Array.from(new Set(list.map((i) => i.variety).filter((v): v is string => !!v))).map((v) => ({ id: v, label: titleCase(v), n: list.filter((i) => i.variety === v).length }));
+      return {
+        kind: "counthome", here: locationId, locations: [], kinds, staleCount: (days) => staleCount(list, days),
+        items: list.map((i) => ({ id: i.productId, name: i.name, loose: i.loose, priceMinor: 0, costMinor: null, stock: {}, tracked: false })),
+      };
+    },
+    apply: async (plan) => {
+      onError(null);
+      const st = plan.start;
+      if (st?.how === "suggested") { setSuggest(true); return null; }
+      if (st?.how === "best_sellers") { onClosing(); return null; }
+      const lines = plan.fills;
+      if (!st && lines.length === 1) {
+        const item = items?.find((i) => i.productId === lines[0]!.productId);
+        if (item) { setSaid(lines[0]!.qty !== null ? String(lines[0]!.qty) : ""); setPicked(item); }
+        return null;
+      }
+      if (!st && !lines.length) return null;
+      const r = await call("POST", "/admin/counts", {
+        locationId, ...(st?.how === "kind" ? { variety: st.kind } : st?.how === "stale" ? { staleDays: st.days } : st ? {} : { productIds: lines.map((l) => l.productId) }),
+      });
+      if (!r.ok) { onError(errText(r.data, "Could not start the count")); return null; }
+      const id = String(r.data?.id);
+      const numbers = Object.fromEntries(lines.filter((l) => l.qty !== null).map((l) => [l.productId, String(l.qty)]));
+      if (Object.keys(numbers).length) saveDraft(countDraft(id), numbers); // the sheet opens with them filled in
+      toast(`Started: ${String(r.data?.docNumber ?? "")}`);
+      await onChanged();
+      await onOpen(id);
+      return null;
+    },
+  });
+
   if (picked) {
     return (
-      <QuickCount
+      <QuickCount start={said}
         title={`Count — ${picked.name}`} cancelLabel="Cancel" productId={picked.productId} name={picked.name} loose={picked.loose} locationId={locationId}
-        onCancel={() => setPicked(null)}
-        onDone={async () => { setPicked(null); setQ(""); await loadItems(); await onChanged(); }}
+        onCancel={() => { setPicked(null); setSaid(""); }}
+        onDone={async () => { setPicked(null); setSaid(""); setQ(""); await loadItems(); await onChanged(); }}
       />
     );
   }
@@ -80,6 +124,9 @@ export default function CountHome({ locationId, owner, onOpen, onChanged, onErro
   }
   return (
     <>
+      {voice.can && <div className="d-flex flex-wrap gap-2 mb-3">{voice.speak("inline", "Speak a count")}</div>}
+      {voice.overlays}
+      {voice.floating}
       {onCloseStore && <section className="close-card" aria-labelledby="close-title" style={{ maxWidth: 640 }}>
         <h2 id="close-title"><i className="bi bi-shop me-2" aria-hidden="true"></i>Close the store{storeName ? ` · ${storeName}` : ""}</h2>
         <p className="mb-2">{closingOpen ? "You started closing. Continue where you left off." : "At the end of the day: count all the rice, record what was sold to walk-ins, then count the cash."}</p>

@@ -42,6 +42,14 @@
 .vk-speak-row.vk-inline { margin: 0; flex: 0 0 auto; }
 .vk-speak-row.vk-inline .vk-speak { font-size: 1.1rem; padding: .3rem .8rem; }
 
+/* "Sacks first" / "Packs first", beside Speak: tap to turn it off. */
+.vk-size-first {
+  min-height: 3rem; padding: .3rem .9rem; border-radius: .85rem; border: 2px solid #7FA9D3; background: #E8F1FA; color: #0B4F8A;
+  font-size: 1rem; font-weight: 700; cursor: pointer;
+}
+.vk-size-first:focus-visible { outline: 3px solid #C0421F; outline-offset: 2px; }
+.vk-tall { min-height: 3rem; }
+
 /* ---------- Cards (dialogs) ---------- */
 .vk-overlay {
   position: fixed; inset: 0; z-index: 3000; display: flex; align-items: center; justify-content: center;

@@ -6,7 +6,7 @@
 // is used; when it is unplugged, this device's own microphone is used and the screen says so.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { afterStop, base64FromBytes, micConstraints, micName, micProblem, pickMime, readMic, rms, startListen, tick, type Listen, type StopWhy } from "./voice-record";
+import { afterStop, base64FromBytes, micConstraints, micName, micProblem, MIN_MS, pickMime, readMic, rms, SHORT_CLIP, startListen, TALK_MS, tick, type Listen, type StopWhy } from "./voice-record";
 
 export interface Clip { audio: string; mime: string; seconds: number; mic: string }
 
@@ -31,15 +31,16 @@ function beep(ctx: AudioContext): Promise<void> {
 
 export type RecPhase = "idle" | "starting" | "listening";
 
-export function useVoiceRecorder({ onClip, onProblem }: { onClip: (clip: Clip) => void; onProblem: (words: string) => void }) {
+export function useVoiceRecorder({ onClip, onProblem, short = false }: { onClip: (clip: Clip) => void; onProblem: (words: string) => void; /** A stock screen: one short word is enough. */ short?: boolean }) {
   const [phase, setPhase] = useState<RecPhase>("idle");
   const [level, setLevel] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   const [micLabel, setMicLabel] = useState("");
   const [micGone, setMicGone] = useState(false);
   const rec = useRef<Recording | null>(null);
-  const cb = useRef({ onClip, onProblem });
-  cb.current = { onClip, onProblem };
+  const least = short ? SHORT_CLIP : { minMs: MIN_MS, talkMs: TALK_MS };
+  const cb = useRef({ onClip, onProblem, least });
+  cb.current = { onClip, onProblem, least };
 
   const stop = useCallback(async (why: StopWhy | "cancel") => {
     const r = rec.current;
@@ -57,7 +58,7 @@ export function useVoiceRecorder({ onClip, onProblem }: { onClip: (clip: Clip) =
     setLevel(0);
     setPhase("idle");
     if (why === "cancel") return;
-    const verdict = afterStop(why, r.listen, now);
+    const verdict = afterStop(why, r.listen, now, cb.current.least);
     if (!verdict.send) { cb.current.onProblem(verdict.words); return; }
     const audio = base64FromBytes(new Uint8Array(await blob.arrayBuffer()));
     cb.current.onClip({ audio, mime: blob.type, seconds: Math.round((now - r.listen.startedAt) / 100) / 10, mic: r.micLabel });
@@ -106,7 +107,7 @@ export function useVoiceRecorder({ onClip, onProblem }: { onClip: (clip: Clip) =
       analyser.getFloatTimeDomainData(buf);
       const lv = rms(buf);
       const now = performance.now();
-      const t = tick(r.listen, now, lv);
+      const t = tick(r.listen, now, lv, cb.current.least.talkMs);
       r.listen = t.next;
       setLevel(lv);
       setElapsed(now - r.listen.startedAt);

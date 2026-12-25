@@ -15,6 +15,7 @@ import { printSlip, type Slip } from "../../lib/slip-print";
 import StoreBar from "./StoreBar";
 import { peso } from "../../lib/number-format";
 import { useVoiceData, useVoiceForm } from "./VoiceForm";
+import { addMoves, type MoveLine } from "../../lib/voice-moves";
 import { usePosKeys } from "../../lib/pos-keys";
 
 interface Place { id: string; name: string; code: string | null; isActive: boolean }
@@ -56,6 +57,7 @@ export default function MovePanel() {
   const [productId, setProductId] = useState("");
   const [qty, setQty] = useState("1");
   const [note, setNote] = useState("");
+  const [next, setNext] = useState<MoveLine[]>([]); // said by voice, waiting for their turn on the form
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rows, setRows] = useState<MoveRow[]>([]);
@@ -145,27 +147,40 @@ export default function MovePanel() {
   const ready = !!from && !!to && from !== to && !!productId && n >= 1;
 
   // Voice (2026-12-19): "ilipat limang sako Alsa sa Lipa" fills from, to, rice and how many. "Move now" stays the tap.
+  // 2026-12-25: several moves in one go wait under "Next moves" and fill the form one by one.
+  const nameOf = (id: string) => products.find((p) => p.id === id)?.name ?? "Rice";
+  const placeOf = (id: string) => places.find((p) => p.id === id)?.name ?? "";
+  const fillForm = (m: MoveLine) => { setFrom(m.from); setTo(m.to); setProductId(m.productId); setQty(String(m.qty)); };
   const posKeys = usePosKeys();
-  const voice = useVoiceForm<{ from: string; to: string; productId: string; qty: string }>({
+  const voice = useVoiceForm<{ from: string; to: string; productId: string; qty: string; next: MoveLine[] }>({
     kind: "move", locationId: from, placeName: fromName ?? "", keys: posKeys.on,
     hidden: !from || busy,
     getCtx: () => ({
       kind: "move", here: from, locations: vdata.locations.length ? vdata.locations : places.map((p) => ({ id: p.id, name: p.name, code: p.code, type: "STORE" })),
       moveFrom: home ? [home] : places.map((p) => p.id), moveTo: places.map((p) => p.id),
+      now: Object.fromEntries([...next].reverse().map((m) => [m.productId, m.qty] as const).concat(productId ? [[productId, n] as const] : [])),
       items: [...products.map((p) => ({ ...p, loose: false })), ...kiloRice.map((p) => ({ ...p, loose: true }))].map((p) => ({ id: p.id, name: p.name, loose: p.loose, priceMinor: 0, costMinor: null, stock: vdata.stock.get(p.id) ?? {}, tracked: !p.loose })),
     }),
-    snapshot: () => ({ from, to, productId, qty }),
-    restore: (v) => { setFrom(v.from); setTo(v.to); setProductId(v.productId); setQty(v.qty); },
+    snapshot: () => ({ from, to, productId, qty, next }),
+    restore: (v) => { setFrom(v.from); setTo(v.to); setProductId(v.productId); setQty(v.qty); setNext(v.next ?? []); },
+    isEmpty: (v) => !v.productId && !v.next?.length,
+    keepAs: products.length && places.length ? `move:${home ?? "all"}` : "",
+    lines: () => [...(productId ? [{ key: "form", productId, qty: n }] : []), ...next.map((m, i) => ({ key: `next-${i}`, productId: m.productId, qty: m.qty }))],
     apply: async (plan) => {
-      const m = plan.move;
-      if (!m) return null;
-      const toNow = m.to ?? (to !== m.from ? to : "");
-      setFrom(m.from); setTo(toNow); setProductId(m.productId); setQty(String(m.qty ?? 1)); setReceipt(null);
-      const name = products.find((p) => p.id === m.productId)?.name ?? "Rice";
-      return `Filled: ${m.qty ?? 1} × ${name}${toNow ? ` to ${places.find((p) => p.id === toNow)?.name ?? ""}` : ", choose where to"}. Tap Move now.`;
+      const r = addMoves({ productId, qty: n || 1, from, to }, next, plan);
+      fillForm(r.form); setNext(r.next); setReceipt(null);
+      if (!r.form.productId) return "Form cleared.";
+      return `Filled: ${r.form.qty} × ${nameOf(r.form.productId)}${r.form.to ? ` to ${placeOf(r.form.to)}` : ", choose where to"}${r.next.length ? `, and ${r.next.length} more waiting` : ""}. Tap Move now.`;
     },
   });
   const vdata = useVoiceData(voice.can);
+
+  /** After a move: the next one said by voice fills the form, else it is empty again. */
+  const nextUp = () => {
+    voice.saved(next.length > 0);
+    setNote("");
+    if (next.length) { fillForm(next[0]!); setNext(next.slice(1)); } else { setQty("1"); setProductId(""); }
+  };
 
   const submit = async () => {
     setBusy(true);
@@ -176,12 +191,12 @@ export default function MovePanel() {
     const r = await sendStep("/admin/moves", { fromLocationId: from, toLocationId: to, productId, quantity: n, note }, `Move ${productName}`.trim(), offline);
     setBusy(false);
     // The server could not be reached: the move waits on the tablet, and its receipt still prints now.
-    if (r.status === "queued") { setQty("1"); setNote(""); setProductId(""); setReceipt(offline); return; }
+    if (r.status === "queued") { nextUp(); setReceipt(offline); return; }
     const d = r.data as Body | null;
     if (!r.ok) { setError(d?.errors?.join(", ") ?? d?.message ?? "The move did not go through"); return; }
     toast(`Moved ${n} — ${d?.docNumber ?? "done"}`);
     setReceipt({ ...made, reference: d?.docNumber ?? null, lines: [{ label: "From", value: fromName ?? "" }, { label: "To", value: toName ?? "" }, ...shareLines(d?.profitShareMinor, fromName ?? "", toName ?? ""), ...(made.lines ?? []).filter((l) => l.label === "Note")] });
-    setQty("1"); setNote(""); setProductId("");
+    nextUp();
     void loadRows().catch(() => {});
   };
 
@@ -193,6 +208,7 @@ export default function MovePanel() {
       </div>
       {voice.overlays}
       {voice.floating}
+      {voice.kept}
       {error && !undoing && <div className="alert alert-danger py-2">{error}</div>}
       <StoreBar label="Sending from" locations={places} value={from} homeLocationId={home} includeBuffer onPick={(id) => { setFrom(id); if (id === to) setTo(""); }} />
       <div className="mb-3">
@@ -218,6 +234,22 @@ export default function MovePanel() {
       <input className="form-control mb-3" placeholder="Note (optional)" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
       {ready && <div className="alert alert-light border py-2">Move {n} × {products.find((p) => p.id === productId)?.name} from <b>{fromName}</b> to <b>{toName}</b>. Both counts change now.</div>}
       <button type="button" className="btn btn-success btn-lg w-100 mb-4" disabled={!ready || busy} onClick={() => void submit()}>{busy ? "Moving…" : "Move now"}</button>
+      {next.length > 0 && (
+        <section className="card mb-4" aria-labelledby="mv-next">
+          <div className="card-body py-2">
+            <h2 id="mv-next" className="h6 mb-1">Next moves ({next.length})</h2>
+            <p className="text-muted mb-1">Each one fills the form after you tap Move now.</p>
+            <ul className="list-unstyled mb-0">
+              {next.map((m, i) => (
+                <li key={`${m.productId}-${m.from}-${m.to}`} className="d-flex align-items-center gap-2 border-top py-1">
+                  <span className="me-auto" style={{ minWidth: 0, overflowWrap: "anywhere" }}><b>{m.qty} × {nameOf(m.productId)}</b> {placeOf(m.from)} → {m.to ? placeOf(m.to) : "choose where to"}</span>
+                  <button type="button" className="btn btn-outline-danger flex-shrink-0" style={{ minWidth: 48, minHeight: 48 }} aria-label={`Remove ${nameOf(m.productId)} from the next moves`} onClick={() => setNext(next.filter((_, j) => j !== i))}><i className="bi bi-trash" aria-hidden="true"></i></button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
 
       {receipt && (
         <div className="alert alert-success d-flex flex-wrap align-items-center gap-2" role="status">

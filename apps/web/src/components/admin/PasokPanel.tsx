@@ -31,6 +31,8 @@ type ApiBody = { message?: string; errors?: string[] } & Record<string, unknown>
 
 const isLoose = (p?: { stockBaseUnit: string | null; stockBaseQuantity: number | null }) => !!p && p.stockBaseUnit === "g" && p.stockBaseQuantity === 1;
 const errText = (d: ApiBody | null, f: string) => d?.errors?.join(", ") ?? d?.message ?? f;
+/** What voice keeps and undoes: everything on the form but the signature. */
+interface FormSnap { rows: Row[]; supplier: string; poId: string }
 const num = (v: string) => v.replace(/[^\d.]/g, "").replace(/(\..*)\./g, "$1").slice(0, 10);
 
 export default function PasokPanel({ role }: { role?: string; onNavigate?: (tab: string) => void }) {
@@ -82,7 +84,9 @@ export default function PasokPanel({ role }: { role?: string; onNavigate?: (tab:
   const loadOrders = useCallback(async (loc: string) => {
     if (!loc) { setOrders([]); return; }
     const r = await fetch(`${API_URL}/admin/purchase-orders?status=open&locationId=${encodeURIComponent(loc)}`, { headers: adminHeaders() }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
-    setOrders(((r?.orders ?? []) as PoOrder[]).filter((o) => o.lines.some((l) => l.quantity > l.receivedQty)));
+    const open = ((r?.orders ?? []) as PoOrder[]).filter((o) => o.lines.some((l) => l.quantity > l.receivedQty));
+    setOrders(open);
+    if (r) setPoId((cur) => (cur && !open.some((o) => o.id === cur) ? "" : cur)); // kept lines of an order that was received since
   }, []);
   useEffect(() => { setPoId(""); if (chosen && locationId) void loadOrders(locationId); }, [chosen, locationId, loadOrders]);
 
@@ -94,12 +98,14 @@ export default function PasokPanel({ role }: { role?: string; onNavigate?: (tab:
   const poLine = (productId: string) => po?.lines.find((l) => l.productId === productId);
   const poLeft = (productId: string) => { const l = poLine(productId); return l ? Math.max(0, l.quantity - l.receivedQty) : 0; };
   const overOrder = !!po && rows.some((r) => units(r) > poLeft(r.productId));
+  /** What is still to arrive on an order, as lines of the form. */
+  const orderRows = (o: PoOrder): Row[] => o.lines.filter((l) => l.quantity > l.receivedQty).map((l) => { const left = l.quantity - l.receivedQty; return { productId: l.productId, amount: String(l.loose ? left / 1000 : left), cost: "" }; });
   const pickOrder = (id: string) => {
     setPoId(id); setJustDone(null);
     const o = orders.find((x) => x.id === id);
     if (!o) { setRows([{ productId: "", amount: "", cost: "" }]); setSupplier(""); return; }
     setSupplier(o.supplierName);
-    setRows(o.lines.filter((l) => l.quantity > l.receivedQty).map((l) => { const left = l.quantity - l.receivedQty; return { productId: l.productId, amount: String(l.loose ? left / 1000 : left), cost: "" }; }));
+    setRows(orderRows(o));
   };
 
   const slipOf = (d: StockInDoc): Slip => ({
@@ -138,7 +144,7 @@ export default function PasokPanel({ role }: { role?: string; onNavigate?: (tab:
     };
     const sent = await sendStep("/admin/stock-in", body, `Stock in${po ? ` (${po.docNumber})` : supplier.trim() ? ` (${supplier.trim()})` : ""}`);
     setBusy(false);
-    const clear = () => { setRows([{ productId: "", amount: "", cost: "" }]); setSupplier(""); setPoId(""); setSig(null); setSigKey((k) => k + 1); void loadOrders(locationId); };
+    const clear = () => { voice.saved(); setRows([{ productId: "", amount: "", cost: "" }]); setSupplier(""); setPoId(""); setSig(null); setSigKey((k) => k + 1); void loadOrders(locationId); };
     if (sent.status === "queued") { clear(); return; }
     const d = sent.data as ApiBody | null;
     if (!sent.ok) { setError(errText(d, "Did not go through")); return; }
@@ -162,31 +168,44 @@ export default function PasokPanel({ role }: { role?: string; onNavigate?: (tab:
   const doneDoc = justDone ? docs.find((x) => x.docNumber === justDone) : undefined;
 
   // Voice (2026-12-19): "dumating sampung sako Alsa at limang Planters" fills the lines below. The signature and
-  // Receive stay taps. The owner may say the delivery's cost too ("puhunan 1100").
+  // Receive stay taps. The owner may say the delivery's cost too ("puhunan 1100"). 2026-12-25: the supplier, an open
+  // order ("yung order ng ABC, kumpleto"), "dagdag tatlo" and "tanggalin ang Mango" too.
   const posKeys = usePosKeys();
-  const voice = useVoiceForm<Row[]>({
+  const voice = useVoiceForm<FormSnap>({
     kind: "stockin", locationId, placeName: here?.name ?? "", keys: posKeys.on,
     hidden: !chosen || adding || !locationId,
     getCtx: () => ({
       kind: "stockin", here: locationId, locations: vdata.locations, only: po ? po.lines.map((l) => l.productId) : null,
+      orders: orders.map((o) => ({ id: o.id, label: `${o.docNumber} · ${o.supplierName}`, supplier: o.supplierName, only: o.lines.map((l) => l.productId) })), orderNow: poId || null,
+      now: Object.fromEntries(rows.filter((r) => r.productId).map((r) => [r.productId, Number(r.amount) || 0])),
       rights: { mainPrice: false, storePrices: [], cost: ownsCostRole(role) && !po, seesCost: seesCostRole(role) },
       items: products.map((p) => ({ id: p.id, name: p.name, loose: isLoose(p), priceMinor: p.priceMinor ?? 0, costMinor: null, stock: vdata.stock.get(p.id) ?? {}, tracked: true })),
     }),
-    snapshot: () => rows,
-    restore: (r) => setRows(r),
+    snapshot: () => ({ rows, supplier, poId }),
+    restore: (s) => { setRows(s.rows); setSupplier(s.supplier); setPoId(s.poId); },
+    isEmpty: (s) => !s.supplier && !s.poId && s.rows.every((r) => !r.productId && !r.amount && !r.cost),
+    keepAs: chosen && locationId && products.length ? `stockin:${locationId}` : "",
+    lines: () => rows.map((r, i) => ({ key: String(i), productId: r.productId, qty: Number(r.amount) || 0 })),
     apply: async (plan) => {
-      if (!plan.fills.length) return null;
-      let next = rows.filter((r) => r.productId || r.amount || r.cost);
+      const said: string[] = [];
+      let next = plan.clear ? [] : rows.filter((r) => r.productId || r.amount || r.cost);
+      let onOrder = po;
+      if (plan.clear) { setSupplier(""); setPoId(""); onOrder = undefined; said.push("form cleared"); }
+      if (plan.orderId) {
+        const o = orders.find((x) => x.id === plan.orderId);
+        if (o) { pickOrder(o.id); next = orderRows(o); onOrder = o; said.push(`order ${o.docNumber}`); }
+      } else if (plan.supplier) { setSupplier(plan.supplier.slice(0, 80)); said.push(`from ${plan.supplier}`); }
+      for (const id of plan.removes) { next = next.filter((r) => r.productId !== id); said.push(`${byId.get(id)?.name ?? "rice"} taken off`); }
       for (const f of plan.fills) {
         const at = next.findIndex((r) => r.productId === f.productId);
         const was = at >= 0 ? next[at]! : { productId: f.productId, amount: "", cost: "" };
-        const row: Row = { ...was, amount: f.qty !== null ? String(f.qty) : was.amount, cost: typeof f.costMinor === "number" && ownsCostRole(role) && !po ? String(f.costMinor / 100) : was.cost };
+        const row: Row = { ...was, amount: f.qty !== null ? String(f.qty) : was.amount, cost: typeof f.costMinor === "number" && ownsCostRole(role) && !onOrder ? String(f.costMinor / 100) : was.cost };
         next = at >= 0 ? next.map((r, i) => (i === at ? row : r)) : [...next, row];
       }
       setRows(next.length ? next : [{ productId: "", amount: "", cost: "" }]);
       setJustDone(null);
-      const names = plan.fills.map((f) => { const p = byId.get(f.productId); return `${p?.name ?? "Rice"}${f.qty !== null ? ` ${isLoose(p) ? kg(f.qty * 1000) : f.qty}` : ""}`; });
-      return `Filled: ${names.join(", ")}. Sign, then Receive.`;
+      said.push(...plan.fills.map((f) => { const p = byId.get(f.productId); return `${p?.name ?? "Rice"}${f.qty !== null ? ` ${isLoose(p) ? kg(f.qty * 1000) : f.qty}` : ""}`; }));
+      return said.length ? `Filled: ${said.join(", ")}. Sign, then Receive.` : null;
     },
   });
   const vdata = useVoiceData(voice.can);
@@ -199,6 +218,7 @@ export default function PasokPanel({ role }: { role?: string; onNavigate?: (tab:
       </div>
       {voice.overlays}
       {voice.floating}
+      {chosen && !adding && voice.kept}
       <StoreBar includeBuffer locations={locations} value={locationId} homeLocationId={homeLocationId} locked={adding || rows.some((r) => r.productId || r.amount)}
         lockedNote="Receive or clear what you started to switch store." onPick={(id) => { setLocationId(id); setJustDone(null); setPoId(""); }} />
       {chosen && adding && <NewItemForm preorder via="STOCK_IN" onCancel={() => setAdding(false)} onDone={addCreated} locationId={locationId} />}
