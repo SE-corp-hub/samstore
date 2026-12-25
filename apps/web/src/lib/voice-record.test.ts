@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   afterStop, barWidth, base64FromBytes, DEFAULT_MIC, MAX_MS, micConstraints, micName, micProblem, modelName,
-  pickMime, readMic, rms, saveMic, seconds, startListen, tick, type Listen,
+  pickMime, readMic, rms, saveMic, seconds, SHORT_CLIP, startListen, tick, type Listen,
 } from "./voice-record";
 
 /** Feeds levels every 100 ms from t = 0 and returns where it stopped. */
@@ -115,4 +115,15 @@ test("base64 for the server, model names and times in words", () => {
   assert.equal(modelName(""), "Claude");
   assert.equal(seconds(1234), "1.2 s");
   assert.equal(seconds(null), "–");
+});
+
+test("stock screens: one short word (“dose”) is sent, a click is not; elsewhere it stays too short", () => {
+  const word: Listen = { startedAt: 0, lastTick: 600, talkMs: 200, lastTalkAt: 500, peak: 0.12 };
+  assert.deepEqual(afterStop("tap", word, 600, SHORT_CLIP), { send: true });
+  assert.equal(afterStop("tap", word, 600).send, false);
+  assert.equal(afterStop("tap", { ...word, talkMs: 60 }, 600, SHORT_CLIP).send, false);
+  // It also stops by itself after a short word.
+  let l = startListen(0); let stop: string | null = null; let at = 0;
+  for (let i = 1; i <= 40 && !stop; i++) { const r = tick(l, i * 100, i <= 2 ? 0.12 : 0.01, SHORT_CLIP.talkMs); l = r.next; stop = r.stop; at = i * 100; }
+  assert.deepEqual([stop, at], ["quiet", 1700]);
 });

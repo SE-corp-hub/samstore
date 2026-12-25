@@ -27,6 +27,7 @@ import { askConfirm } from "../../lib/ask";
 import { printSlip } from "../../lib/slip-print";
 import { getPrinterSettings } from "../../lib/printer-settings";
 import { peso, kg } from "../../lib/number-format";
+import { countDraft } from "../../lib/voice-draft";
 import { useVoiceForm } from "./VoiceForm";
 import { usePosKeys } from "../../lib/pos-keys";
 
@@ -189,7 +190,7 @@ export default function BilanginPanel({ role, onNavigate }: { role?: string; onN
       {chosen && tab === "stores" && owner && <CountOverview />}
       {chosen && tab === "look" && owner && !open && <NeedsLook onOpenCount={(id) => void openCount(id)} onNavigate={onNavigate} onChanged={() => void loadLooks()} />}
       {chosen && tab === "look" && owner && open && <CountSheet count={open} owner={owner} onClose={() => setOpen(null)} onReload={() => void openCount(open.id)} />}
-      {chosen && tab === "bawas" && <WriteOffForm locationId={locationId} products={products} />}
+      {chosen && tab === "bawas" && <WriteOffForm locationId={locationId} placeName={here?.name ?? ""} products={products} />}
       {chosen && tab === "balance" && owner && <BalanceView locationId={locationId} />}
     </div>
   );
@@ -234,6 +235,7 @@ export function CountSheet({ count, owner, onClose, onReload }: { count: CountDe
       const r = await post(`/admin/counts/${count.id}/lines`, { lines: lines.slice(i, i + 40) });
       if (!r.ok) { setError(errText(r.data, "Could not save")); return false; }
     }
+    voice.saved(); // the server has them now
     return true;
   };
   /** Save what is typed. "Check the count" saves, then shows the differences before anything is submitted. */
@@ -257,10 +259,11 @@ export function CountSheet({ count, owner, onClose, onReload }: { count: CountDe
     if (!(await askConfirm(`Cancel ${count.docNumber}?`, { ok: `Cancel ${count.docNumber}`, danger: true }))) return;
     const r = await post(`/admin/counts/${count.id}/cancel`, {});
     if (!r.ok) { setError(errText(r.data, "Could not cancel")); return; }
+    voice.saved();
     onClose();
   };
 
-  // Voice (2026-12-19): "bilang Planters labindalawa" types 12 on this sheet. The count stays blind (no stock
+  // Voice (2026-12-19): "bilang Planters labindalawa" types 12 on this sheet; "dagdag tatlo" adds to it (2026-12-25). The count stays blind (no stock
   // answers while it is open); Check the count and the signature stay taps.
   const posKeys = usePosKeys();
   const voice = useVoiceForm<Record<string, string>>({
@@ -269,14 +272,21 @@ export function CountSheet({ count, owner, onClose, onReload }: { count: CountDe
     getCtx: () => ({
       kind: "count", here: count.locationId, only: count.lines.map((l) => l.productId),
       locations: [{ id: count.locationId, name: count.location, code: null, type: "STORE" }],
+      now: Object.fromEntries(Object.entries(values).filter(([, v]) => v !== "").map(([id, v]) => [id, Number(v) || 0])),
       items: count.lines.map((l) => ({ id: l.productId, name: l.name, loose: l.loose, priceMinor: 0, costMinor: null, stock: {}, tracked: false })),
     }),
     snapshot: () => values,
     restore: (v) => setValues(v),
+    merge: (now, kept) => ({ ...now, ...kept }),
+    isEmpty: (v) => Object.values(v).every((x) => x === ""),
+    keepAs: editable ? countDraft(count.id) : "",
+    lines: () => Object.entries(values).filter(([, v]) => v !== "").map(([id, v]) => ({ key: id, productId: id, qty: Number(v) || 0 })),
     apply: async (plan) => {
       const filled = plan.fills.filter((f) => f.qty !== null);
-      if (!filled.length) return null;
-      setValues((cur) => ({ ...cur, ...Object.fromEntries(filled.map((f) => [f.productId, String(f.qty)])) }));
+      const gone = plan.removes.map((id) => [id, ""] as const);
+      if (!filled.length && !gone.length && !plan.clear) return null;
+      setValues((cur) => ({ ...(plan.clear ? {} : cur), ...Object.fromEntries(gone), ...Object.fromEntries(filled.map((f) => [f.productId, String(f.qty)])) }));
+      if (!filled.length) return plan.clear ? "Every number is cleared." : `Taken off: ${plan.removes.map((id) => count.lines.find((x) => x.productId === id)?.name ?? "rice").join(", ")}`;
       const names = filled.map((f) => { const l = count.lines.find((x) => x.productId === f.productId); return `${l?.name ?? "Rice"} ${l?.loose ? kg(f.qty! * 1000) : f.qty}`; });
       return `Counted: ${names.join(", ")}`;
     },
@@ -297,7 +307,7 @@ export function CountSheet({ count, owner, onClose, onReload }: { count: CountDe
   }
   if (count.status === "APPROVED" && count.closing) return <CloseStoreAfter countId={count.id} onClose={onClose} />;
   if (count.status === "APPROVED") return <CountReport countId={count.id} onBack={onClose} />;
-  if (checking) return <CountCheck countId={count.id} docNumber={count.docNumber} onBack={() => setChecking(false)} onSubmitted={submitted} closing={!!count.closing} steps={count.closing ? <CloseSteps step="Check" /> : undefined} />;
+  if (checking) return <CountCheck countId={count.id} docNumber={count.docNumber} locationId={count.locationId} placeName={count.location} onBack={() => setChecking(false)} onSubmitted={submitted} closing={!!count.closing} steps={count.closing ? <CloseSteps step="Check" /> : undefined} />;
   const groups = sheetGroups(shown);
   // Kind-of-rice headings help only when a kind has several items; one heading per item is just noise.
   const showHeadings = groups.length > 1 ? shown.length / groups.length >= 2 : (groups[0]?.variety ?? "") !== "";
@@ -327,6 +337,7 @@ export function CountSheet({ count, owner, onClose, onReload }: { count: CountDe
           </div>
           {voice.overlays}
           {voice.floating}
+          {voice.kept}
         </>
       )}
       {!editable && count.status !== "CANCELLED" && typeof count.kulangValueMinor === "number" && <p>Short <strong className="text-danger">{peso(count.kulangValueMinor)}</strong> · Over <strong>{peso(count.sobraValueMinor)}</strong></p>}
@@ -397,7 +408,7 @@ export function CountSheet({ count, owner, onClose, onReload }: { count: CountDe
   );
 }
 
-function WriteOffForm({ locationId, products }: { locationId: string; products: Product[] }) {
+function WriteOffForm({ locationId, placeName, products }: { locationId: string; placeName: string; products: Product[] }) {
   const [productId, setProductId] = useState("");
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
@@ -414,15 +425,46 @@ function WriteOffForm({ locationId, products }: { locationId: string; products: 
     const signatures = [{ signerKind: "STAFF", imagePng: sig }, ...(photo ? [{ signerKind: "SLIP_PHOTO", imagePng: photo }] : [])];
     const sent = await sendStep("/admin/write-offs", { locationId, productId, ...(isLoose(p) ? { kilos: amount } : { quantity: Number(amount) }), reason, note: note.trim() || undefined, signatures }, `Write-off: ${p?.name ?? ""}`);
     setBusy(false);
-    if (sent.status === "queued") { setProductId(""); setAmount(""); setReason(""); setNote(""); setPhoto(null); setSig(null); setSigKey((k) => k + 1); return; }
+    if (sent.status === "queued") { voice.saved(); setProductId(""); setAmount(""); setReason(""); setNote(""); setPhoto(null); setSig(null); setSigKey((k) => k + 1); return; }
     const r = { ok: sent.ok, data: sent.data as ApiBody | null };
     if (!r.ok) { setError(errText(r.data, "Could not write off")); return; }
     toast(r.data?.needsApproval ? `Written off (${String(r.data?.docNumber)}) — over 1%, the owner was told` : `Written off: ${String(r.data?.docNumber)}`);
+    voice.saved();
     setProductId(""); setAmount(""); setReason(""); setNote(""); setPhoto(null); setSig(null); setSigKey((k) => k + 1);
   };
+  // Voice (2026-12-25): "isang sako Planters, nabasa" fills the rice, how many and why. Photo and signature stay taps.
+  const posKeys = usePosKeys();
+  const voice = useVoiceForm<{ productId: string; amount: string; reason: string; note: string }>({
+    kind: "writeoff", locationId, placeName, keys: posKeys.on, hidden: busy || !products.length,
+    getCtx: () => ({
+      kind: "writeoff", here: locationId, locations: [], whys: REASONS.map(([code, label]) => ({ code, label })),
+      now: productId && amount ? { [productId]: Number(amount) || 0 } : {},
+      items: products.map((x) => ({ id: x.id, name: x.name, loose: isLoose(x), priceMinor: 0, costMinor: null, stock: {}, tracked: false })),
+    }),
+    snapshot: () => ({ productId, amount, reason, note }),
+    restore: (s) => { setProductId(s.productId); setAmount(s.amount); setReason(s.reason); setNote(s.note); },
+    isEmpty: (s) => !s.productId && !s.amount && !s.reason && !s.note,
+    keepAs: products.length ? `writeoff:${locationId}` : "",
+    lines: () => (productId ? [{ key: "form", productId, qty: Number(amount) || 0 }] : []),
+    apply: async (plan) => {
+      if (plan.clear || (plan.removes.length && !plan.writeOff)) { setProductId(""); setAmount(""); setReason(""); setNote(""); return "Form cleared."; }
+      const w = plan.writeOff;
+      if (!w) return null;
+      const same = w.productId === productId;
+      const x = products.find((y) => y.id === w.productId);
+      const why = w.why ?? (same ? reason : "");
+      const many = w.qty !== null ? String(w.qty) : same ? amount : "";
+      setProductId(w.productId); setAmount(many); setReason(why); setNote(w.note ?? (same && !w.why ? note : ""));
+      return `Filled: ${x?.name ?? "Rice"}${many ? ` ${isLoose(x) ? `${many} kg` : many}` : ""}${why ? `, ${REASONS.find(([k]) => k === why)?.[1] ?? ""}` : ""}. ${!many ? "Type how many." : !why ? "Choose the reason." : "Sign, then Write off."}`;
+    },
+  });
   return (
     <div className="card" style={{ maxWidth: 520 }}>
       <div className="card-body">
+        {voice.can && <div className="d-flex justify-content-end mb-2">{voice.speak("inline")}</div>}
+        {voice.overlays}
+        {voice.floating}
+        {voice.kept}
         {error && <div className="alert alert-danger py-2">{error}</div>}
         <label className="form-label" htmlFor="wo-p">Product</label>
         <select id="wo-p" className="form-select form-select-lg mb-2" value={productId} onChange={(e) => setProductId(e.target.value)}>

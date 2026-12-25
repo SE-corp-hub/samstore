@@ -14,6 +14,8 @@ export const MIN_MS = 1_000;
 export const TALK_LEVEL = 0.04;
 /** At least this much talking before the quiet stop can end it (a cough or a tap on the table is shorter). */
 export const TALK_MS = 250;
+/** Stock screens: one short word is a whole answer there ("dose", "Alsa"), so shorter clips count (2026-12-25). */
+export const SHORT_CLIP = { minMs: 400, talkMs: 120 };
 /** Below this the microphone is giving nothing at all (unplugged, muted, or blocked), not a quiet room. */
 export const DEAD_LEVEL = 0.0015;
 export const DEAD_MS = 2_000;
@@ -37,7 +39,7 @@ export function startListen(now: number): Listen {
 }
 
 /** One look at the microphone (about every 100 ms): the new state, and whether to stop now. */
-export function tick(l: Listen, now: number, level: number): { next: Listen; stop: AutoStop | null } {
+export function tick(l: Listen, now: number, level: number, talkMs = TALK_MS): { next: Listen; stop: AutoStop | null } {
   const step = Math.max(0, now - l.lastTick);
   const talking = level >= TALK_LEVEL;
   const next: Listen = {
@@ -50,16 +52,16 @@ export function tick(l: Listen, now: number, level: number): { next: Listen; sto
   const elapsed = now - l.startedAt;
   if (elapsed >= MAX_MS) return { next, stop: "max" };
   if (elapsed >= DEAD_MS && next.peak < DEAD_LEVEL) return { next, stop: "nosound" };
-  if (next.talkMs >= TALK_MS && next.lastTalkAt !== null && now - next.lastTalkAt >= QUIET_STOP_MS) return { next, stop: "quiet" };
+  if (next.talkMs >= talkMs && next.lastTalkAt !== null && now - next.lastTalkAt >= QUIET_STOP_MS) return { next, stop: "quiet" };
   return { next, stop: null };
 }
 
 /** After it stops: send the clip, or say why not (nothing is sent, so nothing is paid or counted). */
-export function afterStop(why: StopWhy, l: Listen, now: number): { send: true } | { send: false; words: string } {
+export function afterStop(why: StopWhy, l: Listen, now: number, { minMs, talkMs } = { minMs: MIN_MS, talkMs: TALK_MS }): { send: true } | { send: false; words: string } {
   if (why === "nosound" || l.peak < DEAD_LEVEL) {
     return { send: false, words: "No sound from the microphone. Check it is plugged in and chosen under Microphone, then try again." };
   }
-  if (now - l.startedAt < MIN_MS || l.talkMs < TALK_MS) {
+  if (now - l.startedAt < minMs || l.talkMs < talkMs) {
     return { send: false, words: "Didn't hear anything. Speak after the beep, close to the microphone." };
   }
   return { send: true };

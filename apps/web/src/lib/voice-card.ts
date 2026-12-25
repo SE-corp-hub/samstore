@@ -18,7 +18,13 @@ function bigStockFirstIds(list: { id: string; name: string; code: string | null 
 
 export type VoiceOp =
   | "add" | "set_qty" | "change_qty" | "remove" | "change_size" | "set_price" | "set_cost" | "stock_in" | "count" | "move"
-  | "ask_stock" | "ask_price" | "ask_low" | "set_source" | "set_selling_store" | "clear_cart" | "undo" | "go_check" | "ask_total";
+  | "ask_stock" | "ask_price" | "ask_low" | "set_source" | "set_selling_store" | "clear_cart" | "undo" | "go_check" | "ask_total"
+  | StockVoiceOp;
+
+/** Said on a stock form only (2026-12-25). The last five are rows the app makes from what was said beside the rice. */
+export type StockVoiceOp =
+  | "count_add" | "resack_in" | "resack_out" | "write_off" | "set_reason" | "reason_all_short" | "clear"
+  | "supplier" | "order" | "porter" | "note" | "start";
 
 export interface PosAction {
   op: VoiceOp;
@@ -33,6 +39,19 @@ export interface PosAction {
   storeId: string | null;
   toStoreId: string | null;
   sourceStoreId: string | null;
+  /** A reason code: a write-off, or why a count differs. */
+  why?: string;
+}
+
+/** What was said beside the rice lines, on a stock form. */
+export interface StockExtra {
+  supplier: string | null;
+  orderId: string | null;
+  porterId: string | null;
+  porterOptions: string[];
+  note: string | null;
+  start: { how: "all" | "kind" | "stale" | "suggested" | "best_sellers" | "pick"; kind: string | null; days: number | null } | null;
+  sizeFirst: "sack" | "pack" | null;
 }
 
 export interface PosCustomer {
@@ -46,12 +65,13 @@ export interface PosCustomer {
 }
 
 export interface PosAnswer {
-  intent: "sale" | "cart_edit" | "price_change" | "cost_change" | "stock_in" | "count" | "move" | "question" | "cancel" | "not_allowed" | "unclear";
+  intent: "sale" | "cart_edit" | "price_change" | "cost_change" | "stock_in" | "count" | "move" | "resack" | "write_off" | "question" | "cancel" | "not_allowed" | "unclear";
   customer: PosCustomer | null;
   actions: PosAction[];
   ignored: string[];
   notAllowed: string | null;
   unknownIds: string[];
+  stock?: StockExtra;
 }
 
 // ─────────────────────────────── the screen ───────────────────────────────
@@ -124,6 +144,16 @@ export interface CardRow {
   amountMinor?: number;
   /** "Are you sure?": a big amount or a big price change. OK waits for a tap on its Yes button. */
   confirm?: Confirm;
+  /** Stock forms: a reason code (write-off, or why a count differs). */
+  why?: string;
+  /** Stock forms: what the line becomes, when that is not `qty` itself ("dagdag tatlo" on 8 = 11). */
+  total?: number;
+  /** Stock forms: the kind of line "dagdag tatlo" adds to. */
+  adds?: VoiceOp;
+  /** Starting a count: the kind of rice, or the days. */
+  value?: string;
+  /** Stock forms: the only rice of several that fits this screen, so the app chose it. */
+  auto?: boolean;
 }
 
 export interface Confirm { words: string; yes: string }
@@ -584,7 +614,7 @@ export interface VoicePlan {
   undo: boolean;
   goCheck: boolean;
   /** For the learning score: what was kept, in the answer's terms (prices in pesos). */
-  kept: { outcome: "ok" | "changed"; customer: { customerId: string | null; newName: string | null; walkIn?: boolean } | null; rows: { op: string; productId: string | null; lineKey: string | null; qty: number | null; price: number | null; sourceStoreId: string | null; chose?: boolean }[] };
+  kept: { outcome: "ok" | "changed"; customer: { customerId: string | null; newName: string | null; walkIn?: boolean } | null; rows: { op: string; productId: string | null; lineKey: string | null; qty: number | null; price: number | null; sourceStoreId: string | null; chose?: boolean; toStoreId?: string | null; why?: string | null }[]; porterId?: string | null; orderId?: string | null };
   /** Words learned from picks ("Dino" → the rice picked). */
   learned: { kind: "product" | "customer"; word: string; targetId: string }[];
   /** One line for the next sentence's `previous`. */

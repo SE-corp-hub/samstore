@@ -312,6 +312,11 @@ model StoreSettings {
   voiceMode                 String         @default("learning") // "learning" = Sonnet reads, Haiku in the background; "haiku" = Haiku reads, Sonnet as backup; "rules" = our own word rules read plain orders, Haiku the rest
   voiceSwitchedAt           DateTime? // when the owner tapped Switch to Haiku (or Go back to Sonnet)
   voiceCommands             Json           @default("[]") // 2026-12-21: the owner's own command words, [{ word, means }] ("kapital" = cost)
+  // 2026-12-25 stock voice (Stock in, Count, Move, Resack, Write-off): its own switches, apart from the selling screens.
+  voiceStockWho             String         @default("owner") // "owner" | "inventory" (owner + Inventory managers) | "managers" | "all"
+  voiceStockPractice        Boolean        @default(false)
+  voiceStockMode            String         @default("learning") // "learning" | "haiku"
+  voiceStockSwitchedAt      DateTime?
   // Quota promo (2026-11-09): with at least quotaPromoMinSacks sacks of the chosen groups (categories) in
   // one sale or pre-order, each of those sacks is quotaPromoOffMinor cheaper. The tablet applies it.
   quotaPromoEnabled         Boolean        @default(false)
@@ -893,6 +898,7 @@ model Warehouse {
   // 2026-11-20 "Sell per kilo here": this store sells rice per kilo (loose) as well as per sack. Off = sacks only.
   sellPerKilo           Boolean   @default(false)
   voiceOn               Boolean   @default(false) // 2026-12-19: Speak shows on this store's POS (owner's switch, starts off)
+  voiceStockOn          Boolean   @default(false) // 2026-12-25: Speak shows on this place's stock screens (its own switch)
   expenses          Expense[]
   cashHandovers     CashHandover[]
   cashIns           CashIn[]

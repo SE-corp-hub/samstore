@@ -1,5 +1,16 @@
 # PINDIAN — Progress Log
 
+## Stock voice: speak on every stock form (2026-12-25)
+
+Step 2 of the "Inventory manager by voice" plan. Voice fills the forms; signing and the last button stay taps.
+- Speak now works on Stock in (supplier, supplier order, adding to a line), Move stock (several moves in one sentence: the first fills the form, the rest wait in "Next moves"), Resack (going in, coming out, porter), Count (start a count, the sheet, "dagdag tatlo", the reasons on Check the count, count again), Write-off (rice, how many, reason), and stock questions.
+- Stock voice has its own rules, its own word list (rice, suppliers, porters, action words) and its own test list of just over 200 sentences. The POS rules and their 257 sentences are untouched.
+- Its own settings (Settings > Voice ordering > Stock screens): on/off per place, who may speak, practice mode, learning, and its own daily limit (`VOICE_STOCK_DAILY_LIMIT`, 300). Everything starts off.
+- "Sako muna" or "Five kilo muna" sets the size when none is said. Clips under 1 second count on stock screens, so a bare "walo" is heard.
+- Spoken lines stay on the tablet for 12 hours when the screen is left, with a bar to keep or clear them. A tapped-only form is not kept.
+- Migration to apply by hand: `20261225090000_voice_stock` (add-only).
+- Code: `apps/api/src/voice/voice-stock*.ts`, `apps/api/src/voice/test-list/stock-scenarios.ts`, `apps/web/src/lib/voice-{form,draft,moves}.ts`, `VoiceForm.tsx`, `VoiceSettings.tsx`. Tests sit beside them.
+
 ## Where a hub order's rice is held, for SE Corp Hub (2026-11-27)
 
 A hub order takes its own store's shelf first, then the places on its take-rice-from list, and a big order can be held partly elsewhere. The hub's order page and Deliveries did not know, so the team went to the wrong shelf (SE Corp Hub whole-hub test, owner's "fix all").

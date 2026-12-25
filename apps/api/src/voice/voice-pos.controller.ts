@@ -24,8 +24,10 @@ import { loadActor, locationRefusal } from "../people/people.service.js";
 import { LISTENERS, listenerReady } from "./voice-listen.js";
 import { readerReady } from "./voice-read.js";
 import type { KeptStep, ScreenCart, VoiceScreen } from "./voice-pos.js";
+import { STOCK_FORMS, type StockForm } from "./voice-stock-answer.js";
+import type { VoiceGroup } from "./voice.service.js";
 import {
-  alsoCalledList, dailyLimit, decideWord, learningProgress, mayUseVoice, refreshTestList, saveCommandWords, saveKept, saveVoiceSettings, setAlsoCalled, switchMode, usedToday,
+  alsoCalledList, dailyLimit, decideWord, groupOf, learningProgress, mayUseVoice, refreshTestList, saveCommandWords, saveKept, saveVoiceSettings, setAlsoCalled, switchMode, usedToday,
   voiceLogList, voiceSettings, voiceStep, waitingWords, type LearnedWord, type VoiceWho,
 } from "./voice-pos.service.js";
 
@@ -33,6 +35,10 @@ const OWNER_WORDS = "Only the owner can change voice ordering.";
 const SCREENS: VoiceScreen[] = ["pos", "preorder", "products", "inventory"];
 /** A 15-second recording is about 60 KB; 2 MB of base64 is far more than any clip the screen makes. */
 const MAX_AUDIO_B64 = 2_000_000;
+/** Under this many seconds nothing was said. On the stock screens one short word is enough ("Alsa", "dose"). */
+const minSeconds = (screen: VoiceScreen): number => (screen === "inventory" ? 0.4 : 1);
+/** Settings are asked for one group: the selling screens, or ?group=stock. */
+const groupFrom = (v: unknown): VoiceGroup => (v === "stock" ? "stock" : "pos");
 
 const bad = (message: string, status = HttpStatus.UNPROCESSABLE_ENTITY) => new HttpException({ type: status === HttpStatus.TOO_MANY_REQUESTS ? "rate_limited" : "validation", message, errors: [message] }, status);
 type Req = Request & { user?: AuthPrincipal };
@@ -71,8 +77,10 @@ function keptFrom(v: unknown): KeptStep | null {
     rows: rows.flatMap((r) => {
       if (!r || typeof r !== "object") return [];
       const x = r as Record<string, unknown>;
-      return [{ op: str(x.op, 30), productId: str(x.productId, 60) || null, lineKey: str(x.lineKey, 60) || null, qty: numOrNull(x.qty), price: numOrNull(x.price), sourceStoreId: str(x.sourceStoreId, 60) || null, chose: x.chose === true }];
+      return [{ op: str(x.op, 30), productId: str(x.productId, 60) || null, lineKey: str(x.lineKey, 60) || null, qty: numOrNull(x.qty), price: numOrNull(x.price), sourceStoreId: str(x.sourceStoreId, 60) || null, chose: x.chose === true, toStoreId: str(x.toStoreId, 60) || null, why: str(x.why, 30) || null }];
     }),
+    porterId: str(k.porterId, 60) || null,
+    orderId: str(k.orderId, 60) || null,
   };
 }
 
@@ -93,7 +101,7 @@ export class VoicePosController {
 
   /** May this login use Speak on this screen at this store? The reason in plain words when not. */
   private async allowed(storeId: string, userId: string, role: string, locationId: string, screen: VoiceScreen): Promise<string | null> {
-    const [settings, actor] = await Promise.all([voiceSettings(storeId), loadActor(storeId, userId, role)]);
+    const [settings, actor] = await Promise.all([voiceSettings(storeId, groupOf(screen)), loadActor(storeId, userId, role)]);
     if (!mayUseVoice(settings.who, actor.role, !!actor.isHead)) return "Voice ordering is not on for your login. The owner can turn it on in Settings › Voice ordering.";
     // The Inventory manager has the stock screens only, by voice too.
     if (actor.role === "INVENTORY" && (screen === "pos" || screen === "preorder")) return "Your login works on the stock screens only.";
@@ -109,13 +117,14 @@ export class VoicePosController {
   async status(@Req() req: Req, @Query("locationId") locationId?: string, @Query("screen") screenQ?: string, @Headers("x-store-id") headerStoreId?: string) {
     const { storeId, role, userId } = await this.tenant(req, headerStoreId);
     const screen = SCREENS.includes(screenQ as VoiceScreen) ? (screenQ as VoiceScreen) : "pos";
-    const [settings, used] = await Promise.all([voiceSettings(storeId), usedToday(storeId)]);
+    const group = groupOf(screen);
+    const [settings, used] = await Promise.all([voiceSettings(storeId, group), usedToday(storeId, group)]);
     const why = locationId ? await this.allowed(storeId, userId, role, locationId, screen) : "Choose a store first.";
     // The test list keeps itself fresh while voice is in use (never waits for it, never fails the status).
-    if (!why) void refreshTestList(storeId, settings.mode).catch(() => undefined);
+    if (!why) void refreshTestList(storeId, settings.mode, process.env, Date.now(), group).catch(() => undefined);
     return {
       canUse: !why, why, practice: settings.practice, mode: settings.mode,
-      usedToday: used, dailyLimit: dailyLimit(),
+      usedToday: used, dailyLimit: dailyLimit(process.env, group),
       ready: readerReady() && LISTENERS.some((l) => listenerReady(l.id)),
     };
   }
@@ -123,7 +132,7 @@ export class VoicePosController {
   @Post("step")
   async step(
     @Req() req: Req,
-    @Body() body: { audio?: unknown; mime?: unknown; seconds?: unknown; mic?: unknown; typed?: unknown; locationId?: unknown; screen?: unknown; cart?: unknown; previous?: unknown },
+    @Body() body: { audio?: unknown; mime?: unknown; seconds?: unknown; mic?: unknown; typed?: unknown; locationId?: unknown; screen?: unknown; cart?: unknown; previous?: unknown; form?: unknown },
     @Headers("x-store-id") headerStoreId?: string,
   ) {
     const { storeId, role, userId } = await this.tenant(req, headerStoreId);
@@ -140,13 +149,14 @@ export class VoicePosController {
     const seconds = typeof body.seconds === "number" && Number.isFinite(body.seconds) ? Math.max(0, Math.min(60, body.seconds)) : undefined;
     if (audio) {
       if (audio.length > MAX_AUDIO_B64 || !/^[A-Za-z0-9+/=]+$/.test(audio)) throw bad("The recording could not be read. Try again.");
-      // Under 1 second: nothing was said. Not sent anywhere, not counted.
-      if (seconds !== undefined && seconds < 1) throw bad("Didn't hear anything. Speak after the beep, close to the microphone.");
+      // Too short: nothing was said. Not sent anywhere, not counted.
+      if (seconds !== undefined && seconds < minSeconds(screen)) throw bad("Didn't hear anything. Speak after the beep, close to the microphone.");
       if (!LISTENERS.some((l) => listenerReady(l.id))) throw bad("Voice is not set up on the server yet (no listening key). Tapping works as usual.", HttpStatus.SERVICE_UNAVAILABLE);
     }
     if (!readerReady()) throw bad("Voice is not set up on the server yet (no Claude key). Tapping works as usual.", HttpStatus.SERVICE_UNAVAILABLE);
-    const limit = dailyLimit();
-    if ((await usedToday(storeId)) >= limit) throw bad(`Daily limit reached (${limit} voice uses today). Tapping works as usual.`, HttpStatus.TOO_MANY_REQUESTS);
+    const group = groupOf(screen);
+    const limit = dailyLimit(process.env, group);
+    if ((await usedToday(storeId, group)) >= limit) throw bad(`Daily limit reached (${limit} voice uses today). Tapping works as usual.`, HttpStatus.TOO_MANY_REQUESTS);
     const mime = typeof body.mime === "string" && /^audio\/[a-z0-9.+-]+/i.test(body.mime) ? body.mime.slice(0, 60) : "audio/webm";
     const result = await voiceStep({
       storeId, userId, locationId, screen,
@@ -154,9 +164,10 @@ export class VoicePosController {
       mic: typeof body.mic === "string" ? body.mic : undefined,
       cart: cartFrom(body.cart),
       previous: str(body.previous, 400),
+      form: STOCK_FORMS.includes(body.form as StockForm) ? (body.form as StockForm) : undefined,
     });
     if (!result) throw bad(screen === "pos" || screen === "preorder" ? "That store does not sell (the Bodega keeps stock only)." : "That store was not found.", HttpStatus.NOT_FOUND);
-    return { ...result, usedToday: await usedToday(storeId), dailyLimit: limit };
+    return { ...result, usedToday: await usedToday(storeId, group), dailyLimit: limit };
   }
 
   @Post("step/:id/kept")
@@ -177,19 +188,20 @@ export class VoicePosController {
   }
 
   @Get("settings")
-  async settings(@Req() req: Req, @Headers("x-store-id") headerStoreId?: string) {
+  async settings(@Req() req: Req, @Query("group") group?: string, @Headers("x-store-id") headerStoreId?: string) {
     const { storeId } = await this.owner(req, headerStoreId);
-    return voiceSettings(storeId);
+    return voiceSettings(storeId, groupFrom(group));
   }
 
   @Patch("settings")
-  async saveSettings(@Req() req: Req, @Body() body: { who?: unknown; practice?: unknown; on?: unknown }, @Headers("x-store-id") headerStoreId?: string) {
+  async saveSettings(@Req() req: Req, @Body() body: { who?: unknown; practice?: unknown; on?: unknown; group?: unknown }, @Headers("x-store-id") headerStoreId?: string) {
     const { storeId } = await this.owner(req, headerStoreId);
-    const who = body?.who === "owner" || body?.who === "managers" || body?.who === "all" ? (body.who as VoiceWho) : undefined;
+    const group = groupFrom(body?.group);
+    const who = (group === "stock" && body?.who === "inventory") || body?.who === "owner" || body?.who === "managers" || body?.who === "all" ? (body.who as VoiceWho) : undefined;
     const practice = typeof body?.practice === "boolean" ? body.practice : undefined;
     const on: Record<string, boolean> = {};
     if (body?.on && typeof body.on === "object") for (const [k, v] of Object.entries(body.on as Record<string, unknown>).slice(0, 50)) if (typeof v === "boolean") on[k.slice(0, 60)] = v;
-    return saveVoiceSettings(storeId, { who, practice, on });
+    return saveVoiceSettings(storeId, { who, practice, on }, group);
   }
 
   /** The owner's own command words ("kapital" = cost): the whole list at once. */
@@ -201,18 +213,19 @@ export class VoicePosController {
   }
 
   @Get("progress")
-  async progress(@Req() req: Req, @Headers("x-store-id") headerStoreId?: string) {
+  async progress(@Req() req: Req, @Query("group") group?: string, @Headers("x-store-id") headerStoreId?: string) {
     const { storeId } = await this.owner(req, headerStoreId);
-    return learningProgress(storeId);
+    return learningProgress(storeId, new Date(), groupFrom(group));
   }
 
   @Post("mode")
-  async mode(@Req() req: Req, @Body() body: { to?: unknown }, @Headers("x-store-id") headerStoreId?: string) {
+  async mode(@Req() req: Req, @Body() body: { to?: unknown; group?: unknown }, @Headers("x-store-id") headerStoreId?: string) {
     const { storeId } = await this.owner(req, headerStoreId);
     if (body?.to !== "haiku" && body?.to !== "learning" && body?.to !== "rules") throw bad("Choose haiku, learning or rules.");
-    const r = await switchMode(storeId, body.to);
+    const group = groupFrom(body.group);
+    const r = await switchMode(storeId, body.to, group);
     if (!r.ok) throw bad(r.message, HttpStatus.CONFLICT);
-    return learningProgress(storeId);
+    return learningProgress(storeId, new Date(), group);
   }
 
   @Get("words")

@@ -15,15 +15,17 @@ import { useLang } from "../../lib/lang";
 
 type ApiBody = { message?: string; errors?: string[] } & Record<string, unknown>;
 
-export default function QuickCount({ productId, name, loose, locationId, onDone, onCancel, title, cancelLabel }: {
+export default function QuickCount({ productId, name, loose, locationId, onDone, onCancel, title, cancelLabel, start = "" }: {
   productId: string; name: string; loose: boolean; locationId?: string | null; onDone: () => void | Promise<void>; onCancel: () => void;
   /** Heading; the POS uses the default question. */
   title?: string;
   /** Label of the left button; the POS uses "None left". */
   cancelLabel?: string;
+  /** The number already said by voice. */
+  start?: string;
 }) {
   const { t } = useLang();
-  const [value, setValue] = useState("");
+  const [value, setValue] = useState(start);
   const [sig, setSig] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

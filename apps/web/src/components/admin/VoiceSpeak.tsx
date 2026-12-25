@@ -54,8 +54,10 @@ export interface StepAnswer { id: string; heard: string | null; answer: PosAnswe
 type Phase = "idle" | "starting" | "listening" | "working";
 
 /** Listening and asking the server, for one screen. `onAnswer` gets the server's reply (or the words of a problem). */
-export function useVoiceSession({ screen, locationId, cart, previous, onAnswer, onProblem }: {
+export function useVoiceSession({ screen, locationId, form, cart, previous, onAnswer, onProblem }: {
   screen: VoiceScreen; locationId: string;
+  /** Which stock form ("resack", "count" …), for screen "inventory". */
+  form?: string;
   /** The cart as it is when the recording is sent. */
   cart: () => StepCart | null;
   previous: string;
@@ -64,19 +66,19 @@ export function useVoiceSession({ screen, locationId, cart, previous, onAnswer, 
 }) {
   const [working, setWorking] = useState<{ since: number; stop: AbortController } | null>(null);
   const [slow, setSlow] = useState(false);
-  const live = useRef({ screen, locationId, cart, previous, onAnswer, onProblem });
-  live.current = { screen, locationId, cart, previous, onAnswer, onProblem };
+  const live = useRef({ screen, locationId, form, cart, previous, onAnswer, onProblem });
+  live.current = { screen, locationId, form, cart, previous, onAnswer, onProblem };
 
   const send = useCallback(async (clip: Clip) => {
     const stop = new AbortController();
     setWorking({ since: Date.now(), stop }); setSlow(false);
     const slowTimer = window.setTimeout(() => setSlow(true), 8000);
-    const { screen: s, locationId: loc, cart: getCart, previous: prev } = live.current;
+    const { screen: s, locationId: loc, form: f, cart: getCart, previous: prev } = live.current;
     try {
       const res = await fetch(`${API_URL}/admin/voice/step`, {
         method: "POST", signal: stop.signal,
         headers: { "Content-Type": "application/json", ...adminHeaders() },
-        body: JSON.stringify({ ...clip, locationId: loc, screen: s, cart: getCart(), previous: prev }),
+        body: JSON.stringify({ ...clip, locationId: loc, screen: s, ...(f ? { form: f } : {}), cart: getCart(), previous: prev }),
       });
       const d = await res.json().catch(() => null);
       if (!res.ok) { live.current.onProblem(d?.message ?? d?.errors?.[0] ?? "Voice did not work. Tap as usual."); return; }
@@ -89,7 +91,7 @@ export function useVoiceSession({ screen, locationId, cart, previous, onAnswer, 
     }
   }, []);
 
-  const rec = useVoiceRecorder({ onClip: (c) => void send(c), onProblem: (w) => live.current.onProblem(w) });
+  const rec = useVoiceRecorder({ onClip: (c) => void send(c), onProblem: (w) => live.current.onProblem(w), short: screen === "inventory" });
   const phase: Phase = working ? "working" : rec.phase;
 
   /** The one big button: speak, stop, or cancel (no small ✕ or ■). */
@@ -358,7 +360,8 @@ const GUIDE: { title: string; say: string[]; note?: string }[] = [
 ];
 
 /** What to say on Products and the stock screens (the ? beside their Speak). */
-const FORM_GUIDE: Record<"products" | "stockin" | "count" | "move" | "inventory", { title: string; intro: string; say: { title: string; say: string[]; note?: string }[]; tap: string }> = {
+type GuideKind = "products" | "stockin" | "counthome" | "count" | "countcheck" | "move" | "resack" | "writeoff" | "inventory";
+const FORM_GUIDE: Record<GuideKind, { title: string; intro: string; say: { title: string; say: string[]; note?: string }[]; tap: string }> = {
   products: {
     title: "How to change a price by voice", intro: "Say the rice and the new price or cost. A card “Is this right?” shows the change: nothing is saved until you tap OK save.",
     say: [
@@ -372,19 +375,63 @@ const FORM_GUIDE: Record<"products" | "stockin" | "count" | "move" | "inventory"
     title: "How to fill Stock in by voice", intro: "Say what arrived. The voice only fills the form: you still sign and tap Receive.",
     say: [
       { title: "What arrived", say: ["dumating sampung sako Alsa at limang Planters", "labing-dalawang five kilo Samrice", "dalawampung kilo Sinandomeng"] },
+      { title: "Supplier or order", say: ["galing kay Mang Tino", "ito yung order sa ABC Trading, kumpleto", "yung order ng ABC, kulang ng dalawa ang Alsa"] },
+      { title: "Fix it", say: ["dose pala", "dagdag tatlo sa Alsa", "tanggalin ang Mango", "ibalik mo"] },
       { title: "Cost of this delivery (owner only)", say: ["sampung Alsa, puhunan 1100"] },
     ],
-    tap: "The signature and Receive, the supplier order, a new rice.",
+    tap: "The signature and Receive, a new rice.",
+  },
+  counthome: {
+    title: "How to start a count by voice", intro: "Say what to count. A card shows it first: the count starts when you tap Start counting.",
+    say: [
+      { title: "A list", say: ["bilangin lahat", "bilangin ang mga Dinorado", "yung hindi nabilang ng dalawang linggo", "bilangin ang Alsa, Planters at Deliciozo"] },
+      { title: "Ready lists", say: ["ano ang dapat bilangin ngayon", "limang pinakamabenta"] },
+      { title: "Already counted", say: ["Alsa walo", "Alsa walo, Planters lima"], note: "One rice opens its count with the number filled. Several start a list with the numbers filled." },
+    ],
+    tap: "Close the store, the signature and Save.",
   },
   count: {
     title: "How to count by voice", intro: "Say the rice and what you counted on the shelf. The count stays blind: the app's own number is never said.",
-    say: [{ title: "What you counted", say: ["bilang Planters labindalawa", "Alsa walo", "Sinandomeng dalawampu't isa't kalahating kilo"] }],
-    tap: "Check the count, reasons, the signature and Submit.",
+    say: [
+      { title: "What you counted", say: ["bilang Planters labindalawa", "Alsa walo, Planters lima", "Sinandomeng dalawampu't isa't kalahating kilo", "wala nang Alsa"] },
+      { title: "Add to it", say: ["dagdag tatlo sa Alsa", "may dalawa pa", "bawas isa"], note: "“Alsa walo” puts 8. “Dagdag tatlo” makes it 11." },
+      { title: "One size at a time", say: ["sako muna", "five kilo muna"], note: "Then “Mango walo” is the sack, with no question." },
+    ],
+    tap: "Check the count, the signature and Submit.",
+  },
+  countcheck: {
+    title: "How to say why a count differs", intro: "Say the rice and the reason. A card shows it: it is saved when you tap OK save.",
+    say: [
+      { title: "Reasons", say: ["Alsa, nabenta pero hindi na-punch", "yung Planters nabasa", "Alsa natapon, Planters pinamigay", "hindi ko alam ang sa Alsa"] },
+      { title: "All at once", say: ["lahat ng kulang nabenta"] },
+      { title: "Counted again", say: ["Alsa, dose pala"] },
+    ],
+    tap: "The signature and Submit the count, the photo.",
   },
   move: {
     title: "How to fill Move stock by voice", intro: "Say the rice, how many and where to. The voice only fills the form: you still tap Move now.",
-    say: [{ title: "One move", say: ["ilipat limang sako Alsa sa Lipa", "mula Bodega, sampung Planters papuntang Bogs and Lucy"], note: "One rice per move: Move now, then say the next one." }],
+    say: [
+      { title: "One move", say: ["ilipat limang sako Alsa sa Lipa", "mula Bodega, sampung Planters papuntang Bogs and Lucy"] },
+      { title: "Several moves", say: ["ilipat lima Alsa at tatlong Planters sa Lipa"], note: "The first fills the form. The others wait under “Next moves” and fill it one by one after each Move now." },
+      { title: "Fix it", say: ["dose pala", "tanggalin ang Planters", "ibalik mo"] },
+    ],
     tap: "Move now and the receipt.",
+  },
+  resack: {
+    title: "How to fill Resack by voice", intro: "Say what went in, what came out and who did it. The voice only fills the form: the porter still signs.",
+    say: [
+      { title: "In and out", say: ["resack isang sako Mango, lumabas limang five kilo", "dalawang sako Samrice naging siyam na five kilo at limang kilo na tingi"] },
+      { title: "The porter", say: ["si Boy ang kargador"] },
+      { title: "Fix it", say: ["apat pala", "tanggalin ang five kilo", "ibalik mo"] },
+    ],
+    tap: "Next, the porter's signature, cancelling a resack.",
+  },
+  writeoff: {
+    title: "How to fill a write-off by voice", intro: "Say the rice, how many and why. The voice only fills the form: you still sign and tap Write off.",
+    say: [
+      { title: "What and why", say: ["isang sako Planters, nabasa", "natapon ang tatlong kilo ng Mango", "dalawang Alsa, binukbok", "isang Mango five kilo, kinain ng daga"], note: "One write-off at a time: each has its own signature." },
+    ],
+    tap: "The photo, the signature and Write off.",
   },
   inventory: {
     title: "How to ask about stock", intro: "Ask about a rice. A blue card answers: nothing is changed here.",
@@ -394,7 +441,7 @@ const FORM_GUIDE: Record<"products" | "stockin" | "count" | "move" | "inventory"
 };
 
 const NOT_BY_VOICE = "Pay, payment method, credit (utang), print, hold, cash in, expense, open sacks, open or close the day, void, refund, return.";
-const PRINT_ORDER: (keyof typeof FORM_GUIDE)[] = ["products", "stockin", "count", "move", "inventory"];
+const PRINT_ORDER: GuideKind[] = ["products", "stockin", "move", "resack", "counthome", "count", "countcheck", "writeoff", "inventory"];
 
 /** The whole speaking guide on paper (POS, then Products and each stock screen): only this prints. */
 function GuideSheet() {
@@ -441,7 +488,7 @@ function printGuide() {
 }
 
 /** The speaking guide (the ? beside Speak). */
-export function VoiceGuide({ onClose, extra, kind }: { onClose: () => void; extra?: ReactNode; kind?: keyof typeof FORM_GUIDE }) {
+export function VoiceGuide({ onClose, extra, kind }: { onClose: () => void; extra?: ReactNode; kind?: GuideKind }) {
   const form = kind ? FORM_GUIDE[kind] : null;
   const head = useRef<HTMLHeadingElement | null>(null);
   useEffect(() => { head.current?.focus(); const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [onClose]);

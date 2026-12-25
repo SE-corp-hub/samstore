@@ -14,17 +14,20 @@
 import { prisma } from "../persistence/prisma-repositories.js";
 import { buildCatalog, catalogWords, cleanWords, type CatalogIds, type VoiceCatalog } from "./voice-catalog.js";
 import { LISTENERS, listenWith, listenerReady, type Clip, type HeardResult, type ListenerId } from "./voice-listen.js";
-import { readSentence, readerModel, readerReady, type ReaderKind, type ReadResult } from "./voice-read.js";
+import { readSentence, readStockSentence, readerModel, readerReady, type ReaderKind, type ReadResult } from "./voice-read.js";
 import { claudeCart, compareToFinal, failsChecks, mapAnswer, type KeptStep, type PosAnswer, type ScreenCart, type VoiceScreen } from "./voice-pos.js";
-import { dailyLimit, sellingPlaces, usedToday } from "./voice.service.js";
+import { dailyLimit, sellingPlaces, TEST_LIST_LOG, usedToday, type VoiceGroup } from "./voice.service.js";
 import { isRunning, startTestList, testListSize } from "./voice-test-list.js";
 import type { VoiceInput } from "./voice-answer.js";
 import { readByRules } from "./voice-word-rules.js";
+import { buildStockCatalog, compareStock, mapStockAnswer, stockInput, stockWords, type StockPeople } from "./voice-stock.js";
+import type { StockForm } from "./voice-stock-answer.js";
 
 const DAY_MS = 86_400_000;
 const MANILA_MS = 8 * 3_600_000;
 
-export type VoiceWho = "owner" | "managers" | "all";
+/** "inventory" = the owner and the Inventory managers (stock screens only). */
+export type VoiceWho = "owner" | "inventory" | "managers" | "all";
 export type VoiceMode = "learning" | "haiku" | "rules";
 
 /** What an owner's own command word may mean (a fixed list, so a word can never carry anything else to Claude). */
@@ -76,18 +79,23 @@ export interface VoiceSettings {
   places: { id: string; name: string; code: string | null; type: string }[];
 }
 
-const whoOf = (v: string | null | undefined): VoiceWho => (v === "managers" || v === "all" ? v : "owner");
+const whoOf = (v: string | null | undefined, group: VoiceGroup = "pos"): VoiceWho => (v === "managers" || v === "all" || (v === "inventory" && group === "stock") ? v : "owner");
 const modeOf = (v: string | null | undefined): VoiceMode => (v === "haiku" || v === "rules" ? v : "learning");
 
-export async function voiceSettings(storeId: string): Promise<VoiceSettings> {
+/** Which switches a screen follows: the stock screens have their own, apart from selling and prices. */
+export const groupOf = (screen: VoiceScreen): VoiceGroup => (screen === "inventory" ? "stock" : "pos");
+
+export async function voiceSettings(storeId: string, group: VoiceGroup = "pos"): Promise<VoiceSettings> {
+  const stock = group === "stock";
   const [s, places] = await Promise.all([
-    prisma.storeSettings.findUnique({ where: { storeId }, select: { voiceWho: true, voicePractice: true, voiceMode: true, voiceSwitchedAt: true, voiceCommands: true } }),
-    prisma.warehouse.findMany({ where: { storeId, isActive: true }, select: { id: true, name: true, code: true, type: true, voiceOn: true }, orderBy: [{ code: "asc" }, { name: "asc" }] }),
+    prisma.storeSettings.findUnique({ where: { storeId }, select: { voiceWho: true, voicePractice: true, voiceMode: true, voiceSwitchedAt: true, voiceCommands: true, voiceStockWho: true, voiceStockPractice: true, voiceStockMode: true, voiceStockSwitchedAt: true } }),
+    prisma.warehouse.findMany({ where: { storeId, isActive: true }, select: { id: true, name: true, code: true, type: true, voiceOn: true, voiceStockOn: true }, orderBy: [{ code: "asc" }, { name: "asc" }] }),
   ]);
   return {
-    who: whoOf(s?.voiceWho), practice: !!s?.voicePractice, mode: modeOf(s?.voiceMode), switchedAt: s?.voiceSwitchedAt ?? null,
+    who: whoOf(stock ? s?.voiceStockWho : s?.voiceWho, group), practice: !!(stock ? s?.voiceStockPractice : s?.voicePractice),
+    mode: stock ? (s?.voiceStockMode === "haiku" ? "haiku" : "learning") : modeOf(s?.voiceMode), switchedAt: (stock ? s?.voiceStockSwitchedAt : s?.voiceSwitchedAt) ?? null,
     commands: cleanCommands(s?.voiceCommands),
-    on: Object.fromEntries(places.map((p) => [p.id, p.voiceOn])),
+    on: Object.fromEntries(places.map((p) => [p.id, stock ? p.voiceStockOn : p.voiceOn])),
     places: places.filter((p) => p.type !== "BUFFER").map(({ id, name, code, type }) => ({ id, name, code, type })),
   };
 }
@@ -95,16 +103,17 @@ export async function voiceSettings(storeId: string): Promise<VoiceSettings> {
 export interface SettingsPatch { who?: VoiceWho; practice?: boolean; on?: Record<string, boolean> }
 
 /** The owner's switches. Only locations of this business can be switched. */
-export async function saveVoiceSettings(storeId: string, patch: SettingsPatch): Promise<VoiceSettings> {
-  const data: { voiceWho?: string; voicePractice?: boolean } = {};
-  if (patch.who) data.voiceWho = whoOf(patch.who);
-  if (typeof patch.practice === "boolean") data.voicePractice = patch.practice;
+export async function saveVoiceSettings(storeId: string, patch: SettingsPatch, group: VoiceGroup = "pos"): Promise<VoiceSettings> {
+  const stock = group === "stock";
+  const data: { voiceWho?: string; voicePractice?: boolean; voiceStockWho?: string; voiceStockPractice?: boolean } = {};
+  if (patch.who) data[stock ? "voiceStockWho" : "voiceWho"] = whoOf(patch.who, group);
+  if (typeof patch.practice === "boolean") data[stock ? "voiceStockPractice" : "voicePractice"] = patch.practice;
   if (Object.keys(data).length) await prisma.storeSettings.upsert({ where: { storeId }, create: { storeId, ...data }, update: data });
   for (const [id, on] of Object.entries(patch.on ?? {})) {
     if (typeof on !== "boolean") continue;
-    await prisma.warehouse.updateMany({ where: { id, storeId }, data: { voiceOn: on } });
+    await prisma.warehouse.updateMany({ where: { id, storeId }, data: stock ? { voiceStockOn: on } : { voiceOn: on } });
   }
-  return voiceSettings(storeId);
+  return voiceSettings(storeId, group);
 }
 
 /** The owner's own command words (Settings › Voice ordering). Returns the list as saved. */
@@ -120,6 +129,7 @@ export async function saveCommandWords(storeId: string, list: unknown): Promise<
  */
 export function mayUseVoice(who: VoiceWho, role: string, isHead = false): boolean {
   if (["OWNER", "STORE_OWNER", "PLATFORM_ADMIN"].includes(role)) return true;
+  if (who === "inventory") return role === "INVENTORY";
   if (who === "managers") return role === "MANAGER" || role === "INVENTORY" || isHead;
   if (who === "all") return ["MANAGER", "STAFF", "INVENTORY"].includes(role);
   return false;
@@ -173,6 +183,8 @@ export interface StepRequest {
   typed?: string;
   cart?: ScreenCart | null;
   previous?: string;
+  /** Stock screens: which form the words were said on. */
+  form?: StockForm;
 }
 
 export type StepReader = ReaderKind | "rules";
@@ -191,9 +203,25 @@ export interface StepResult {
   ms: number;
 }
 
+/** The porters, suppliers and open supplier orders a stock sentence may name at one place (a store's own porters and those who work everywhere). */
+export async function stockPeople(storeId: string, locationId: string): Promise<StockPeople> {
+  const [porters, suppliers, used, orders] = await Promise.all([
+    prisma.kargador.findMany({ where: { storeId, isActive: true, OR: [{ homeLocationId: locationId }, { homeLocationId: null }] }, select: { id: true, name: true }, orderBy: { name: "asc" }, take: 60 }),
+    prisma.supplier.findMany({ where: { storeId }, select: { name: true }, orderBy: { name: "asc" }, take: 60 }),
+    prisma.stockIn.findMany({ where: { storeId, supplierName: { not: null } }, select: { supplierName: true }, distinct: ["supplierName"], orderBy: { createdAt: "desc" }, take: 40 }),
+    prisma.purchaseOrder.findMany({ where: { storeId, locationId, status: { in: ["OPEN", "PARTLY"] } }, select: { id: true, docNumber: true, supplierName: true, lines: { select: { productId: true, quantity: true, receivedQty: true } } }, orderBy: { createdAt: "desc" }, take: 20 }),
+  ]);
+  const productIds = [...new Set(orders.flatMap((o) => o.lines.map((l) => l.productId)))];
+  const loose = new Set((productIds.length ? await prisma.product.findMany({ where: { storeId, id: { in: productIds }, stockBaseUnit: "g", stockBaseQuantity: 1 }, select: { id: true } }) : []).map((p) => p.id));
+  return {
+    porters, suppliers: cleanWords([...suppliers.map((s) => s.name), ...used.map((s) => s.supplierName ?? "")]).slice(0, 60),
+    orders: orders.map((o) => ({ id: o.id, docNumber: o.docNumber, supplierName: o.supplierName, lines: o.lines.filter((l) => l.quantity > l.receivedQty).map((l) => ({ productId: l.productId, left: l.quantity - l.receivedQty, loose: loose.has(l.productId) })) })),
+  };
+}
+
+const readOf = (r: ReadResult<unknown>, answer: PosAnswer | null): StepRead => ({ reader: r.reader, model: r.model, ms: r.ms, error: r.error, answer, check: r.error ? null : failsChecks(answer) });
 const toRead = (r: ReadResult, ids: CatalogIds, lineKeys: Map<string, string>): StepRead => {
-  const answer = r.answer ? mapAnswer(r.answer, ids, lineKeys) : null;
-  return { reader: r.reader, model: r.model, ms: r.ms, error: r.error, answer, check: r.error ? null : failsChecks(answer) };
+  return readOf(r, r.answer ? mapAnswer(r.answer, ids, lineKeys) : null);
 };
 
 /** Shadow reads still running, so tests can wait for them. */
@@ -206,7 +234,10 @@ export async function voiceStep(req: StepRequest, env: NodeJS.ProcessEnv = proce
   const built = await screenCatalog(req.storeId, req.locationId, req.screen);
   if (!built) return null;
   const { catalog, ids } = built;
-  const settings = await voiceSettings(req.storeId);
+  const group = groupOf(req.screen);
+  const settings = await voiceSettings(req.storeId, group);
+  const stock = group === "stock" ? buildStockCatalog(catalog, ids, await stockPeople(req.storeId, req.locationId)) : null;
+  const words = stock ? stockWords(stock.catalog) : catalogWords(catalog);
 
   // 1. Listen: the main service, then the next one when it fails (an outage costs one more second, not the sale).
   const heard: HeardResult[] = [];
@@ -214,7 +245,7 @@ export async function voiceStep(req: StepRequest, env: NodeJS.ProcessEnv = proce
   let service: string | null = req.typed ? "typed" : null;
   if (req.clip && !text) {
     for (const id of listenOrder(env)) {
-      const h = await listenWith(id, req.clip, catalogWords(catalog), env);
+      const h = await listenWith(id, req.clip, words, env);
       heard.push(h);
       if (h.text) { text = h.text; service = h.service; break; }
       if (h.error === "Heard nothing.") break; // the service worked: there were no words
@@ -229,6 +260,15 @@ export async function voiceStep(req: StepRequest, env: NodeJS.ProcessEnv = proce
     cart,
     previous: (req.previous ?? "").slice(0, 400),
     transcript: text ?? "",
+  };
+  const forStock = stock ? stockInput(req.form ?? "home", req.cart, ids, req.previous ?? "", text ?? "") : null;
+  /** One reader on this sentence, by the rules of the screen it was said on. */
+  const readBy = async (kind: ReaderKind, extra?: string): Promise<StepRead> => {
+    if (stock && forStock) {
+      const r = await readStockSentence(kind, stock.catalog, forStock, env, extra);
+      return readOf(r, r.answer ? mapStockAnswer(r.answer, ids, stock.stockIds) : null);
+    }
+    return toRead(await readSentence(kind, catalog, input, env, extra), ids, lineKeys);
   };
   const reads: StepRead[] = [];
   let main: StepRead | null = null;
@@ -251,11 +291,11 @@ export async function voiceStep(req: StepRequest, env: NodeJS.ProcessEnv = proce
   if (text && settings.mode === "rules" && rules && !rules.check) main = rules;
   if (text && !main) {
     const first: ReaderKind = settings.mode === "learning" ? "strong" : "fast";
-    main = toRead(await readSentence(first, catalog, input, env, first === "fast" ? await extraFor("fast") : own), ids, lineKeys);
+    main = await readBy(first, first === "fast" ? await extraFor("fast") : own);
     reads.push(main);
     // Haiku's answer failed the app checks (or Haiku failed): Sonnet reads it and its answer is shown.
     if (first === "fast" && (main.error || main.check)) {
-      const backup = toRead(await readSentence("strong", catalog, input, env, own), ids, lineKeys);
+      const backup = await readBy("strong", own);
       reads.push(backup);
       if (!backup.error && !backup.check) main = backup;
     }
@@ -277,7 +317,7 @@ export async function voiceStep(req: StepRequest, env: NodeJS.ProcessEnv = proce
       seconds: req.seconds ?? null, mic: req.mic?.slice(0, 120) ?? null, typed: req.typed ?? null,
       heard: heard as unknown as object,
       read: reads.map((r) => ({ ...r, main: r === main, ...(r === rules && r !== main ? { shadow: true } : {}) })) as unknown as object,
-      check: { mode: settings.mode, practice: settings.practice, ms, text, previous: input.previous || null, cartLines: cart.lines.length } as unknown as object,
+      check: { mode: settings.mode, practice: settings.practice, ms, text, previous: input.previous || null, cartLines: cart.lines.length, ...(forStock ? { form: forStock.form } : {}) } as unknown as object,
     },
     select: { id: true },
   });
@@ -285,7 +325,7 @@ export async function voiceStep(req: StepRequest, env: NodeJS.ProcessEnv = proce
   // 3. Learning: Haiku reads the same words quietly; its answer is kept for "Haiku matches the final cart".
   if (text && settings.mode === "learning" && readerReady(env)) {
     const p = (async () => {
-      const shadow = toRead(await readSentence("fast", catalog, input, env, await extraFor("fast")), ids, lineKeys);
+      const shadow = await readBy("fast", await extraFor("fast"));
       const now = await prisma.voiceLog.findUnique({ where: { id: row.id }, select: { read: true } });
       if (!now) return;
       await prisma.voiceLog.update({ where: { id: row.id }, data: { read: [...((now.read ?? []) as unknown[]), { ...shadow, main: false, shadow: true }] as unknown as object } });
@@ -353,6 +393,9 @@ export async function storeExamples(storeId: string, ids: CatalogIds, now = new 
   return text;
 }
 
+/** Voice log rows that are tests, not something said on a screen. */
+const NOT_STEPS = ["test", ...Object.values(TEST_LIST_LOG)];
+
 /** The name the voice log shows for a sentence our own word rules read. */
 export const RULES_NAME = "word rules";
 
@@ -366,7 +409,7 @@ export interface LearnedWord { kind: "product" | "customer"; word: string; targe
 /** What the seller kept on the card (for the learning goals), plus words learned from their picks. */
 export async function saveKept(storeId: string, id: string, kept: KeptStep, learned: LearnedWord[] = [], userId?: string): Promise<boolean> {
   // Only the login that spoke may say what was kept (the screen sends it right after its own step).
-  const row = await prisma.voiceLog.findFirst({ where: { id, storeId, ...(userId ? { userId } : {}), screen: { notIn: ["test", "test-list"] } }, select: { id: true, check: true, typed: true, read: true } });
+  const row = await prisma.voiceLog.findFirst({ where: { id, storeId, ...(userId ? { userId } : {}), screen: { notIn: NOT_STEPS } }, select: { id: true, check: true, typed: true, read: true } });
   if (!row) return false;
   const before = (row.check ?? {}) as Record<string, unknown>;
   await prisma.voiceLog.update({ where: { id: row.id }, data: { check: { ...before, kept } as unknown as object } });
@@ -492,12 +535,15 @@ export interface Progress {
   wordRules: WordRulesProgress;
 }
 
-/** "When to switch": the five goals, from the voice log of the selling screens. */
-export async function learningProgress(storeId: string, now = new Date()): Promise<Progress> {
-  const settings = await voiceSettings(storeId);
+/** "When to switch": the five goals, from the voice log of the selling screens, or of the stock screens on their own. */
+export async function learningProgress(storeId: string, now = new Date(), group: VoiceGroup = "pos"): Promise<Progress> {
+  const settings = await voiceSettings(storeId, group);
+  const stock = group === "stock";
+  const compare = stock ? compareStock : compareToFinal;
+  const listSize = testListSize(group);
   const since = new Date(now.getTime() - 30 * DAY_MS);
   const rows = await prisma.voiceLog.findMany({
-    where: { storeId, screen: { in: ["pos", "preorder"] }, createdAt: { gte: since } },
+    where: { storeId, screen: { in: stock ? ["inventory"] : ["pos", "preorder"] }, createdAt: { gte: since } },
     select: { createdAt: true, heard: true, read: true, check: true },
     orderBy: { createdAt: "asc" },
   });
@@ -514,8 +560,8 @@ export async function learningProgress(storeId: string, now = new Date()): Promi
       rulesRead: !!byRules,
       rules: kept && byRules ? compareToFinal(byRules.answer, kept) : null,
       at: r.createdAt, day: dayOf(r.createdAt), learning: (check.mode ?? "learning") === "learning", practice: !!check.practice,
-      fast: kept && fast ? compareToFinal(fast.answer, kept) : null,
-      strong: kept && strong ? compareToFinal(strong.answer, kept) : null,
+      fast: kept && fast ? compare(fast.answer, kept) : null,
+      strong: kept && strong ? compare(strong.answer, kept) : null,
       fastMs: fast && !fast.error ? listenMs + fast.ms : null,
     };
   });
@@ -531,7 +577,7 @@ export async function learningProgress(storeId: string, now = new Date()): Promi
   const times = last14.map((s) => s.fastMs).filter((x): x is number => x !== null);
   const speedS = times.length ? Math.round(times.reduce((a, b) => a + b, 0) / times.length / 100) / 10 : null;
   const under6 = pct(times.filter((t) => t < 6000).length, times.length);
-  const tl = await lastTestList(storeId);
+  const tl = await lastTestList(storeId, group);
 
   // Word rules (phase 3): 50 right in a row, then a week with no miss, and only after Haiku took over.
   const judged = steps.filter((s) => s.rules && !s.practice);
@@ -552,9 +598,9 @@ export async function learningProgress(storeId: string, now = new Date()): Promi
 
   const goals: Goal[] = [
     { id: "use", label: "Enough real use", done: days >= 14 && learningSteps.length >= 300, now: `${days} days · ${learningSteps.length} voice steps`, goal: "14 days and 300 voice steps" },
-    { id: "match", label: "Haiku matches the final cart", done: haikuMatch !== null && haikuMatch >= 95 && compared.length >= 50, now: haikuMatch === null ? "Not yet" : `${haikuMatch}% of ${compared.length}`, goal: "95% (last 14 days)" },
-    { id: "money", label: "Price and customer right", done: priceCustomer !== null && priceCustomer >= 99, now: priceCustomer === null ? "Not yet" : `${priceCustomer}%`, goal: "99% (last 14 days)" },
-    { id: "list", label: "Test list", done: !!tl && tl.right === tl.total && tl.total === testListSize(), now: tl ? `${tl.right}/${tl.total}` : "Not run yet", goal: `${testListSize()}/${testListSize()}` },
+    { id: "match", label: stock ? "Haiku matches the form as kept" : "Haiku matches the final cart", done: haikuMatch !== null && haikuMatch >= 95 && compared.length >= 50, now: haikuMatch === null ? "Not yet" : `${haikuMatch}% of ${compared.length}`, goal: "95% (last 14 days)" },
+    { id: "money", label: stock ? "Numbers right" : "Price and customer right", done: priceCustomer !== null && priceCustomer >= 99, now: priceCustomer === null ? "Not yet" : `${priceCustomer}%`, goal: "99% (last 14 days)" },
+    { id: "list", label: "Test list", done: !!tl && tl.right === tl.total && tl.total === listSize, now: tl ? `${tl.right}/${tl.total}` : "Not run yet", goal: `${listSize}/${listSize}` },
     { id: "speed", label: "Speed", done: speedS !== null && speedS < 4 && (under6 ?? 0) >= 90, now: speedS === null ? "Not yet" : `${speedS} s average · ${under6}% under 6 s`, goal: "under 4 s, 9 in 10 under 6 s" },
   ];
 
@@ -581,25 +627,27 @@ export async function learningProgress(storeId: string, now = new Date()): Promi
  * The owner's tap: Switch to Haiku (only when every goal is met), Turn on word rules (only when its goals are met),
  * or go back a step (any time: word rules → Haiku, Haiku → Sonnet).
  */
-export async function switchMode(storeId: string, to: VoiceMode): Promise<{ ok: true; mode: VoiceMode } | { ok: false; message: string }> {
+export async function switchMode(storeId: string, to: VoiceMode, group: VoiceGroup = "pos"): Promise<{ ok: true; mode: VoiceMode } | { ok: false; message: string }> {
+  if (to === "rules" && group === "stock") return { ok: false, message: "Word rules are for the selling screens only." };
   if (to !== "learning") {
-    const p = await learningProgress(storeId);
+    const p = await learningProgress(storeId, new Date(), group);
     if (to === "haiku" && p.mode === "learning" && !p.ready) return { ok: false, message: "Not ready yet: every goal in Learning progress must have a tick first." };
     if (to === "rules" && !p.wordRules.ready) return { ok: false, message: "Not ready yet: every goal in Word rules must have a tick first." };
   }
-  await prisma.storeSettings.upsert({ where: { storeId }, create: { storeId, voiceMode: to, voiceSwitchedAt: new Date() }, update: { voiceMode: to, voiceSwitchedAt: new Date() } });
+  const data = group === "stock" ? { voiceStockMode: to, voiceStockSwitchedAt: new Date() } : { voiceMode: to, voiceSwitchedAt: new Date() };
+  await prisma.storeSettings.upsert({ where: { storeId }, create: { storeId, ...data }, update: data });
   return { ok: true, mode: to };
 }
 
 // ─────────────────────────────── the test list, kept ───────────────────────────────
 
 /** A finished "Run the test list" (Haiku), kept in the voice log so the result outlives a server restart. */
-export async function keepTestList(storeId: string, run: { reader: ReaderKind; model: string; right: number; total: number; avgMs: number; wrong: unknown[]; stopped: string | null }): Promise<void> {
-  await prisma.voiceLog.create({ data: { storeId, userId: "system", screen: "test-list", heard: [], read: [run] as unknown as object } });
+export async function keepTestList(storeId: string, run: { reader: ReaderKind; model: string; right: number; total: number; avgMs: number; wrong: unknown[]; stopped: string | null }, group: VoiceGroup = "pos"): Promise<void> {
+  await prisma.voiceLog.create({ data: { storeId, userId: "system", screen: TEST_LIST_LOG[group], heard: [], read: [run] as unknown as object } });
 }
 
-export async function lastTestList(storeId: string): Promise<{ right: number; total: number; at: string | null } | null> {
-  const rows = await prisma.voiceLog.findMany({ where: { storeId, screen: "test-list" }, orderBy: { createdAt: "desc" }, take: 10, select: { read: true, createdAt: true } });
+export async function lastTestList(storeId: string, group: VoiceGroup = "pos"): Promise<{ right: number; total: number; at: string | null } | null> {
+  const rows = await prisma.voiceLog.findMany({ where: { storeId, screen: TEST_LIST_LOG[group] }, orderBy: { createdAt: "desc" }, take: 10, select: { read: true, createdAt: true } });
   for (const r of rows) {
     const run = ((r.read ?? []) as unknown as { reader: ReaderKind; right: number; total: number; stopped: string | null }[])[0];
     if (run && run.reader === "fast" && !run.stopped) return { right: run.right, total: run.total, at: r.createdAt.toISOString() };
@@ -616,16 +664,17 @@ const testListLooked = new Map<string, number>();
  * without the owner tapping. Called when a selling screen asks for the voice status (the server sleeps at night, so
  * there is no clock to hang it on); looks at most once an hour per business. Returns true when a run was started.
  */
-export async function refreshTestList(storeId: string, mode: VoiceMode, env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<boolean> {
+export async function refreshTestList(storeId: string, mode: VoiceMode, env: NodeJS.ProcessEnv = process.env, now = Date.now(), group: VoiceGroup = "pos"): Promise<boolean> {
   if (!readerReady(env)) return false;
-  if (now - (testListLooked.get(storeId) ?? 0) < HOUR_MS) return false;
-  testListLooked.set(storeId, now);
+  const key = `${storeId}:${group}`;
+  if (now - (testListLooked.get(key) ?? 0) < HOUR_MS) return false;
+  testListLooked.set(key, now);
   if (isRunning(storeId)) return false;
-  const last = await lastTestList(storeId);
+  const last = await lastTestList(storeId, group);
   const every = mode === "learning" ? DAY_MS : 7 * DAY_MS;
   if (last?.at && now - Date.parse(last.at) < every) return false;
   // Two at a time (the owner's own run uses four): it shares the Claude account's requests a minute with real orders.
-  startTestList(storeId, "fast", { model: readerModel("fast", env).model, concurrency: 2, onDone: (run) => keepTestList(storeId, run) });
+  startTestList(storeId, "fast", { model: readerModel("fast", env).model, concurrency: 2, group, onDone: (run) => keepTestList(storeId, run, group) });
   return true;
 }
 
@@ -634,7 +683,7 @@ export async function refreshTestList(storeId: string, mode: VoiceMode, env: Nod
 /** The last voice steps on every screen (owner): who spoke, where, the words heard, what the card said, what was kept. */
 export async function voiceLogList(storeId: string, limit = 100) {
   const rows = await prisma.voiceLog.findMany({
-    where: { storeId, screen: { notIn: ["test", "test-list"] } }, orderBy: { createdAt: "desc" }, take: Math.min(200, Math.max(1, limit)),
+    where: { storeId, screen: { notIn: NOT_STEPS } }, orderBy: { createdAt: "desc" }, take: Math.min(200, Math.max(1, limit)),
     select: { id: true, createdAt: true, userId: true, locationId: true, screen: true, typed: true, heard: true, read: true, check: true },
   });
   const users = await prisma.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.userId))] } }, select: { id: true, name: true } });

@@ -17,6 +17,8 @@ import StoreBar from "./StoreBar";
 import SignCapture, { type KargadorOption, type SignatureOut } from "./SignCapture";
 import { askText } from "../../lib/ask";
 import { printSlip, type Slip } from "../../lib/slip-print";
+import { usePosKeys } from "../../lib/pos-keys";
+import { useVoiceForm } from "./VoiceForm";
 
 interface Product { id: string; name: string; stockBaseUnit: string | null; stockBaseQuantity: number | null; stockConversionFamily: string | null; isActive?: boolean }
 interface Location { id: string; name: string; code: string | null; isActive: boolean }
@@ -135,6 +137,46 @@ export default function ResackPanel() {
   const outsValid = outs.length > 0 && outs.every((o, i) => o.productId && (outUnits[i] ?? 0) > 0);
   const readyToSign = gramsIn > 0 && outsValid && gramsOut <= gramsIn && !!(finishing?.kargador?.id ?? kargadorId);
 
+  // Voice (2026-12-25): "isang sako Mango, lumabas limang five kilo, si Boy" fills the rows and the porter. Said on the
+  // first view it opens the form. Next and the porter's signature stay taps.
+  const posKeys = usePosKeys();
+  const amounts = (rows: OutRow[]) => rows.filter((r) => r.productId).map((r) => [r.productId, Number(r.amount.replace(",", ".")) || 0] as const);
+  const voice = useVoiceForm<{ open: boolean; ins: OutRow[]; outs: OutRow[]; kargadorId: string }>({
+    kind: "resack", locationId, placeName: here?.name ?? "", keys: posKeys.on,
+    hidden: !chosen || !locationId || signing || !products.length,
+    getCtx: () => ({
+      kind: "resack", here: locationId, locations: here ? [{ id: here.id, name: here.name, code: here.code, type: "STORE" }] : [], finishing: !!finishing,
+      porters: kargadors.map((k) => ({ id: k.id, name: k.name })),
+      now: Object.fromEntries([...(finishing ? [] : amounts(ins)), ...amounts(outs)]),
+      side: Object.fromEntries([...outs.map((o) => [o.productId, "out"] as const), ...(finishing ? [] : ins.map((o) => [o.productId, "in"] as const))]),
+      items: products.map((p) => ({ id: p.id, name: p.name, loose: isLoose(p), priceMinor: 0, costMinor: null, stock: { [locationId]: stock[p.id] ?? 0 }, tracked: true })),
+    }),
+    snapshot: () => ({ open: !!mode, ins, outs, kargadorId }),
+    restore: (s) => { if (!finishing) { setMode(s.open ? "now" : null); setIns(s.ins); } setOuts(s.outs); setKargadorId(s.kargadorId); },
+    isEmpty: (s) => !s.kargadorId && [...s.ins, ...s.outs].every((r) => !r.productId),
+    // A resack being finished keeps its own lines; a new one has one per store.
+    keepAs: chosen && locationId && products.length ? (finishing ? `resack-finish:${finishing.id}` : `resack:${locationId}`) : "",
+    lines: () => [...(finishing ? [] : ins.map((r, i) => ({ key: `in-${i}`, ...r }))), ...outs.map((r, i) => ({ key: `out-${i}`, ...r }))].map((r) => ({ key: r.key, productId: r.productId, qty: Number(r.amount.replace(",", ".")) || 0 })),
+    apply: async (plan) => {
+      const said: string[] = [];
+      const word = (id: string, n: number | null) => { const p = byId.get(id); return `${p?.name ?? "Rice"}${n !== null ? ` ${isLoose(p) ? `${n} kg` : n}` : ""}`; };
+      const put = (rows: OutRow[], lines: { productId: string; qty: number | null }[], blank: string): OutRow[] => {
+        let next = plan.clear ? [] : rows.filter((r) => r.productId && !plan.removes.includes(r.productId));
+        for (const l of lines) {
+          const amount = l.qty !== null ? String(l.qty) : null;
+          next = next.some((r) => r.productId === l.productId) ? next.map((r) => (r.productId === l.productId ? { ...r, amount: amount ?? r.amount } : r)) : [...next, { productId: l.productId, amount: amount ?? "" }];
+        }
+        return next.length ? next.slice(0, 10) : [{ productId: "", amount: blank }];
+      };
+      if (!finishing) { setReceipt(null); setMode("now"); setIns(put(ins, plan.ins, "1")); }
+      setOuts(put(outs, plan.outs, ""));
+      if (plan.clear) { setKargadorId(""); said.push("form cleared"); }
+      said.push(...plan.removes.map((id) => `${word(id, null)} taken off`), ...plan.ins.map((l) => `${word(l.productId, l.qty)} in`), ...plan.outs.map((l) => `${word(l.productId, l.qty)} out`));
+      if (plan.porterId) { setKargadorId(plan.porterId); said.push(`porter ${kargadors.find((k) => k.id === plan.porterId)?.name ?? ""}`); }
+      return said.length ? `Filled: ${said.join(", ")}. Check it, then tap Next.` : null;
+    },
+  });
+
   const reset = () => {
     setMode(null); setFinishing(null); setSigning(false); setIns([{ productId: "", amount: "1" }]);
     setOuts([{ productId: "", amount: "" }]); setKargadorId("");
@@ -171,10 +213,11 @@ export default function ResackPanel() {
     const r = await sendStep(path, body, `Resack ${inProduct?.name ?? ""}${ins.length > 1 && !finishing ? ` + ${ins.length - 1} more` : ""}`.trim(), offline);
     setBusy(false);
     // No signal: the resack waits on the tablet, and its receipt still prints now.
-    if (r.status === "queued") { reset(); setReceipt(offline); return; }
+    if (r.status === "queued") { voice.saved(); reset(); setReceipt(offline); return; }
     const data = r.data as ApiBody | null;
     if (!r.ok) { setSigning(false); setError(errText(data, "Did not go through")); return; }
     toast(data?.needsApproval ? "Done — short by more than 1%, the owner was told" : "Resack done");
+    voice.saved();
     reset();
     setReceipt({ ...slip, reference: String(data?.docNumber ?? "") || null });
     await Promise.all([loadJobs(), loadStock()]);
@@ -235,7 +278,11 @@ export default function ResackPanel() {
     <div style={{ fontSize: 18 }}>
       <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
         <h1 className="h4 mb-0">Resack</h1>
+        {voice.speak("inline")}
       </div>
+      {voice.overlays}
+      {voice.floating}
+      {!signing && voice.kept}
       <StoreBar locations={locations} value={locationId} homeLocationId={homeLocationId} locked={!!(mode || finishing)}
         lockedNote="Finish or go back from this resack to switch store." onPick={(id) => { setLocationId(id); reset(); setReceipt(null); }} />
       {error && <div className="alert alert-danger py-2" role="alert">{error}</div>}
@@ -360,7 +407,7 @@ export default function ResackPanel() {
             )}
 
             <div className="d-flex justify-content-between mt-3">
-              <button type="button" className="btn btn-outline-secondary btn-lg" onClick={reset}>Back</button>
+              <button type="button" className="btn btn-outline-secondary btn-lg" onClick={() => { voice.saved(); reset(); }}>Back</button>
               <button type="button" className="btn btn-success btn-lg" disabled={!readyToSign || (!finishing && !insValid)} onClick={() => setSigning(true)}>Next</button>
             </div>
           </div>

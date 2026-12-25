@@ -28,6 +28,7 @@ interface Setup {
   dailyLimit: number;
   rulesVersion: string;
   testListSize: number;
+  stockListSize?: number;
   places: { id: string; name: string; code: string | null; sellPerKilo: boolean }[];
 }
 interface Heard { service: string; model: string; ms: number; text: string | null; error: string | null }
@@ -100,19 +101,12 @@ export default function VoiceTest() {
   const [result, setResult] = useState<TestRow | null>(null);
   const [said, setSaid] = useState("");
   const [history, setHistory] = useState<History | null>(null);
-  const [runs, setRuns] = useState<Run[]>([]);
-  const [listRunning, setListRunning] = useState(false);
-  const [listProblem, setListProblem] = useState<string | null>(null);
   const rec = useRef<Recording | null>(null);
   const speakRef = useRef<HTMLButtonElement | null>(null);
 
   const loadHistory = useCallback(async () => {
     try { setHistory(await call<History>("tests")); } catch { /* the score waits for the next test */ }
   }, []);
-  const loadRuns = useCallback(async () => {
-    try { const r = await call<{ running: boolean; runs: Run[] }>("test-list"); setRuns(r.runs); setListRunning(r.running); } catch { /* shown on the next try */ }
-  }, []);
-
   useEffect(() => {
     void (async () => {
       try {
@@ -123,15 +117,7 @@ export default function VoiceTest() {
       } catch (e) { setSetupProblem(e instanceof Error ? e.message : "Could not load the voice test."); }
     })();
     void loadHistory();
-    void loadRuns();
-  }, [loadHistory, loadRuns]);
-
-  // The test list runs on the server for a few minutes: ask how far it is every 3 s while it runs.
-  useEffect(() => {
-    if (!listRunning) return;
-    const t = window.setInterval(() => void loadRuns(), 3000);
-    return () => window.clearInterval(t);
-  }, [listRunning, loadRuns]);
+  }, [loadHistory]);
 
   // The microphone list. Names show only after the microphone was allowed once (the first Speak).
   const refreshMics = useCallback(async () => {
@@ -266,12 +252,6 @@ export default function VoiceTest() {
     setResult({ ...result, check: next });
     try { await call(`test/${encodeURIComponent(result.id)}/check`, { method: "POST", body: patch }); void loadHistory(); }
     catch (e) { setResult({ ...result, check: before }); setProblem(e instanceof Error ? e.message : "The mark was not saved. Try again."); }
-  };
-
-  const runList = async (reader: ReaderKind, only?: string[]) => {
-    setListProblem(null);
-    try { const r = await call<{ running: boolean; runs: Run[] }>("test-list", { method: "POST", body: { reader, ...(only ? { only } : {}) } }); setRuns(r.runs); setListRunning(true); }
-    catch (e) { setListProblem(e instanceof Error ? e.message : "Did not start. Try again."); }
   };
 
   if (setupProblem) return <div className="alert alert-danger" role="alert">{setupProblem}</div>;
@@ -507,41 +487,67 @@ export default function VoiceTest() {
         )}
       </section>
 
-      {/* 6. The plan's 257 typed sentences on the real Claude */}
-      <section className="vt-card" aria-labelledby="vt-list">
-        <h3 id="vt-list" className="vt-title">Test list ({setup.testListSize} typed sentences)</h3>
-        <p className="mb-2">Checks Claude on the real service with the plan&apos;s sentences and answers. Takes a few minutes. Not counted in the daily limit.</p>
-        <div className="vt-choice-row">
-          {(["fast", "strong"] as const).map((k) => (
-            <button key={k} type="button" className="btn btn-outline-primary btn-lg vt-btn" disabled={listRunning || !setup.reader.ready} onClick={() => void runList(k)}>
-              Run on {modelName(k === "fast" ? setup.reader.fast : setup.reader.strong)}
-            </button>
-          ))}
-        </div>
-        {listProblem && <div className="alert alert-warning mt-2 mb-0" role="alert">{listProblem}</div>}
-        {runs.map((r) => (
-          <div key={r.reader} className="vt-run" aria-live="polite">
-            <div className="vt-heard-head">
-              <strong>{modelName(r.model)}</strong>
-              <span>{r.finishedAt ? `${r.right} of ${r.total} right` : `${r.done} of ${r.total} done · ${r.right} right`} · {seconds(r.avgMs)} each</span>
-            </div>
-            {!r.finishedAt && (
-              <div className="vt-progress is-blue" role="progressbar" aria-label={`${modelName(r.model)} test list`} aria-valuemin={0} aria-valuemax={r.total} aria-valuenow={r.done}>
-                <i style={{ width: `${r.total ? Math.round((r.done / r.total) * 100) : 0}%` }}></i>
-              </div>
-            )}
-            {r.stopped && <p className="text-danger mb-1">Stopped: {r.stopped}</p>}
-            {r.finishedAt && r.wrong.length > 0 && (
-              <details className="vt-wrong">
-                <summary>See the {r.wrong.length} wrong</summary>
-                <ul>{r.wrong.map((w) => <li key={w.id}><strong>{w.id}</strong> “{w.sentence}” · {w.why.join("; ")}</li>)}</ul>
-                <button type="button" className="btn btn-outline-primary btn-lg vt-btn mt-2" disabled={listRunning} onClick={() => void runList(r.reader, r.wrong.map((w) => w.id))}>Run the wrong ones again</button>
-              </details>
-            )}
-            {r.finishedAt && !r.stopped && r.wrong.length === 0 && <p className="vt-ok mb-0"><i className="bi bi-check-circle-fill" aria-hidden="true"></i> All right</p>}
-          </div>
-        ))}
-      </section>
+      {/* 6. The typed sentences on the real Claude: the plan's 257 for selling, and the stock screens' own */}
+      <TestList group="pos" title={`Test list (${setup.testListSize} typed sentences)`} reader={setup.reader} />
+      {!!setup.stockListSize && <TestList group="stock" title={`Stock test list (${setup.stockListSize} typed sentences)`} reader={setup.reader} />}
     </div>
+  );
+}
+
+/** One list of typed sentences on the real Claude, with the last run per reader. */
+function TestList({ group, title, reader }: { group: "pos" | "stock"; title: string; reader: Setup["reader"] }) {
+  const [runs, setRuns] = useState<Run[]>([]);
+  const [listRunning, setListRunning] = useState(false);
+  const [listProblem, setListProblem] = useState<string | null>(null);
+  const loadRuns = useCallback(async () => {
+    try { const r = await call<{ running: boolean; runs: Run[] }>(`test-list?group=${group}`); setRuns(r.runs); setListRunning(r.running); } catch { /* shown on the next try */ }
+  }, [group]);
+  useEffect(() => { void loadRuns(); }, [loadRuns]);
+  // The test list runs on the server for a few minutes: ask how far it is every 3 s while it runs.
+  useEffect(() => {
+    if (!listRunning) return;
+    const t = window.setInterval(() => void loadRuns(), 3000);
+    return () => window.clearInterval(t);
+  }, [listRunning, loadRuns]);
+  const runList = async (kind: ReaderKind, only?: string[]) => {
+    setListProblem(null);
+    try { const r = await call<{ running: boolean; runs: Run[] }>("test-list", { method: "POST", body: { group, reader: kind, ...(only ? { only } : {}) } }); setRuns(r.runs); setListRunning(true); }
+    catch (e) { setListProblem(e instanceof Error ? e.message : "Did not start. Try again."); }
+  };
+  return (
+    <section className="vt-card" aria-labelledby={`vt-list-${group}`}>
+      <h3 id={`vt-list-${group}`} className="vt-title">{title}</h3>
+      <p className="mb-2">Checks Claude on the real service with these sentences and their answers. Takes a few minutes. Not counted in the daily limit.</p>
+      <div className="vt-choice-row">
+        {(["fast", "strong"] as const).map((k) => (
+          <button key={k} type="button" className="btn btn-outline-primary btn-lg vt-btn" disabled={listRunning || !reader.ready} onClick={() => void runList(k)}>
+            Run on {modelName(k === "fast" ? reader.fast : reader.strong)}
+          </button>
+        ))}
+      </div>
+      {listProblem && <div className="alert alert-warning mt-2 mb-0" role="alert">{listProblem}</div>}
+      {runs.map((r) => (
+        <div key={r.reader} className="vt-run" aria-live="polite">
+          <div className="vt-heard-head">
+            <strong>{modelName(r.model)}</strong>
+            <span>{r.finishedAt ? `${r.right} of ${r.total} right` : `${r.done} of ${r.total} done · ${r.right} right`} · {seconds(r.avgMs)} each</span>
+          </div>
+          {!r.finishedAt && (
+            <div className="vt-progress is-blue" role="progressbar" aria-label={`${modelName(r.model)} test list`} aria-valuemin={0} aria-valuemax={r.total} aria-valuenow={r.done}>
+              <i style={{ width: `${r.total ? Math.round((r.done / r.total) * 100) : 0}%` }}></i>
+            </div>
+          )}
+          {r.stopped && <p className="text-danger mb-1">Stopped: {r.stopped}</p>}
+          {r.finishedAt && r.wrong.length > 0 && (
+            <details className="vt-wrong">
+              <summary>See the {r.wrong.length} wrong</summary>
+              <ul>{r.wrong.map((w) => <li key={w.id}><strong>{w.id}</strong> “{w.sentence}” · {w.why.join("; ")}</li>)}</ul>
+              <button type="button" className="btn btn-outline-primary btn-lg vt-btn mt-2" disabled={listRunning} onClick={() => void runList(r.reader, r.wrong.map((w) => w.id))}>Run the wrong ones again</button>
+            </details>
+          )}
+          {r.finishedAt && !r.stopped && r.wrong.length === 0 && <p className="vt-ok mb-0"><i className="bi bi-check-circle-fill" aria-hidden="true"></i> All right</p>}
+        </div>
+      ))}
+    </section>
   );
 }
