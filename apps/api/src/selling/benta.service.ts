@@ -32,7 +32,7 @@ import { addForTrip, deductStock, InsufficientStockError, recordMovement, releas
 import { bookProfitShare, chargeSale } from "../payable/charges.js";
 import { shortsBecomeSale, walkInLines, WalkInTaken } from "../counts/count-walk-in.js";
 import { seesCost } from "../domain/cost-redact.js";
-import { applyReceipt, loadOpenOrder } from "../purchase-orders/receive.js";
+import { applyReceipt, loadOpenOrder, undoReceipt } from "../purchase-orders/receive.js";
 import { coverShortage, deductWithBuffer } from "../domain/buffer.js";
 import { formatOrderNumber } from "../domain/order-number.js";
 import { resolveLinePrice, PriceOverrideError } from "../domain/price-override.js";
@@ -127,6 +127,16 @@ export interface BentaInput {
   promoCode?: { code?: unknown; offMinor?: unknown; phone?: unknown } | null;
   /** The senior citizen or PWD discount on this sale: whose it is, what the booklet says they used this week, and the money off they were told. */
   statutory?: { type?: unknown; id?: unknown; name?: unknown; usedMinor?: unknown; offMinor?: unknown } | null;
+}
+
+/** A Stock in typed from a photo of paper: the paper's own number and date, and a key that makes it save once only. */
+export interface PaperIn { no: string | null; date: string | null; key: string }
+
+/** A sale typed from a photo of paper (papers/): the photo is already kept, and the person said where its cash is. */
+export interface PaperSale {
+  paperId: string;
+  /** In the drawer now, already counted on the day of the sale, or with the owner. */
+  cash: "drawer" | "counted" | "owner";
 }
 
 export interface BentaSaleView {
@@ -436,8 +446,11 @@ export class BentaService {
   }
 
   /** `fromCount`: the sale records a count's shortages (see sellCountShorts); only the server sets it. */
-  async sell(storeId: string, actor: Actor, input: BentaInput, internal: { fromCount?: { countId: string; countDoc: string; lineIds: string[] } } = {}): Promise<BentaResult<BentaSaleView>> {
+  async sell(storeId: string, actor: Actor, input: BentaInput, internal: { fromCount?: { countId: string; countDoc: string; lineIds: string[] }; photo?: PaperSale } = {}): Promise<BentaResult<BentaSaleView>> {
     const fromCount = internal.fromCount;
+    const photo = internal.photo;
+    // The customer of a credit sale on paper is not there to sign: an owner or a manager answers for it.
+    if (photo && input.payment?.method === "utang" && !ownerOrManager(actor.role)) return forbidden("A credit sale from paper is signed by the owner or a manager.");
     let key: string;
     try {
       key = saleKey(storeId, input.idempotencyKey);
@@ -614,7 +627,9 @@ export class BentaService {
       const takesCash = method === "cash" || (method === "split" && (input.payment?.tenders ?? []).some((t) => (t.method ?? "").toLowerCase() === "cash"));
       // 2026-12-01: cash the owner keeps (a whole cash sale) never goes into the drawer, so it does not wait for one.
       const ownerKeepsAll = method === "cash" && input.cashToOwner === true && actor.role === "OWNER";
-      const registerSessionId = method === "utang" ? null : gate.on ? gate.sessionId : await this.drawerFor(storeId, loc.id, !!fromCount || !takesCash || ownerKeepsAll);
+      // Cash that was already counted on its own day belongs to no drawer that is open now.
+      const cashCounted = photo?.cash === "counted" && takesCash;
+      const registerSessionId = method === "utang" || cashCounted ? null : gate.on ? gate.sessionId : await this.drawerFor(storeId, loc.id, !!fromCount || !!photo || !takesCash || ownerKeepsAll);
 
       const store = await prisma.store.findUnique({ where: { id: storeId }, include: { settings: true } });
       if (!store) throw new StepError(notFound("Store not found"));
@@ -659,7 +674,7 @@ export class BentaService {
       const at = paper?.occurredAt ?? offlineSoldAt(input.soldAt, now) ?? now;
       // A sale that waited offline: its cash counts on the day it was taken, unless that day is already
       // closed here (then: now). A paper slip's cash counts the day it is typed in, as before.
-      const cashAt = paper ? now : await cashTimeFor(prisma, storeId, loc.id, at, now);
+      const cashAt = cashCounted ? at : paper ? now : await cashTimeFor(prisma, storeId, loc.id, at, now);
       // 2026-12-01: a sale dated earlier that arrives after its day was already closed here (its cash was
       // moved to now, above). It is kept, because a sale that really waited offline must not be lost, but
       // nothing proves it waited, so the owner sees it in For your approval, tagged "after close".
@@ -691,7 +706,7 @@ export class BentaService {
               id: orderId, orderNumber, storeId, status: waitOwner ? "ON_HOLD" : "COMPLETED", source: waitOwner ? "UTANG_PENDING" : "pos", currencyCode: store.currencyCode,
               subtotalMinor: subtotal, deliveryFeeMinor: 0, discountMinor: off, ...(discounts.length ? { discountParts: discounts as object[] } : {}), totalMinor: total, ...taxCols,
               ...(senior ? { statutoryType: senior.type, statutoryId: senior.id, statutoryName: senior.name } : {}),
-              snapshot: { lines: items, source: "benta", paymentMethod: PAY_CODE[method], locationId: loc.id, ...(fromCount ? { fromCount: { countId: fromCount.countId, docNumber: fromCount.countDoc } } : {}), ...(paper ? { paperSlip: { slipNo: paper.slipNo, occurredAt: paper.occurredAt.toISOString() } } : {}) } as Prisma.InputJsonValue,
+              snapshot: { lines: items, source: "benta", paymentMethod: PAY_CODE[method], locationId: loc.id, ...(fromCount ? { fromCount: { countId: fromCount.countId, docNumber: fromCount.countDoc } } : {}), ...(paper ? { paperSlip: { slipNo: paper.slipNo, occurredAt: paper.occurredAt.toISOString() } } : {}), ...(photo ? { paperId: photo.paperId } : {}) } as Prisma.InputJsonValue,
               paymentMethod: PAY_CODE[method], paymentStatus: method === "utang" ? "PENDING" : "COLLECTED",
               idempotencyKey: key, cartToken: "", customerName, customerPhone: "", deliveryAddressLine1: "",
               storeCustomerId, fulfillmentType: "PICKUP", registerSessionId,
@@ -710,13 +725,19 @@ export class BentaService {
           await tx.orderStatusHistory.create({ data: { orderId, storeId, toStatus: waitOwner ? "ON_HOLD" : "COMPLETED", actorType: "pos", actorId: actor.userId, reason: waitOwner ? "Credit over the limit — waiting for the owner" : fromCount ? `Missing in count ${fromCount.countDoc} = sold to walk-ins` : paper ? `From a paper slip #${paper.slipNo}` : null } });
 
           // Signatures: utang → the customer signs; a paper slip → staff + the slip photo.
-          if (method === "utang") {
+          if (method === "utang" && photo) {
+            await captureSignatures(tx, storeId, actor, { documentType: "SALE", documentId: orderId, step: "UTANG_PAPER", locationId: loc.id }, (input.signatures ?? []).filter((s) => s.signerKind === "STAFF"));
+            await requireSignatures(tx, storeId, { documentType: "SALE", documentId: orderId, step: "UTANG_PAPER" });
+          } else if (method === "utang") {
             await captureSignatures(tx, storeId, actor, { documentType: "SALE", documentId: orderId, step: "UTANG", locationId: loc.id }, (input.signatures ?? []).filter((s) => s.signerKind === "CUSTOMER"));
             await requireSignatures(tx, storeId, { documentType: "SALE", documentId: orderId, step: "UTANG" });
             const sig = (input.signatures ?? []).find((s) => s.signerKind === "CUSTOMER");
             await tx.order.update({ where: { id: orderId }, data: { signatureData: sig?.imagePng ?? null, signatureAt: now } });
           }
-          if (paper) {
+          if (paper && photo) {
+            await captureSignatures(tx, storeId, actor, { documentType: "PAPER_SLIP", documentId: orderId, step: "SCAN", locationId: loc.id }, (input.signatures ?? []).filter((s) => s.signerKind === "STAFF"));
+            await requireSignatures(tx, storeId, { documentType: "PAPER_SLIP", documentId: orderId, step: "SCAN" });
+          } else if (paper) {
             await captureSignatures(tx, storeId, actor, { documentType: "PAPER_SLIP", documentId: orderId, step: "ENCODE", locationId: loc.id }, (input.signatures ?? []).filter((s) => s.signerKind === "STAFF" || s.signerKind === "SLIP_PHOTO"));
             await requireSignatures(tx, storeId, { documentType: "PAPER_SLIP", documentId: orderId, step: "ENCODE" });
           }
@@ -744,6 +765,12 @@ export class BentaService {
             if (ownerCash > 0) {
               await tx.cashHandover.create({ data: { storeId, locationId: loc.id, businessDate: manilaDate(cashAt), amountMinor: ownerCash, note: `Owner's sale ${orderNumber}`, handedById: actor.userId, receivedById: actor.userId, orderId } });
             }
+            // Paper: "the cash is with the owner". The owner's own login says so for good; anyone else's waits for the
+            // owner's "received", like any cash handed over.
+            const cashPart = tendersIn.filter((t) => t.methodCode === "cash").reduce((sum, t) => sum + t.amountMinor, 0);
+            if (photo?.cash === "owner" && cashPart > 0 && !ownerCash) {
+              await tx.cashHandover.create({ data: { storeId, locationId: loc.id, businessDate: manilaDate(cashAt), amountMinor: cashPart, note: `Paper sale ${orderNumber}: cash with the owner`, handedById: actor.userId, receivedById: actor.role === "OWNER" ? actor.userId : null, orderId } });
+            }
             const local = priced.filter((l) => !l.sourceLocationId);
             for (const l of local) {
               await deductWithBuffer(tx, storeId, { productId: l.product.id, quantity: l.stockQty }, { orderId, createdBy: actor.userId, warehouseId: loc.id, documentType: "SALE", documentId: orderId });
@@ -761,7 +788,8 @@ export class BentaService {
               lines: priced.map((l) => ({ productId: l.product.id, productName: l.product.name, quantity: l.stockQty, loose: isLoose(l.product), lineTotalMinor: l.lineTotalMinor })),
             });
             outcome.belowCost = charged.belowCost;
-            if (method === "utang" && storeCustomerId) {
+            // An old paper sends no text: the customer bought that rice days ago.
+            if (method === "utang" && storeCustomerId && !(photo && manilaDate(at) !== manilaDate(now))) {
               // The text carries the balance this transaction just wrote.
               const bal = await tx.storeCustomer.findUniqueOrThrow({ where: { id: storeCustomerId }, select: { creditBalanceMinor: true } });
               outcome.smsStatus = (await queueSms(tx, {
@@ -873,11 +901,11 @@ export class BentaService {
   /** Inside a transaction: an IN- document with its lines, signed by the receiver, stock added. (Also used by a truck delivery.) */
   async writeStockIn(
     tx: Tx, storeId: string, actor: Actor, locationId: string,
-    data: { supplierName: string | null; note: string | null; purchaseOrderId?: string | null; truckId?: string | null; lines: { product: P; quantity: number; unitCostMinor: number | null; poLineId?: string | null }[] },
+    data: { supplierName: string | null; note: string | null; purchaseOrderId?: string | null; truckId?: string | null; paper?: PaperIn | null; lines: { product: P; quantity: number; unitCostMinor: number | null; poLineId?: string | null }[] },
     signatures: SignatureInput[] | undefined,
   ) {
     const docNumber = await nextDocNumber(tx, storeId, "IN");
-    const doc = await tx.stockIn.create({ data: { storeId, docNumber, locationId, supplierName: data.supplierName, note: data.note, purchaseOrderId: data.purchaseOrderId ?? null, truckId: data.truckId ?? null, createdById: actor.userId }, select: { id: true, docNumber: true } });
+    const doc = await tx.stockIn.create({ data: { storeId, docNumber, locationId, supplierName: data.supplierName, note: data.note, purchaseOrderId: data.purchaseOrderId ?? null, truckId: data.truckId ?? null, ...(data.paper ? { paperNo: data.paper.no, paperDate: data.paper.date, paperKey: data.paper.key } : {}), createdById: actor.userId }, select: { id: true, docNumber: true } });
     await captureSignatures(tx, storeId, actor, { documentType: "STOCK_IN", documentId: doc.id, step: "RECEIVE", locationId }, signatures);
     await requireSignatures(tx, storeId, { documentType: "STOCK_IN", documentId: doc.id, step: "RECEIVE" });
     const costMode = await costModeOf(tx, storeId);
@@ -903,8 +931,12 @@ export class BentaService {
   async stockIn(
     storeId: string, actor: Actor,
     input: { locationId?: string; supplierName?: string; note?: string; purchaseOrderId?: string; lines?: { productId?: string; quantity?: unknown; unitCostMinor?: unknown }[]; signatures?: SignatureInput[] },
+    paper?: PaperIn,
   ): Promise<BentaResult<{ id: string; docNumber: string }>> {
     return this.run(async () => {
+      // A photo of paper sent twice (lost signal, two tablets): the first Stock in is the answer.
+      const saved = paper ? await prisma.stockIn.findFirst({ where: { storeId, paperKey: paper.key }, select: { id: true, docNumber: true } }) : null;
+      if (saved) return saved;
       const loc = await this.location(storeId, actor, input.locationId);
       // Received against a purchase order: the order decides the supplier and the cost, so counter staff never type a cost.
       const po = input.purchaseOrderId ? await loadOpenOrder(storeId, input.purchaseOrderId, loc.id) : null;
@@ -932,10 +964,63 @@ export class BentaService {
         return { product: p, quantity: l.quantity, unitCostMinor: cost as number | null, poLineId: null as string | null };
       });
       const doc = await prisma.$transaction((tx) => this.writeStockIn(tx, storeId, actor, loc.id, {
-        supplierName: po ? po.supplierName : input.supplierName?.trim().slice(0, 80) || null, note: input.note?.trim().slice(0, 200) || null, purchaseOrderId: po?.id ?? null, lines: checked,
-      }, input.signatures), txOptions());
+        supplierName: po ? po.supplierName : input.supplierName?.trim().slice(0, 80) || null, note: input.note?.trim().slice(0, 200) || null, purchaseOrderId: po?.id ?? null, paper: paper ?? null, lines: checked,
+      }, input.signatures), txOptions()).catch(async (e) => {
+        if (paper && e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002" && JSON.stringify(e.meta?.target ?? "").includes("paperKey")) {
+          const won = await prisma.stockIn.findFirst({ where: { storeId, paperKey: paper.key }, select: { id: true, docNumber: true } });
+          if (won) return won;
+        }
+        throw e;
+      });
       await cacheBust(cacheKey("products", storeId));
       return doc;
+    });
+  }
+
+  /**
+   * Undo a Stock in, the same day, by the owner or the store's manager (2026-12-26; Stock in had no undo before).
+   * All of its rice must still be on that shelf and free: rice that was sold, moved or held is corrected by a count.
+   * It takes the rice off again, opens the supplier order for it again, and puts back the cost this Stock in had set.
+   */
+  async undoStockIn(storeId: string, actor: Actor, id: string): Promise<BentaResult<{ id: string; docNumber: string }>> {
+    if (!ownerOrManager(actor.role)) return forbidden("Only the owner or the store's manager can undo a Stock in.");
+    return this.run(async () => {
+      const doc = await prisma.stockIn.findFirst({ where: { id, storeId }, select: { id: true, docNumber: true, locationId: true, purchaseOrderId: true, truckId: true, createdAt: true, undoneAt: true, lines: { select: { productId: true, quantity: true, unitCostMinor: true, poLineId: true } } } });
+      if (!doc) throw new StepError(notFound("Stock in not found"));
+      const refusal = locationRefusal(actor, doc.locationId);
+      if (refusal) throw new StepError(forbidden(refusal));
+      if (doc.undoneAt) throw new StepError(conflict(`${doc.docNumber} was already undone`));
+      if (doc.truckId) throw new StepError(conflict(`${doc.docNumber} came from Truck arrived. Correct it with a count.`));
+      if (manilaDate(doc.createdAt) !== manilaDate(new Date())) throw new StepError(conflict(`${doc.docNumber} was saved on another day. Correct it with a count.`));
+      const names = new Map((await prisma.product.findMany({ where: { storeId, id: { in: doc.lines.map((l) => l.productId) } }, select: productSelect })).map((p) => [p.id, p]));
+      // A count after it already set the shelf right: taking the rice off again would count the mistake twice.
+      const counted = await prisma.stockCountLine.findFirst({ where: { storeId, productId: { in: doc.lines.map((l) => l.productId) }, countedAt: { gt: doc.createdAt }, count: { locationId: doc.locationId, status: "APPROVED" } }, select: { productId: true, count: { select: { docNumber: true } } } });
+      if (counted) throw new StepError(conflict(`${names.get(counted.productId)?.name ?? "This rice"} was counted after ${doc.docNumber} (${counted.count.docNumber}). The count already set the stock, so it cannot be undone.`));
+      await prisma.$transaction(async (tx) => {
+        const claimed = await tx.stockIn.updateMany({ where: { id, storeId, undoneAt: null }, data: { undoneAt: new Date(), undoneById: actor.userId } });
+        if (claimed.count === 0) throw new StepError(conflict(`${doc.docNumber} was already undone`));
+        for (const l of doc.lines) {
+          const p = names.get(l.productId);
+          try {
+            await releaseForTrip(tx, { storeId, productId: l.productId, warehouseId: doc.locationId, actorId: actor.userId, documentType: "STOCK_IN", documentId: id, note: `${doc.docNumber} undone` }, 0, l.quantity, "STOCK_IN_UNDO");
+          } catch (e) {
+            if (!(e instanceof InsufficientStockError)) throw e;
+            const left = Math.max(0, l.quantity - e.shortfall);
+            const say = (n: number) => (p && isLoose(p) ? formatKilos(n) : `${n}`);
+            throw new StepError(conflict(`Only ${say(left)} of the ${say(l.quantity)} ${p?.name ?? "item"} are still here, so ${doc.docNumber} cannot be undone. Correct it with a count.`));
+          }
+          // The cost this Stock in set goes back, unless someone changed it again since.
+          const set = await tx.priceHistory.findFirst({ where: { storeId, productId: l.productId, field: "COST", source: "PURCHASE", reason: doc.docNumber }, orderBy: { createdAt: "desc" }, select: { oldMinor: true, newMinor: true } });
+          if (set) {
+            const back = await tx.product.updateMany({ where: { id: l.productId, storeId, costMinor: set.newMinor }, data: { costMinor: set.oldMinor } });
+            if (back.count) await tx.priceHistory.create({ data: { storeId, productId: l.productId, warehouseId: doc.locationId, field: "COST", oldMinor: set.newMinor, newMinor: set.oldMinor, source: "PURCHASE", reason: `${doc.docNumber} undone`, changedById: actor.userId } });
+          }
+        }
+        if (doc.purchaseOrderId) await undoReceipt(tx, storeId, doc.purchaseOrderId, doc.lines.flatMap((l) => (l.poLineId ? [{ poLineId: l.poLineId, quantity: l.quantity }] : [])));
+        await tx.auditLog.create({ data: { storeId, actorType: "USER", actorId: actor.userId, action: "stock.in_undo", entityType: "StockIn", entityId: id, after: { docNumber: doc.docNumber, lines: doc.lines.length } } });
+      }, txOptions());
+      await cacheBust(cacheKey("products", storeId));
+      return { id: doc.id, docNumber: doc.docNumber };
     });
   }
 
@@ -985,14 +1070,15 @@ export class BentaService {
       const loc = await this.location(storeId, actor, locationId);
       const docs = await prisma.stockIn.findMany({
         where: { storeId, locationId: loc.id }, orderBy: { createdAt: "desc" }, take: 30,
-        select: { id: true, docNumber: true, supplierName: true, note: true, createdAt: true, lines: { select: { productId: true, quantity: true, unitCostMinor: true, poLineId: true } } },
+        select: { id: true, docNumber: true, supplierName: true, note: true, paperNo: true, truckId: true, undoneAt: true, createdAt: true, lines: { select: { productId: true, quantity: true, unitCostMinor: true, poLineId: true } } },
       });
       const ids = [...new Set(docs.flatMap((d) => d.lines.map((l) => l.productId)))];
       const prods = new Map((await prisma.product.findMany({ where: { storeId, id: { in: ids } }, select: { id: true, name: true, stockBaseUnit: true, stockBaseQuantity: true } })).map((p) => [p.id, p]));
       return {
         location: { id: loc.id, name: loc.name },
         stockIns: docs.map((d) => ({
-          id: d.id, docNumber: d.docNumber, supplierName: d.supplierName, note: d.note, createdAt: d.createdAt,
+          id: d.id, docNumber: d.docNumber, supplierName: d.supplierName, note: d.note, paperNo: d.paperNo, createdAt: d.createdAt, undoneAt: d.undoneAt,
+          canUndo: !d.undoneAt && !d.truckId && ownerOrManager(actor.role) && manilaDate(d.createdAt) === manilaDate(new Date()),
           lines: d.lines.map((l) => { const p = prods.get(l.productId); return { name: p?.name ?? "", loose: p?.stockBaseUnit === "g" && p?.stockBaseQuantity === 1, quantity: l.quantity, unitCostMinor: l.poLineId && !seesCost(actor.role) ? null : l.unitCostMinor }; }), // a cost agreed on a purchase order is not for counter staff
         })),
       };

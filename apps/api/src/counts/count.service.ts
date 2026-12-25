@@ -23,6 +23,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../persistence/prisma-repositories.js";
 import { cacheBust, cacheKey } from "../persistence/ttl-cache.js";
 import { adjustForCount, InsufficientStockError, releaseForTrip, type TripLeg } from "../domain/movements.js";
+import { RESERVATION_TYPES } from "../domain/stock-book.js";
 import { varietyOf } from "../domain/resack.js";
 import { planOpenedSacks } from "../domain/count-resack.js";
 import { accStat, flagText, needsLook, REPEAT_DAYS, suggestList, suggestText, weeklyTrend, type AccLine, type LookCount } from "../domain/count-looks.js";
@@ -157,6 +158,30 @@ export class CountService {
     return rows[0]?.quantityOnHand ?? 0;
   }
 
+  /** What came in minus what went out of this shelf since `at` (rice only held for an order never left it). */
+  private async movedSince(tx: Tx, storeId: string, productId: string, locationId: string, at: Date): Promise<number> {
+    const r = await tx.stockMovement.aggregate({ where: { storeId, productId, warehouseId: locationId, createdAt: { gt: at }, type: { notIn: RESERVATION_TYPES } }, _sum: { delta: true } });
+    return r._sum.delta ?? 0;
+  }
+
+  /** Add rice to a count that is still open (a count sheet lists rice the count did not have). */
+  async addItems(storeId: string, actor: Actor, id: string, productIds: string[]) {
+    return this.run(async () => {
+      const c = await prisma.stockCount.findFirst({ where: { id, storeId }, include: { location: { select: { id: true, name: true, sellPerKilo: true } }, lines: { select: { productId: true } } } });
+      if (!c) throw new StepError(notFound());
+      const refusal = locationRefusal(actor, c.locationId);
+      if (refusal) throw new StepError(forbidden(refusal));
+      if (c.status !== "OPEN") throw new StepError(conflict("This count is already closed"));
+      const have = new Set(c.lines.map((l) => l.productId));
+      const add = [...new Set(productIds)].filter((p) => !have.has(p));
+      if (!add.length) return { id, added: 0 };
+      const ok = await prisma.product.findMany({ where: { AND: [this.countable(storeId, c.location), { id: { in: add } }] }, select: { id: true } });
+      if (ok.length !== add.length) throw new CountError("One of the rice on this sheet is not counted at this store");
+      await prisma.stockCountLine.createMany({ data: add.map((productId) => ({ storeId, countId: id, productId })), skipDuplicates: true });
+      return { id, added: add.length };
+    });
+  }
+
   // ─────────────────────────── full / partial counts ───────────────────────────
 
   /** The last time each item was counted (a posted count) at a location. */
@@ -282,7 +307,11 @@ export class CountService {
   }
 
   /** Save counted lines (re-counting a line overwrites it while the count is open). */
-  async record(storeId: string, actor: Actor, id: string, lines: { productId?: string; counted?: unknown }[]) {
+  /**
+   * `at` (a count sheet photographed later, 2026-12-26): when the rice was really counted. The shelf number compared
+   * with is then the one of that time, so rice sold or received since is not called missing or extra.
+   */
+  async record(storeId: string, actor: Actor, id: string, lines: { productId?: string; counted?: unknown }[], at?: Date) {
     return this.run(async () => {
       const c = await prisma.stockCount.findFirst({ where: { id, storeId }, include: { lines: { include: { product: { select: productSelect } } } } });
       if (!c) throw new StepError(notFound());
@@ -298,13 +327,14 @@ export class CountService {
       });
       await prisma.$transaction(async (tx) => {
         for (const { line, counted } of parsed) {
-          const expected = await this.shelfNow(tx, storeId, line.productId, c.locationId);
+          const now = await this.shelfNow(tx, storeId, line.productId, c.locationId);
+          const expected = at ? now - (await this.movedSince(tx, storeId, line.productId, c.locationId, at)) : now;
           // Counting a line again with a different number keeps the first number, and the old reason is asked for again.
           const changed = line.countedQty !== null && line.countedQty !== counted;
           await tx.stockCountLine.update({
             where: { id: line.id },
             data: {
-              expectedQty: expected, countedQty: counted, countedAt: new Date(), countedById: actor.userId,
+              expectedQty: expected, countedQty: counted, countedAt: at ?? new Date(), countedById: actor.userId,
               ...(changed ? { firstCountedQty: line.firstCountedQty ?? line.countedQty, reason: null, note: null } : {}),
             },
           });

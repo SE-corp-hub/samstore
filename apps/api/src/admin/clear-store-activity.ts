@@ -14,7 +14,7 @@ export const CLEAR_TABLES = [
   "ApprovalRequest", "Cart", "CartItem", "CashHandover", "CashIn", "CashMovement", "CourierRemittance",
   "CreditEntry", "DailyClose", "DeliveryBooking", "DeliveryEvent", "Expense", "FlowDraft",
   "JournalEntry", "JournalEntryLine", "LoyaltyEntry", "Order", "OrderClaimToken", "OrderItem",
-  "OrderStatusHistory", "OutboxEvent", "Payment", "PaymentStatusHistory", "Purchase", "PurchaseItem",
+  "OrderStatusHistory", "OutboxEvent", "PaperPhoto", "PaperScan", "PaperTest", "Payment", "PaymentStatusHistory", "Purchase", "PurchaseItem",
   "PurchaseOrder", "PurchaseOrderLine", "RegisterSession", "ResackInput", "ResackJob", "ResackOutput", "Signature",
   "StockConversion", "StockCount", "StockCountLine", "StockIn", "StockInLine", "StockLevel",
   "StockMovement", "StockReturn", "StockTransfer", "StockWriteOff", "StorePayableEntry",

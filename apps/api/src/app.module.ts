@@ -37,6 +37,7 @@ import { CountController } from "./counts/count.controller.js";
 import { RiceReportsController } from "./reports/rice-reports.controller.js";
 import { PayableController } from "./payable/payable.controller.js";
 import { PurchaseOrderController } from "./purchase-orders/purchase-order.controller.js";
+import { PaperController } from "./papers/paper.controller.js";
 import { VoiceController } from "./voice/voice.controller.js";
 import { VoicePosController } from "./voice/voice-pos.controller.js";
 import { JwtAuthGuard } from "./auth/auth.guard.js";
@@ -97,7 +98,7 @@ import {
 const CLAIM_SECRET = claimSecret(); // M11: no committed fallback (see security/secrets.ts)
 
 @Module({
-    controllers: [CheckoutController, HubOrdersController, PublicStoreController, CartController, AuthController, AdminController, PeopleController, TransferFlowController, ResackController, BentaController, UtangController, AgentOrderController, CountController, RiceReportsController, PayableController, PurchaseOrderController, OrderLookupController, CustomerAuthController, PosController, PaymentsController, PaymentsWebhookController, DeliveryZonesAdminController, DeliveryBookingsAdminController, MessengerConnectionAdminController, ChatbotAdminController, ChatAgentAdminController, CrmAdminController, ErpAdminController, BirAdminController, SecurityIncidentAdminController, CreditController, ExpensesController, DataExportController, PurchasesController, InventoryController, ReportsController, DeliveryController, HealthController, RegisterController, RolePermissionsController, AddressController, VoiceController, VoicePosController],
+    controllers: [CheckoutController, HubOrdersController, PublicStoreController, CartController, AuthController, AdminController, PeopleController, TransferFlowController, ResackController, BentaController, UtangController, AgentOrderController, CountController, RiceReportsController, PayableController, PurchaseOrderController, OrderLookupController, CustomerAuthController, PosController, PaymentsController, PaymentsWebhookController, DeliveryZonesAdminController, DeliveryBookingsAdminController, MessengerConnectionAdminController, ChatbotAdminController, ChatAgentAdminController, CrmAdminController, ErpAdminController, BirAdminController, SecurityIncidentAdminController, CreditController, ExpensesController, DataExportController, PurchasesController, InventoryController, ReportsController, DeliveryController, HealthController, RegisterController, RolePermissionsController, AddressController, VoiceController, VoicePosController, PaperController],
   providers: [
     // Per-store build, step 6: every signed-in request runs behind its store's wall.
     { provide: APP_INTERCEPTOR, useClass: WallInterceptor },

@@ -262,6 +262,9 @@ model Store {
   journalEntries         JournalEntry[]
   voiceLogs              VoiceLog[] // 2026-12-19 voice ordering: what was heard and read (no recordings), 30 days
   voiceWords             VoiceWord[] // 2026-12-19 voice ordering: words learned from sellers' fixes, waiting for the owner
+  paperScans             PaperScan[] // 2026-12-26 photo of paper: receipts, count sheets, slips and notes read from a photo
+  paperPhotos            PaperPhoto[]
+  paperTests             PaperTest[]
 }
 
 model StoreSettings {
@@ -317,6 +320,10 @@ model StoreSettings {
   voiceStockPractice        Boolean        @default(false)
   voiceStockMode            String         @default("learning") // "learning" | "haiku" | "rules"
   voiceStockSwitchedAt      DateTime?
+  // 2026-12-26 photo of paper: the pair of readers that passed the paper test ("sonnet+gemini"). Empty = no reading yet:
+  // the photo is kept and a person fills the form beside it.
+  photoPair                 String?
+  photoPairAt               DateTime?
   voiceStockSave            String         @default("practice") // save after a spoken "Yes, move": "off" (fill only) | "practice" (asks and listens, saves nothing) | "on"
   // Quota promo (2026-11-09): with at least quotaPromoMinSacks sacks of the chosen groups (categories) in
   // one sale or pre-order, each of those sacks is quotaPromoOffMinor cheaper. The tablet applies it.
@@ -900,6 +907,8 @@ model Warehouse {
   sellPerKilo           Boolean   @default(false)
   voiceOn               Boolean   @default(false) // 2026-12-19: Speak shows on this store's POS (owner's switch, starts off)
   voiceStockOn          Boolean   @default(false) // 2026-12-25: Speak shows on this place's stock screens (its own switch)
+  photoPaper            String         @default("off") // 2026-12-26 Photo of paper at this store: "off" | "practice" (green lines need a tap too) | "on"
+  paperScans            PaperScan[]
   expenses          Expense[]
   cashHandovers     CashHandover[]
   cashIns           CashIn[]
@@ -2249,6 +2258,12 @@ model StockIn {
   note         String?
   purchaseOrderId String? // the purchase order this delivery was received against
   truckId      String? // the truck delivery it was part of (TruckDelivery.id)
+  // 2026-12-26 photo of paper: the receipt's own number and date (createdAt is when it was entered).
+  paperNo         String?
+  paperDate       String? // YYYY-MM-DD
+  paperKey        String?       @unique // "<PaperScan.id>:<n>": one paper can never be stocked in twice
+  undoneAt        DateTime? // undone the same day: the rice, the supplier order and the cost were put back
+  undoneById      String?
   createdById  String
   createdAt    DateTime      @default(now())
   lines        StockInLine[]
@@ -2639,4 +2654,90 @@ model VoiceWord {
 
   @@unique([storeId, kind, word, targetId])
   @@index([storeId, status])
+}
+
+// 2026-12-26 Photo of paper. One paper (a supplier receipt, a count sheet, a sales slip, a notebook page): what was
+// read, what a person kept after checking it beside the photo, and what it became in the app. A photo never saves by
+// itself: a person checks the lines and signs, and the save goes through the same rules as tapping.
+model PaperScan {
+  id           String       @id @default(cuid())
+  storeId      String
+  store        Store        @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  locationId   String
+  location     Warehouse    @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  kind         String       @default("UNKNOWN") // domain list: papers/paper-kinds.ts
+  status       String       @default("READING") // READING | WAITING | SAVING | SAVED | KEPT_ONLY | CANCELLED
+  photoHash    String? // sha256 of page 1 as it left the camera; empty once the paper is thrown away
+  paperNo      String? // the paper's own number
+  paperDate    String? // YYYY-MM-DD, the date on the paper
+  supplierId   String?
+  partyName    String? // the supplier or customer as written
+  read         Json? // what each reader answered (never changed after)
+  check        Json? // the lines after the app's own checks (green, yellow, grey)
+  kept         Json? // what the person has on the form ("Finish later") and, once saved, what was saved
+  notes        Json         @default("[]") // plain words shown on the check screen ("Too many photos today")
+  asks         Json         @default("[]") // questions for the owner or manager after saving (cost on the paper, what you owe)
+  docs         Json         @default("[]") // every record it became: [{ n, type, id, no }]
+  documentType String?
+  documentId   String?
+  documentNo   String?
+  different    Boolean      @default(false) // saved with other numbers than the paper
+  wrongGreen   Int          @default(0) // green lines a person changed (the count that decides Practice to On)
+  practice     Boolean      @default(false) // saved while the store was in Practice
+  checkingById String?
+  checkingAt   DateTime?
+  savingAt     DateTime?
+  takenById    String
+  savedById    String?
+  savedAt      DateTime?
+  undoneById   String?
+  undoneAt     DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  photos       PaperPhoto[]
+
+  @@unique([storeId, photoHash])
+  @@index([storeId, locationId, status, createdAt])
+  @@index([storeId, supplierId, paperNo])
+}
+
+// The pictures, apart from everything else: they are left out of the nightly backup (copied once a week) and removed
+// after 6 months. `big` is what the readers see and is dropped once the paper is saved; `small` is the grey copy kept.
+model PaperPhoto {
+  id        String     @id @default(cuid())
+  storeId   String
+  store     Store      @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  paperId   String?
+  paper     PaperScan? @relation(fields: [paperId], references: [id], onDelete: Cascade)
+  testId    String?
+  test      PaperTest? @relation(fields: [testId], references: [id], onDelete: Cascade)
+  page      Int        @default(1)
+  hash      String
+  big       Bytes?
+  small     Bytes
+  readAt    DateTime? // sent to the readers (the daily limit counts these)
+  createdAt DateTime   @default(now())
+
+  @@index([storeId, createdAt])
+  @@index([paperId, page])
+  @@index([testId])
+}
+
+// The paper test (Settings, owner only): 30 real papers, fixed once by the owner, and the app grades every reader.
+model PaperTest {
+  id            String       @id @default(cuid())
+  storeId       String
+  store         Store        @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  number        Int
+  trap          String? // which of the six traps this paper is, if any
+  answers       Json         @default("{}") // per reader: { model, ms, answer, error, usage }
+  truth         Json? // the owner's fixed copy
+  photoSeconds  Int? // the owner's stopwatch: with the photo
+  typingSeconds Int? // the owner's stopwatch: typing it
+  createdById   String
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  photos        PaperPhoto[]
+
+  @@unique([storeId, number])
 }

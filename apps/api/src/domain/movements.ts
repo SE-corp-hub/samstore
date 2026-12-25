@@ -521,7 +521,7 @@ export async function unreserveForTrip(tx: MovementTx, leg: TripLeg, qty: number
  * Ilabas: drop the trip's hold and take `releaseQty` off the shelf in ONE statement.
  * The released units must be covered by the hold plus what else is available.
  */
-export async function releaseForTrip(tx: MovementTx, leg: TripLeg, heldQty: number, releaseQty: number, type: "RELEASE_OUT" | "RESACK_OUT" | "CONSUME" | "WRITE_OFF" = "RELEASE_OUT"): Promise<number> {
+export async function releaseForTrip(tx: MovementTx, leg: TripLeg, heldQty: number, releaseQty: number, type: "RELEASE_OUT" | "RESACK_OUT" | "CONSUME" | "WRITE_OFF" | "STOCK_IN_UNDO" = "RELEASE_OUT"): Promise<number> {
   if (!Number.isInteger(releaseQty) || releaseQty <= 0) throw new Error("release quantity must be a positive whole number");
   if (await isUntracked(tx, leg.storeId, leg.productId)) return 0; // Track stock off
   const level = await levelFor(tx, leg);
