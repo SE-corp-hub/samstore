@@ -17,7 +17,7 @@ import { gradeStock } from "./voice-stock-grade.js";
 import { STOCK_SCENARIOS, STOCK_TEST_CATALOG } from "./test-list/stock-scenarios.js";
 
 const act = (x: Partial<StockAction>): StockAction => ({ op: "stock_in", heard: "", product_id: null, options: [], qty: null, price: null, why: "none", store_id: null, to_store_id: null, ...x });
-const answer = (x: Partial<StockAnswer>): StockAnswer => ({ intent: "stock_in", actions: [], supplier: null, order_id: null, porter_id: null, porter_options: [], note: null, count_start: "none", count_kind: null, count_days: null, size_first: "none", ignored: [], not_allowed: "", ...x });
+const answer = (x: Partial<StockAnswer>): StockAnswer => ({ intent: "stock_in", actions: [], supplier: null, order_id: null, porter_id: null, porter_options: [], note: null, count_start: "none", count_kind: null, count_days: null, size_first: "none", command: "none", target: "none", nth: null, ignored: [], not_allowed: "", ...x });
 
 const built = buildCatalog({
   locations: [{ id: "w1", name: "Lipa", code: "S3", type: "STORE", sellPerKilo: true }, { id: "w4", name: "Bodega", code: "WH", type: "WAREHOUSE", sellPerKilo: false }],

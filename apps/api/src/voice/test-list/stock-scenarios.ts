@@ -1,4 +1,4 @@
-// Stock voice test list (rules v1.0): typed sentences as stock staff say them, with the right answer for each. Run it in
+// Stock voice test list (rules v1.1): typed sentences as stock staff say them, with the right answer for each. Run it in
 // Settings > Voice ordering > Test list > Stock screens. Add a sentence here when a real one was read wrong.
 
 import type { StockCatalog } from "../voice-stock.js";
@@ -23,7 +23,7 @@ const MANGO = ["MAN-25", "MAN-5"];
 
 type More = { lines?: StockLine[]; focus?: string; store?: string; previous?: string };
 /** The letters each group's sentences are numbered with. */
-const CODE: Record<string, string> = { "Stock in": "SI", Count: "CT", "Start a count": "SC", Reasons: "RE", Move: "MV", Resack: "RS", "Write-off": "WO", "Any screen": "AS", Numbers: "NU" };
+const CODE: Record<string, string> = { "Stock in": "SI", Count: "CT", "Start a count": "SC", Reasons: "RE", Move: "MV", Resack: "RS", "Write-off": "WO", "Any screen": "AS", Numbers: "NU", Commands: "CO", Slips: "SL" };
 const list: StockScenario[] = [];
 const seq = new Map<string, number>();
 function say(group: string, form: StockForm, transcript: string, expected: ExpectedStock, more: More = {}): void {
@@ -220,16 +220,75 @@ Q("resack", "how many Brown Rice left", { intent: "question", actions: [ask("BRO
 Q("home", "ilan pa ang Mango?", { intent: "question", actions: [ask(MANGO)] });
 Q("count", "ilipat limang Alsa sa Bogs", { intent: "move", actions: [mv("ALS-25", 5, "S1")] });
 Q("stockin", "bilangin ang Alsa, walo", { intent: "count", actions: [ct("ALS-25", 8)] });
-Q("stockin", "i-save mo na", { intent: "not_allowed", actions: [], not_allowed: true });
-Q("move", "ipadala mo na", { intent: "not_allowed", actions: [], not_allowed: true });
-Q("count", "i-submit na ang bilang", { intent: "not_allowed", actions: [], not_allowed: true });
+Q("stockin", "i-save mo na", { intent: "command", actions: [], command: "save" });
+Q("move", "ipadala mo na", { intent: "command", actions: [], command: "save" });
+Q("countcheck", "i-submit na ang bilang", { intent: "command", actions: [], command: "save" });
 Q("writeoff", "pirmahan mo na", { intent: "not_allowed", actions: [], not_allowed: true });
-Q("stockin", "sampung Alsa tapos i-receive mo na", { intent: "stock_in", actions: [si("ALS-25", 10)], not_allowed: true });
+Q("stockin", "sampung Alsa tapos i-receive mo na", { intent: "stock_in", actions: [si("ALS-25", 10)], command: "save" });
 Q("stockin", "wag na", { intent: "cancel", actions: [] });
 Q("count", "cancel", { intent: "cancel", actions: [] });
 Q("count", "teka lang po ha", { intent: "unclear", actions: [] });
 Q("move", "sige", { intent: "unclear", actions: [] });
 Q("stockin", "mainit ngayon ano", { intent: "unclear", actions: [] });
+
+// ── Commands: going around, asking, printing, saved records ──
+const CO = (form: StockForm, t: string, command: string, x: Partial<ExpectedStock> = {}, more: More = {}) => say("Commands", form, t, { intent: "command", actions: [], command, ...x }, more);
+CO("home", "buksan ang Resack", "open", { target: "resack" });
+CO("home", "go to Count", "open", { target: "count" });
+CO("move", "balik sa Home", "open", { target: "home" });
+CO("stockin", "punta sa Inventory", "open", { target: "inventory" });
+CO("home", "open Write-off", "open", { target: "writeoff" });
+CO("home", "palitan ang PIN ko", "open", { target: "pin" });
+CO("home", "ano ang kailangan kong gawin?", "todo");
+CO("home", "ano ang hindi pa tapos?", "todo");
+CO("move", "may hindi pa ba na-upload?", "uploads");
+CO("resack", "ano ang pwede kong sabihin?", "help");
+CO("stockin", "ulitin mo", "again");
+CO("home", "ipakita ang ubos na", "filter", { target: "out" });
+CO("home", "yung paubos lang", "filter", { target: "low" });
+CO("home", "5 kilo lang", "filter", { target: "pack" });
+CO("home", "show all rice", "filter", { target: "all" });
+CO("home", "unahin ang pinakakonti", "sort", { target: "fewest" });
+CO("stockin", "i-print ulit ang huling resibo", "print_last");
+CO("move", "i-print ulit ang huling lipat", "print_last");
+CO("move", "mga nilipat kahapon", "past", { target: "yesterday" });
+CO("move", "show moves this week", "past", { target: "week" });
+CO("count", "ano pa ang hindi nabilang?", "uncounted");
+CO("count", "save for now", "save_later");
+CO("count", "check the count", "check_count");
+CO("count", "print the count sheet", "print_sheet");
+CO("counthome", "ano ang kulang sa huling bilang?", "last_report");
+CO("countcheck", "oo, may binuksang sako", "opened_sack");
+CO("count", "cancel the count", "cancel_saved", { target: "count" });
+CO("home", "cancel yung unang count", "cancel_saved", { target: "count", nth: 1 });
+CO("resack", "cancel yung resack", "cancel_saved", { target: "resack" });
+CO("resack", "tapusin ang resack ni Junior", "finish", { target: "resack", porter_id: "K3" });
+CO("resack", "tama ba ang timbang?", "weight");
+CO("writeoff", "kunan ng litrato", "photo");
+CO("home", "test print", "test_print");
+CO("count", "tapos na", "done");
+CO("count", "hands-free tayo", "hands_free");
+Q("home", "ano ang nangyari sa Planters?", { intent: "question", actions: [act("history", "PLA-25")] });
+Q("home", "dumating dalawampung sako Alsa", { intent: "stock_in", actions: [si("ALS-25", 20)] });
+Q("home", "ilipat limang Alsa sa Bogs", { intent: "move", actions: [mv("ALS-25", 5, "S1")] });
+Q("home", "i-adjust ang Alsa sa sampu", { intent: "not_allowed", actions: [], not_allowed: true });
+Q("home", "palitan ang presyo ng Alsa 1200", { intent: "not_allowed", actions: [], not_allowed: true });
+Q("move", "i-undo yung lipat kahapon", { intent: "not_allowed", actions: [], not_allowed: true });
+Q("stockin", "dumating na ang truck, i-receive ang truck", { intent: "not_allowed", actions: [], not_allowed: true });
+Q("counthome", "isara ang tindahan", { intent: "not_allowed", actions: [], not_allowed: true });
+
+// ── Slips while counting without stopping ──
+const SL = (form: StockForm, t: string, actions: ExpectedStockAction[], focus = "ALS-25") => say("Slips", form, t, { intent: form === "count" ? "count" : "stock_in", actions }, { focus, lines: [{ product_id: focus, qty: 8 }] });
+SL("count", "mali, siyam", [ct("ALS-25", 9)]);
+SL("count", "ay mali, siyam pala", [ct("ALS-25", 9)]);
+SL("count", "siyam pala", [ct("ALS-25", 9)]);
+SL("count", "gawing kinse", [ct("ALS-25", 15)]);
+SL("count", "dagdag dalawa", [act("count_add", "ALS-25", 2)]);
+SL("count", "bawas isa", [act("count_add", "ALS-25", -1)]);
+SL("stockin", "mali, singkuwenta", [si("ALS-25", 50)]);
+SL("stockin", "kinse pala", [si("PLA-25", 15)], "PLA-25");
+SL("count", "Planters lima", [ct("PLA-25", 5)]);
+SL("count", "Planters anim, Deliciozo dose", [ct("PLA-25", 6), ct("DEL-25", 12)]);
 
 // ── Numbers: every way a count is said, on each form (15 and 50 sound alike) ──
 const NUMBERS: [string, number][] = [

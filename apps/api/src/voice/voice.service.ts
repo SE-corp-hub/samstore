@@ -20,6 +20,8 @@ export function manilaMidnight(now = new Date()): Date {
 export type VoiceGroup = "pos" | "stock";
 /** The voice log's name for a kept "Run the test list", per group. */
 export const TEST_LIST_LOG: Record<VoiceGroup, string> = { pos: "test-list", stock: "test-list-stock" };
+/** The voice log's name for a spoken "Yes, move": it only turns sound into words, so it never uses up the day's limit. */
+export const YES_LOG = "yes";
 
 /** Voice uses allowed per business per day (every step and every test counts). VOICE_DAILY_LIMIT, VOICE_STOCK_DAILY_LIMIT on Render. */
 export function dailyLimit(env: NodeJS.ProcessEnv = process.env, group: VoiceGroup = "pos"): number {
@@ -30,9 +32,13 @@ export function dailyLimit(env: NodeJS.ProcessEnv = process.env, group: VoiceGro
 export async function usedToday(storeId: string, group: VoiceGroup = "pos"): Promise<number> {
   // Every voice step and test counts; the owner's "Run the test list" record does not. A long count by voice never
   // uses up the counter's own limit: stock steps are counted apart.
-  const screen = group === "stock" ? { equals: "inventory" } : { notIn: ["inventory", ...Object.values(TEST_LIST_LOG)] };
+  const screen = group === "stock" ? { equals: "inventory" } : { notIn: ["inventory", YES_LOG, ...Object.values(TEST_LIST_LOG)] };
   return prisma.voiceLog.count({ where: { storeId, createdAt: { gte: manilaMidnight() }, screen } });
 }
+
+/** Spoken answers to a read-back allowed per business per day. Far more than a real day needs: it only stops a runaway screen. */
+export const yesLimit = (env: NodeJS.ProcessEnv = process.env): number => dailyLimit(env, "stock") * 4;
+export const yesToday = (storeId: string): Promise<number> => prisma.voiceLog.count({ where: { storeId, createdAt: { gte: manilaMidnight() }, screen: YES_LOG } });
 
 /** The plan's safety rule: the voice log keeps 30 days. */
 async function dropOld(storeId: string): Promise<void> {

@@ -2,6 +2,7 @@
 //
 //   GET   /admin/voice/status?locationId=&screen=   may this login tap Speak here, practice mode, today's use
 //   POST  /admin/voice/step                         a recording (or typed words) + the cart → the card's answer
+//   POST  /admin/voice/yes                          the spoken answer to a read-back → its words (no Claude, nothing saved)
 //   POST  /admin/voice/step/:id/kept                what the seller kept on the card (+ words learned from picks)
 //   GET   /admin/voice/settings                     (owner) who may speak, practice, Speak on per store
 //   PATCH /admin/voice/settings                     (owner)
@@ -27,8 +28,8 @@ import type { KeptStep, ScreenCart, VoiceScreen } from "./voice-pos.js";
 import { STOCK_FORMS, type StockForm } from "./voice-stock-answer.js";
 import type { VoiceGroup } from "./voice.service.js";
 import {
-  alsoCalledList, dailyLimit, decideWord, groupOf, learningProgress, mayUseVoice, refreshTestList, saveCommandWords, saveKept, saveVoiceSettings, setAlsoCalled, switchMode, usedToday,
-  voiceLogList, voiceSettings, voiceStep, waitingWords, type LearnedWord, type VoiceWho,
+  alsoCalledList, dailyLimit, decideWord, groupOf, hearYes, learningProgress, mayUseVoice, refreshTestList, saveCommandWords, saveKept, saveVoiceSettings, setAlsoCalled, switchMode, usedToday,
+  voiceLogList, voiceSettings, voiceStep, waitingWords, type LearnedWord, type VoiceSave, type VoiceWho,
 } from "./voice-pos.service.js";
 
 const OWNER_WORDS = "Only the owner can change voice ordering.";
@@ -123,7 +124,7 @@ export class VoicePosController {
     // The test list keeps itself fresh while voice is in use (never waits for it, never fails the status).
     if (!why) void refreshTestList(storeId, settings.mode, process.env, Date.now(), group).catch(() => undefined);
     return {
-      canUse: !why, why, practice: settings.practice, mode: settings.mode,
+      canUse: !why, why, practice: settings.practice, save: settings.save, mode: settings.mode,
       usedToday: used, dailyLimit: dailyLimit(process.env, group),
       ready: readerReady() && LISTENERS.some((l) => listenerReady(l.id)),
     };
@@ -170,6 +171,21 @@ export class VoicePosController {
     return { ...result, usedToday: await usedToday(storeId, group), dailyLimit: limit };
   }
 
+  /** "Yes, move": the words only. The screen that asked checks them; nothing is read by Claude or saved here. */
+  @Post("yes")
+  async yes(@Req() req: Req, @Body() body: { audio?: unknown; mime?: unknown; seconds?: unknown; mic?: unknown; locationId?: unknown; about?: unknown }, @Headers("x-store-id") headerStoreId?: string) {
+    const { storeId, role, userId } = await this.tenant(req, headerStoreId);
+    const locationId = str(body?.locationId, 60);
+    if (!locationId) throw bad("Choose the store first.");
+    const why = await this.allowed(storeId, userId, role, locationId, "inventory");
+    if (why) throw bad(why, HttpStatus.FORBIDDEN);
+    const audio = typeof body.audio === "string" ? body.audio.trim() : "";
+    if (!audio || audio.length > MAX_AUDIO_B64 || !/^[A-Za-z0-9+/=]+$/.test(audio)) throw bad("The recording could not be read. Try again.");
+    if (!LISTENERS.some((l) => listenerReady(l.id))) throw bad("Voice is not set up on the server yet (no listening key). Tapping works as usual.", HttpStatus.SERVICE_UNAVAILABLE);
+    const mime = typeof body.mime === "string" && /^audio\/[a-z0-9.+-]+/i.test(body.mime) ? body.mime.slice(0, 60) : "audio/webm";
+    return hearYes({ storeId, userId, locationId, clip: { audio: Buffer.from(audio, "base64"), mime }, seconds: numOrNull(body.seconds) ?? undefined, mic: str(body.mic, 120) || undefined, about: str(body.about, 20) });
+  }
+
   @Post("step/:id/kept")
   async kept(@Req() req: Req, @Param("id") id: string, @Body() body: { kept?: unknown; learned?: unknown }, @Headers("x-store-id") headerStoreId?: string) {
     const { storeId, userId } = await this.tenant(req, headerStoreId);
@@ -194,14 +210,15 @@ export class VoicePosController {
   }
 
   @Patch("settings")
-  async saveSettings(@Req() req: Req, @Body() body: { who?: unknown; practice?: unknown; on?: unknown; group?: unknown }, @Headers("x-store-id") headerStoreId?: string) {
+  async saveSettings(@Req() req: Req, @Body() body: { who?: unknown; practice?: unknown; save?: unknown; on?: unknown; group?: unknown }, @Headers("x-store-id") headerStoreId?: string) {
     const { storeId } = await this.owner(req, headerStoreId);
     const group = groupFrom(body?.group);
     const who = (group === "stock" && body?.who === "inventory") || body?.who === "owner" || body?.who === "managers" || body?.who === "all" ? (body.who as VoiceWho) : undefined;
     const practice = typeof body?.practice === "boolean" ? body.practice : undefined;
+    const save = group === "stock" && (body?.save === "off" || body?.save === "practice" || body?.save === "on") ? (body.save as VoiceSave) : undefined;
     const on: Record<string, boolean> = {};
     if (body?.on && typeof body.on === "object") for (const [k, v] of Object.entries(body.on as Record<string, unknown>).slice(0, 50)) if (typeof v === "boolean") on[k.slice(0, 60)] = v;
-    return saveVoiceSettings(storeId, { who, practice, on }, group);
+    return saveVoiceSettings(storeId, { who, practice, save, on }, group);
   }
 
   /** The owner's own command words ("kapital" = cost): the whole list at once. */

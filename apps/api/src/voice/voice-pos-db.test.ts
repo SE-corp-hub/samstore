@@ -10,7 +10,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { prisma } from "../persistence/prisma-repositories.js";
 import { setClaudeForTests } from "./voice-read.js";
-import { usedToday } from "./voice.service.js";
+import { usedToday, YES_LOG } from "./voice.service.js";
 import {
   decideWord, keepTestList, lastTestList, learningProgress, refreshTestList, saveCommandWords, saveKept, saveVoiceSettings, screenCatalog, setAlsoCalled, shadowsDone,
   switchMode, voiceLogList, voiceSettings, voiceStep, waitingWords,
@@ -333,7 +333,7 @@ function fakeStock() {
     asked.push(p);
     return { stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 }, parsed_output: {
       intent: "stock_in", actions: [{ op: "stock_in", heard: "sampung Alsa", product_id: "P1", options: [], qty: 10, price: null, why: "none", store_id: null, to_store_id: null }],
-      supplier: "Mang Tino", order_id: null, porter_id: "K1", porter_options: [], note: null, count_start: "none", count_kind: null, count_days: null, size_first: "none", ignored: [], not_allowed: "",
+      supplier: "Mang Tino", order_id: null, porter_id: "K1", porter_options: [], note: null, count_start: "none", count_kind: null, count_days: null, size_first: "none", command: "none", target: "none", nth: null, ignored: [], not_allowed: "",
     } };
   } } } } as never);
   return asked;
@@ -349,7 +349,12 @@ test("stock voice has its own switches: turning it on, practice and Haiku change
   assert.equal((await saveVoiceSettings(a.store.id, { who: "inventory" })).who, "owner", "not a choice for the selling screens");
   await saveVoiceSettings(b.store.id, { on: { [a.s1.id]: true } }, "stock");
   assert.equal((await voiceSettings(a.store.id, "stock")).on[a.s1.id], false, "B cannot switch A's store");
-  assert.equal((await switchMode(a.store.id, "rules", "stock")).ok, false);
+  assert.equal((await switchMode(a.store.id, "rules", "stock")).ok, false, "its own goals first");
+  // Saving by a spoken "Yes, move": practice until the owner turns it on; the selling screens never have it.
+  assert.deepEqual([s.save, (await voiceSettings(b.store.id, "stock")).save, pos.save], ["practice", "practice", "off"]);
+  assert.equal((await saveVoiceSettings(a.store.id, { save: "on" }, "stock")).save, "on");
+  assert.equal((await saveVoiceSettings(a.store.id, { save: "on" })).save, "off");
+  assert.equal((await voiceSettings(b.store.id, "stock")).save, "practice", "B keeps its own");
   assert.equal((await switchMode(a.store.id, "haiku", "stock")).ok, false, "its own goals first");
 });
 
@@ -382,4 +387,38 @@ test("a stock step: read by the stock rules with porters and suppliers; counted,
   assert.equal((await learningProgress(a.store.id)).steps, 0);
   await prisma.kargador.deleteMany({ where: { storeId: { in: [a.store.id, other.store.id] } } });
   await prisma.supplier.deleteMany({ where: { storeId: a.store.id } });
+});
+
+test("stock word rules: a fixed phrase never asks Claude; plain counts are read quietly, and are the reader in Word rules", async () => {
+  const a = await business();
+  const asked = fakeStock();
+  const step = (typed: string, form: "count" | "stockin" = "count") => voiceStep({ storeId: a.store.id, userId: "u1", locationId: a.wh.id, screen: "inventory", form, typed, cart: { customerId: null, lines: [] } }, ENV);
+  const done = await step("tapos na");
+  assert.equal(done?.answer?.intent, "command");
+  assert.equal(done?.answer?.stock?.command?.name, "done");
+  assert.equal(asked.length, 0);
+
+  const count = await step("Alsa walo");
+  await shadowsDone();
+  assert.ok(asked.length > 0, "still learning: Claude is asked");
+  const log = await prisma.voiceLog.findUniqueOrThrow({ where: { id: count!.id } });
+  const byRules = (log.read as { reader: string; answer: { actions: { productId: string; qty: number }[] } }[]).find((r) => r.reader === "rules");
+  assert.deepEqual([byRules?.answer.actions[0]?.productId, byRules?.answer.actions[0]?.qty], [a.alsa.id, 8]);
+
+  await prisma.storeSettings.update({ where: { storeId: a.store.id }, data: { voiceStockMode: "rules" } }).catch(() => prisma.storeSettings.create({ data: { storeId: a.store.id, voiceStockMode: "rules" } }));
+  asked.length = 0;
+  const free = await step("Alsa walo");
+  assert.deepEqual([free?.answer?.intent, free?.answer?.actions[0]?.productId, free?.answer?.actions[0]?.qty], ["count", a.alsa.id, 8]);
+  assert.equal(asked.length, 0, "read without Claude");
+  await step("baka walo yata yung Alsa");
+  await shadowsDone();
+  assert.ok(asked.length > 0, "anything else still goes to Claude");
+});
+
+test("a spoken yes is kept in the log but never uses up the day's limit", async () => {
+  const a = await business();
+  await prisma.voiceLog.create({ data: { storeId: a.store.id, locationId: a.wh.id, userId: "u1", screen: YES_LOG, heard: [], read: [], check: { text: "yes move", about: "move" } } });
+  assert.equal(await usedToday(a.store.id), 0);
+  assert.equal(await usedToday(a.store.id, "stock"), 0);
+  assert.equal((await learningProgress(a.store.id, new Date(), "stock")).steps, 0);
 });

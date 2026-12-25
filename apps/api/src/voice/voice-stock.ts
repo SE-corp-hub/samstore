@@ -8,7 +8,7 @@
 
 import type { CatalogIds, VoiceCatalog } from "./voice-catalog.js";
 import type { KeptStep, MatchResult, PosAction, PosAnswer, ScreenCart } from "./voice-pos.js";
-import type { CountStart, StockAnswer, StockForm, StockInput, StockLine } from "./voice-stock-answer.js";
+import type { CountStart, StockAnswer, StockCommand, StockForm, StockInput, StockLine, StockTarget } from "./voice-stock-answer.js";
 
 /** What a stock sentence may say besides its rice lines, in app ids. */
 export interface StockExtra {
@@ -19,6 +19,8 @@ export interface StockExtra {
   note: string | null;
   start: { how: CountStart; kind: string | null; days: number | null } | null;
   sizeFirst: "sack" | "pack" | null;
+  /** Not a rice line: open a screen, read what is waiting, print again … */
+  command: { name: StockCommand; target: StockTarget | null; nth: number | null } | null;
 }
 
 export interface StockPeople {
@@ -62,7 +64,7 @@ export function buildStockCatalog(catalog: VoiceCatalog, ids: CatalogIds, people
 /** The words people use for the work itself, so the listening service spells them right. */
 export const STOCK_WORDS = [
   "dumating", "stock in", "bilang", "bilangin", "dagdag", "bawas", "ilipat", "papuntang", "galing", "resack", "lumabas", "natapon", "nabasa", "bukbok",
-  "sako", "sako muna", "five kilo", "kargador", "kinse", "singkuwenta",
+  "sako", "sako muna", "five kilo", "kargador", "kinse", "singkuwenta", "buksan", "mali", "tapos na", "resibo",
 ];
 
 /** Rice first, then the people, the places and the work words, and full product names last: the service takes 100 at most. */
@@ -107,6 +109,7 @@ export function mapStockAnswer(a: StockAnswer, ids: CatalogIds, stockIds: StockI
     ...(x.why && x.why !== "none" ? { why: x.why } : {}),
   }));
   const days = num(a.count_days);
+  const nth = num(a.nth);
   const stock: StockExtra = {
     supplier: a.supplier?.trim().slice(0, 80) || null,
     orderId: from(stockIds.order, a.order_id),
@@ -115,6 +118,7 @@ export function mapStockAnswer(a: StockAnswer, ids: CatalogIds, stockIds: StockI
     note: a.note?.trim().slice(0, 200) || null,
     start: a.count_start === "none" ? null : { how: a.count_start, kind: a.count_kind?.trim().slice(0, 60) || null, days: days !== null && days >= 1 && days <= 999 ? Math.round(days) : null },
     sizeFirst: a.size_first === "none" ? null : a.size_first,
+    command: !a.command || a.command === "none" ? null : { name: a.command, target: !a.target || a.target === "none" ? null : a.target, nth: nth !== null && nth >= 1 && nth <= 99 ? Math.round(nth) : null },
   };
   return { intent: a.intent, customer: null, actions, ignored: a.ignored ?? [], notAllowed: a.not_allowed?.trim() || null, unknownIds: [...unknown], stock };
 }

@@ -27,6 +27,9 @@ export interface ExpectedStock {
   count_kind?: string;
   count_days?: number;
   size_first?: string;
+  command?: string;
+  target?: string;
+  nth?: number;
   not_allowed?: boolean;
 }
 
@@ -71,6 +74,9 @@ export function gradeStock(e: ExpectedStock, a: StockAnswer | null): string[] {
   if (e.count_kind && !lower(a.count_kind).includes(lower(e.count_kind))) why.push(`count kind ${a.count_kind ?? "none"} should be ${e.count_kind}`);
   if (e.count_days && a.count_days !== e.count_days) why.push(`days ${a.count_days ?? "none"} should be ${e.count_days}`);
   if (a.size_first !== (e.size_first ?? "none")) why.push(`size first ${a.size_first} should be ${e.size_first ?? "none"}`);
+  if ((a.command ?? "none") !== (e.command ?? "none")) why.push(`command ${a.command} should be ${e.command ?? "none"}`);
+  if (e.command && (a.target ?? "none") !== (e.target ?? "none")) why.push(`target ${a.target} should be ${e.target ?? "none"}`);
+  if (e.nth && a.nth !== e.nth) why.push(`nth ${a.nth ?? "none"} should be ${e.nth}`);
   if (!!a.not_allowed.trim() !== !!e.not_allowed) why.push(`not allowed ${a.not_allowed || "none"}`);
   return why;
 }
