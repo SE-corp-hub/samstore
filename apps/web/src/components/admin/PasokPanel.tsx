@@ -20,6 +20,7 @@ import { NewItemForm } from "./BentaPanel";
 import { peso, kg } from "../../lib/number-format";
 import { useVoiceData, useVoiceForm } from "./VoiceForm";
 import { usePosKeys } from "../../lib/pos-keys";
+import { manyWords } from "../../lib/voice-yes";
 
 interface Loc { id: string; name: string; code: string | null; isActive: boolean }
 interface Product { id: string; name: string; stockBaseUnit: string | null; stockBaseQuantity: number | null; isActive?: boolean; reviewStatus?: string; priceMinor?: number }
@@ -181,6 +182,26 @@ export default function PasokPanel({ role }: { role?: string; onNavigate?: (tab:
       rights: { mainPrice: false, storePrices: [], cost: ownsCostRole(role) && !po, seesCost: seesCostRole(role) },
       items: products.map((p) => ({ id: p.id, name: p.name, loose: isLoose(p), priceMinor: p.priceMinor ?? 0, costMinor: null, stock: vdata.stock.get(p.id) ?? {}, tracked: true })),
     }),
+    autoSave: true, handsFree: true, pickPlace: homeLocationId ? undefined : (id) => { setLocationId(id); setJustDone(null); setPoId(""); },
+    save: () => {
+      const on = rows.filter((r) => r.productId || r.amount);
+      if (!on.length) return null;
+      const bad = on.find((r) => !r.productId || units(r) <= 0);
+      if (bad) return bad.productId ? `${byId.get(bad.productId)?.name ?? "Rice"}: type how many first.` : "Choose the rice first.";
+      const lines = on.map((r) => { const p = byId.get(r.productId); return { name: p?.name ?? "Rice", qty: Number(r.amount), loose: isLoose(p) }; });
+      const more = po ? on.filter((r) => units(r) > poLeft(r.productId)).map((r) => `${byId.get(r.productId)?.name ?? "Rice"} is more than the order.`) : [];
+      const whom = po?.supplierName ?? supplier.trim();
+      return {
+        action: "receive", title: `Receive at ${here?.name ?? "this store"}?`, say: `Receive at ${here?.name ?? "this store"}${whom ? `, from ${whom}` : ""}.`, lines,
+        warn: [manyWords(lines), ...more].filter(Boolean).join(" ") || null, sign: "Receive",
+        run: () => { document.getElementById("pk-sign")?.scrollIntoView({ block: "center" }); return "Now sign, then tap Receive."; },
+      };
+    },
+    command: (c) => {
+      if (c.name !== "print_last") return false;
+      if (!docs[0]) return "No stock in here yet to print.";
+      printSlip(slipOf(docs[0])); return `Printing ${docs[0].docNumber}.`;
+    },
     snapshot: () => ({ rows, supplier, poId }),
     restore: (s) => { setRows(s.rows); setSupplier(s.supplier); setPoId(s.poId); },
     isEmpty: (s) => !s.supplier && !s.poId && s.rows.every((r) => !r.productId && !r.amount && !r.cost),
@@ -297,7 +318,7 @@ export default function PasokPanel({ role }: { role?: string; onNavigate?: (tab:
             </div>
           )}
           <div className="fw-semibold">Signature of the receiver</div>
-          <SignaturePad key={sigKey} onSignature={setSig} />
+          <span id="pk-sign"></span><SignaturePad key={sigKey} onSignature={setSig} />
           <button type="button" className="btn btn-success btn-lg w-100 mt-3" disabled={!ready || overOrder} onClick={() => void saveIn()}>{busy ? "Please wait…" : "Receive"}</button>
         </div>
       </div>

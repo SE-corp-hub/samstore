@@ -17,10 +17,11 @@ import { peso } from "../../lib/number-format";
 import { useVoiceData, useVoiceForm } from "./VoiceForm";
 import { addMoves, type MoveLine } from "../../lib/voice-moves";
 import { usePosKeys } from "../../lib/pos-keys";
+import { manyWords, type SaveStep } from "../../lib/voice-yes";
 
 interface Place { id: string; name: string; code: string | null; isActive: boolean }
 interface ProductOption { id: string; name: string }
-interface MoveRow { id: string; docNumber: string | null; productName: string; quantity: number; from: string; to: string; note: string | null; at: string; profitShareMinor?: number | null; undone?: boolean; canUndo?: boolean }
+interface MoveRow { id: string; docNumber: string | null; productName: string; quantity: number; from: string; to: string; note: string | null; at: string; byVoice?: boolean; profitShareMinor?: number | null; undone?: boolean; canUndo?: boolean }
 type Body = { message?: string; errors?: string[]; docNumber?: string; profitShareMinor?: number };
 
 /** Owner/manager only (the server leaves it out for staff): the profit share this move booked for the store it came from. */
@@ -147,12 +148,13 @@ export default function MovePanel() {
   const ready = !!from && !!to && from !== to && !!productId && n >= 1;
 
   // Voice (2026-12-19): "ilipat limang sako Alsa sa Lipa" fills from, to, rice and how many. "Move now" stays the tap.
-  // 2026-12-25: several moves in one go wait under "Next moves" and fill the form one by one.
+  // 2026-12-25: several moves in one go wait under "Next moves" and fill the form one by one. A spoken "Yes, move" (after
+  // the read-back) moves them all: the only stock change a voice saves by itself, as a move needs no signature.
   const nameOf = (id: string) => products.find((p) => p.id === id)?.name ?? "Rice";
   const placeOf = (id: string) => places.find((p) => p.id === id)?.name ?? "";
   const fillForm = (m: MoveLine) => { setFrom(m.from); setTo(m.to); setProductId(m.productId); setQty(String(m.qty)); };
   const posKeys = usePosKeys();
-  const voice = useVoiceForm<{ from: string; to: string; productId: string; qty: string; next: MoveLine[] }>({
+  const voice = useVoiceForm<{ from: string; to: string; productId: string; qty: string; next: MoveLine[]; note?: string }>({
     kind: "move", locationId: from, placeName: fromName ?? "", keys: posKeys.on,
     hidden: !from || busy,
     getCtx: () => ({
@@ -161,15 +163,47 @@ export default function MovePanel() {
       now: Object.fromEntries([...next].reverse().map((m) => [m.productId, m.qty] as const).concat(productId ? [[productId, n] as const] : [])),
       items: [...products.map((p) => ({ ...p, loose: false })), ...kiloRice.map((p) => ({ ...p, loose: true }))].map((p) => ({ id: p.id, name: p.name, loose: p.loose, priceMinor: 0, costMinor: null, stock: vdata.stock.get(p.id) ?? {}, tracked: !p.loose })),
     }),
-    snapshot: () => ({ from, to, productId, qty, next }),
-    restore: (v) => { setFrom(v.from); setTo(v.to); setProductId(v.productId); setQty(v.qty); setNext(v.next ?? []); },
+    autoSave: true, settled: () => vdata.locations.length > 0, pickPlace: home ? undefined : (id) => { setFrom(id); if (id === to) setTo(""); },
+    save: () => {
+      const all: MoveLine[] = [...(productId ? [{ productId, qty: n, from, to }] : []), ...next];
+      if (!all.length) return null;
+      const open = all.find((m) => !m.to || m.to === m.from);
+      if (open) return `${nameOf(open.productId)}: choose where to first.`;
+      if (all.some((m) => m.qty < 1)) return "Type how many first.";
+      const one = all.every((m) => m.from === all[0]!.from && m.to === all[0]!.to);
+      const lines = all.map((m) => ({ name: nameOf(m.productId), qty: m.qty, sub: one ? undefined : `${placeOf(m.from)} → ${placeOf(m.to)}` }));
+      // More than the store has, all the moves of one rice together.
+      const over = all.filter((m, i) => all.findIndex((x) => x.productId === m.productId && x.from === m.from) === i)
+        .map((m) => ({ m, want: all.filter((x) => x.productId === m.productId && x.from === m.from).reduce((t, x) => t + x.qty, 0), left: vdata.stock.get(m.productId)?.[m.from] }))
+        .filter((x) => x.left !== undefined && x.want > x.left);
+      const warn = [manyWords(lines), ...over.map((x) => `${placeOf(x.m.from)} has only ${x.left} ${nameOf(x.m.productId)}.`)].filter(Boolean).join(" ");
+      const step: SaveStep = {
+        action: "move", lines, warn: warn || null,
+        title: one ? `Move to ${placeOf(all[0]!.to)}?` : `Move ${all.length} lines?`,
+        say: one ? `Move from ${placeOf(all[0]!.from)} to ${placeOf(all[0]!.to)}.` : `Move ${all.map((m) => `${nameOf(m.productId)} to ${placeOf(m.to)}`).join(", ")}.`,
+        run: (byVoice) => moveAll(all, byVoice),
+      };
+      return step;
+    },
+    command: (c) => {
+      if (c.name === "past") { const d = c.target === "yesterday" || c.target === "week" ? c.target : "today"; setRange(d); window.setTimeout(() => document.getElementById("mv-list")?.scrollIntoView({ block: "start" }), 50); return true; }
+      if (c.name === "print_last") {
+        const last = receipt ?? waiting[waiting.length - 1] ?? (rows.find((m) => !m.undone) ? slip(rows.find((m) => !m.undone)!) : null);
+        if (!last) return "No move on these days to print.";
+        printSlip(last); return "The last move is printing.";
+      }
+      return false;
+    },
+    snapshot: () => ({ from, to, productId, qty, next, note }),
+    restore: (v) => { setFrom(v.from); setTo(v.to); setProductId(v.productId); setQty(v.qty); setNext(v.next ?? []); setNote(v.note ?? ""); },
     isEmpty: (v) => !v.productId && !v.next?.length,
     keepAs: products.length && places.length ? `move:${home ?? "all"}` : "",
     lines: () => [...(productId ? [{ key: "form", productId, qty: n }] : []), ...next.map((m, i) => ({ key: `next-${i}`, productId: m.productId, qty: m.qty }))],
     apply: async (plan) => {
       const r = addMoves({ productId, qty: n || 1, from, to }, next, plan);
+      if (plan.note) setNote(plan.note.slice(0, 200)); else if (plan.clear) setNote("");
       fillForm(r.form); setNext(r.next); setReceipt(null);
-      if (!r.form.productId) return "Form cleared.";
+      if (!r.form.productId) return plan.note ? `Note: ${plan.note}` : "Form cleared.";
       return `Filled: ${r.form.qty} × ${nameOf(r.form.productId)}${r.form.to ? ` to ${placeOf(r.form.to)}` : ", choose where to"}${r.next.length ? `, and ${r.next.length} more waiting` : ""}. Tap Move now.`;
     },
   });
@@ -182,22 +216,44 @@ export default function MovePanel() {
     if (next.length) { fillForm(next[0]!); setNext(next.slice(1)); } else { setQty("1"); setProductId(""); }
   };
 
-  const submit = async () => {
-    setBusy(true);
-    setError(null);
-    const productName = products.find((p) => p.id === productId)?.name ?? "";
-    const made = slip({ docNumber: null, at: new Date(), from: fromName ?? "", to: toName ?? "", productName, quantity: n, note: note.trim() });
+  /** Send one move; its receipt prints either way. null = moved (or waiting on this tablet), else the server's reason. */
+  const sendMove = async (m: MoveLine, byVoice: boolean): Promise<string | null> => {
+    const productName = products.find((p) => p.id === m.productId)?.name ?? "";
+    const [a, b] = [placeOf(m.from), placeOf(m.to)];
+    const made = slip({ docNumber: null, at: new Date(), from: a, to: b, productName, quantity: m.qty, note: note.trim() });
     const offline: Slip = { ...made, reference: offlineRef(String(Date.now())), footer: "Saved on this tablet · uploads when online." };
-    const r = await sendStep("/admin/moves", { fromLocationId: from, toLocationId: to, productId, quantity: n, note }, `Move ${productName}`.trim(), offline);
-    setBusy(false);
+    const r = await sendStep("/admin/moves", { fromLocationId: m.from, toLocationId: m.to, productId: m.productId, quantity: m.qty, note, ...(byVoice ? { byVoice: true } : {}) }, `Move ${productName}`.trim(), offline);
     // The server could not be reached: the move waits on the tablet, and its receipt still prints now.
-    if (r.status === "queued") { nextUp(); setReceipt(offline); return; }
+    if (r.status === "queued") { setReceipt(offline); return null; }
     const d = r.data as Body | null;
-    if (!r.ok) { setError(d?.errors?.join(", ") ?? d?.message ?? "The move did not go through"); return; }
-    toast(`Moved ${n} — ${d?.docNumber ?? "done"}`);
-    setReceipt({ ...made, reference: d?.docNumber ?? null, lines: [{ label: "From", value: fromName ?? "" }, { label: "To", value: toName ?? "" }, ...shareLines(d?.profitShareMinor, fromName ?? "", toName ?? ""), ...(made.lines ?? []).filter((l) => l.label === "Note")] });
+    if (!r.ok) return d?.errors?.join(", ") ?? d?.message ?? "The move did not go through";
+    toast(`Moved ${m.qty} — ${d?.docNumber ?? "done"}`);
+    setReceipt({ ...made, reference: d?.docNumber ?? null, lines: [{ label: "From", value: a }, { label: "To", value: b }, ...shareLines(d?.profitShareMinor, a, b), ...(made.lines ?? []).filter((l) => l.label === "Note")] });
+    return null;
+  };
+  const submit = async () => {
+    setBusy(true); setError(null);
+    const why = await sendMove({ productId, qty: n, from, to }, false);
+    setBusy(false);
+    if (why) { setError(why); return; }
     nextUp();
     void loadRows().catch(() => {});
+  };
+  /** After "Yes, move": every line in turn. What was moved stays moved; a refused one stays on the form with the reason. */
+  const moveAll = async (all: MoveLine[], byVoice: boolean): Promise<string | null> => {
+    setError(null);
+    const left: { m: MoveLine; why: string }[] = [];
+    for (const m of all) { const why = await sendMove(m, byVoice); if (why) left.push({ m, why }); }
+    voice.saved(left.length > 0);
+    vdata.reload();
+    void loadRows().catch(() => {});
+    if (left.length) {
+      fillForm(left[0]!.m); setNext(left.slice(1).map((x) => x.m));
+      setError(left.map((x) => `${nameOf(x.m.productId)} not moved: ${x.why}`).join(" · "));
+      return all.length > left.length ? `${all.length - left.length} moved, ${left.length} not. The one left is on the form with the reason.` : "Not moved. The reason is on the form.";
+    }
+    setNote(""); setQty("1"); setProductId(""); setNext([]);
+    return `Moved: ${all.map((m) => `${m.qty} × ${nameOf(m.productId)}`).join(", ")}.`;
   };
 
   return (
@@ -258,7 +314,7 @@ export default function MovePanel() {
           <button type="button" className="btn btn-outline-secondary" onClick={() => setReceipt(null)}>Close</button>
         </div>
       )}
-      <h6 className="mb-2">Moves</h6>
+      <h6 className="mb-2" id="mv-list">Moves</h6>
       <div className="d-flex flex-wrap gap-2 mb-2" role="group" aria-label="Day">
         {RANGES.map(([id, label]) => (
           <button key={id} type="button" className={`btn rounded-pill ${range === id ? "btn-dark" : "btn-outline-dark"}`} aria-pressed={range === id} onClick={() => setRange(id)}>{label}</button>
@@ -290,10 +346,11 @@ export default function MovePanel() {
         <ul className="list-group">
           {rows.map((m) => (
             <li key={m.id} className={`list-group-item small${m.undone ? " text-muted" : ""}`}>
-              <div className="d-flex align-items-center gap-2">
-                <div className="me-auto">
+              <div className="d-flex flex-wrap align-items-center gap-2">
+                <div className="me-auto" style={{ flex: "1 1 12rem", minWidth: 0, overflowWrap: "anywhere" }}>
                   <b className={m.undone ? "text-decoration-line-through" : ""}>{m.quantity} × {m.productName}</b> · {m.from} → {m.to}
                   {m.undone && <span className="badge text-bg-secondary ms-2">Undone</span>}
+                  {m.byVoice && <span className="badge text-bg-light border ms-2"><i className="bi bi-mic me-1" aria-hidden="true"></i>by voice</span>}
                   {!!m.profitShareMinor && !m.undone && <div className="text-info-emphasis">{m.profitShareMinor > 0 ? `Profit share ${m.to} owes ${m.from}: ${peso(m.profitShareMinor)}` : `Profit share taken back: ${peso(-m.profitShareMinor)}`}</div>}
                   <div className="text-muted">{m.docNumber} · {new Date(m.at).toLocaleString("en-PH")}{m.note && m.note !== "Moved" ? ` · ${m.note}` : ""}</div>
                 </div>

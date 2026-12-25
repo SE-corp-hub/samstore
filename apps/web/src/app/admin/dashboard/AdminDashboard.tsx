@@ -26,6 +26,9 @@ import QueueBadge, { SyncBar } from "../../../components/admin/QueueBadge";
 import StaffHome from "../../../components/admin/StaffHome";
 import InventoryHome from "../../../components/admin/InventoryHome";
 import MyPin from "../../../components/admin/MyPin";
+import VoiceAnywhere from "../../../components/admin/VoiceAnywhere";
+import { PLACE_NAME, PLACE_TAB, VOICE_GO, type VoicePlace } from "../../../lib/voice-hand";
+import { toast } from "../../../lib/toast";
 import PrinterSettingsCard from "../../../components/admin/PrinterSettingsCard";
 import TextSizePicker from "../../../components/admin/TextSizePicker";
 import LockScreen from "../../../components/admin/LockScreen";
@@ -191,6 +194,20 @@ export default function AdminDashboard() {
       window.history[replace ? "replaceState" : "pushState"](window.history.state, "", url);
     } catch { /* an odd browser: the screen still opens */ }
   }, []);
+  // Voice (2026-12-25): "buksan ang Resack", or something said on one screen that belongs to another. Only screens this
+  // login has; one behind the lock PIN still asks for the PIN.
+  useEffect(() => {
+    const go = (e: Event) => {
+      const place = (e as CustomEvent<VoicePlace>).detail;
+      const id = PLACE_TAB[place];
+      const has = id === "home" ? BAR_ROLES.includes(role) : id === "mypin" ? role === "INVENTORY" : allowedTabs(role).includes(id);
+      if (!has) { toast(`${PLACE_NAME[place]} is not on your login.`); return; }
+      if (tabRef.current === id) return;
+      userNavigated.current = true; setTab(id); setMobileNav(false);
+    };
+    window.addEventListener(VOICE_GO, go);
+    return () => window.removeEventListener(VOICE_GO, go);
+  }, [role, setTab]);
   const [mobileNav, setMobileNav] = useState(false);
   // The Menu drawer stays on screen for a moment after it is closed, so it can slide away (motion.css).
   const [drawerShown, setDrawerShown] = useState(false);
@@ -504,6 +521,7 @@ export default function AdminDashboard() {
       case "mypin": return (
         <div style={{ maxWidth: 640 }}>
           <h1 className="h4 mb-3"><i className="bi bi-key me-2" aria-hidden="true"></i>My PIN and printer</h1>
+          <VoiceAnywhere at="pin" />
           <MyPin />
           <div className="mt-3"><PrinterSettingsCard stockOnly /></div>
         </div>
@@ -527,7 +545,7 @@ export default function AdminDashboard() {
       case "promos": return <PromosTodayPanel />;
       case "products": return <ProductsPanel role={role} />;
       case "settings": return <SettingsPanel role={role} onNavigate={setTab} />;
-      case "whatican": return <WhatICanDo role={role} />;
+      case "whatican": return <>{role === "INVENTORY" && <VoiceAnywhere at="guide" />}<WhatICanDo role={role} /></>;
       case "countersettings": return <CounterSettingsPanel />;
       case "vouchers": return <VouchersPanel />;
       case "team": return <TeamPanel />;
