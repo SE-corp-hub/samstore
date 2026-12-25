@@ -9,6 +9,8 @@
 
 import type { VoiceAction, VoiceAnswer, VoiceInput } from "./voice-answer.js";
 import type { CatalogIds } from "./voice-catalog.js";
+import type { StockExtra } from "./voice-stock.js";
+import type { StockOp, StockWhy } from "./voice-stock-answer.js";
 
 export type VoiceScreen = "pos" | "preorder" | "products" | "inventory";
 
@@ -34,7 +36,7 @@ export interface PosCustomer {
 }
 
 export interface PosAction {
-  op: VoiceAction["op"];
+  op: VoiceAction["op"] | StockOp;
   heard: string;
   productId: string | null;
   options: string[];
@@ -50,16 +52,20 @@ export interface PosAction {
   toStoreId: string | null;
   /** Warehouse.id, "ANY" (any store that has it) or null. */
   sourceStoreId: string | null;
+  /** Stock screens: why rice is written off, or why a count differs. */
+  why?: StockWhy;
 }
 
 export interface PosAnswer {
-  intent: VoiceAnswer["intent"];
+  intent: VoiceAnswer["intent"] | "resack" | "write_off";
   customer: PosCustomer | null;
   actions: PosAction[];
   ignored: string[];
   notAllowed: string | null;
   /** Ids Claude gave that are not on the list: dropped, never used. */
   unknownIds: string[];
+  /** Stock screens only: supplier, porter, order, note, starting a count. */
+  stock?: StockExtra;
 }
 
 const reverse = (m: Map<string, string>) => new Map([...m].map(([short, app]) => [app, short]));
@@ -166,7 +172,10 @@ export interface KeptStep {
   outcome: "ok" | "changed" | "cancel";
   customer?: { customerId: string | null; newName: string | null; walkIn?: boolean } | null;
   /** One row per card row the seller kept. `chose` = the seller picked it from choices on the card. */
-  rows?: { op: string; productId: string | null; lineKey: string | null; qty: number | null; price: number | null; sourceStoreId: string | null; chose?: boolean }[];
+  rows?: { op: string; productId: string | null; lineKey: string | null; qty: number | null; price: number | null; sourceStoreId: string | null; chose?: boolean; toStoreId?: string | null; why?: string | null }[];
+  /** Stock screens: the porter and the supplier order kept, when they were said. */
+  porterId?: string | null;
+  orderId?: string | null;
 }
 
 const same = (a: number | null | undefined, b: number | null | undefined) => (a ?? null) === (b ?? null) || (a != null && b != null && Math.abs(a - b) < 0.001);

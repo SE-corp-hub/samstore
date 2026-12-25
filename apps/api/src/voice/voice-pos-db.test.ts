@@ -325,3 +325,61 @@ test("numbers that fail the app checks never reach a card; only the login that s
   assert.equal(await saveKept(a.store.id, fine.id, kept, [], "u2"), false);
   assert.equal(await saveKept(a.store.id, fine.id, kept, [], "u1"), true);
 });
+
+/** A stock answer from the stand-in: "dumating sampung Alsa" with a porter and a supplier. */
+function fakeStock() {
+  const asked: { system: { text: string }[]; messages: { content: string }[] }[] = [];
+  setClaudeForTests({ beta: { messages: { parse: async (p: (typeof asked)[number]) => {
+    asked.push(p);
+    return { stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 }, parsed_output: {
+      intent: "stock_in", actions: [{ op: "stock_in", heard: "sampung Alsa", product_id: "P1", options: [], qty: 10, price: null, why: "none", store_id: null, to_store_id: null }],
+      supplier: "Mang Tino", order_id: null, porter_id: "K1", porter_options: [], note: null, count_start: "none", count_kind: null, count_days: null, size_first: "none", ignored: [], not_allowed: "",
+    } };
+  } } } } as never);
+  return asked;
+}
+
+test("stock voice has its own switches: turning it on, practice and Haiku change nothing on the selling screens", async () => {
+  const a = await business();
+  const b = await business();
+  const s = await saveVoiceSettings(a.store.id, { who: "inventory", practice: true, on: { [a.wh.id]: true } }, "stock");
+  assert.deepEqual([s.who, s.practice, s.on[a.wh.id], s.on[a.s1.id]], ["inventory", true, true, false]);
+  const pos = await voiceSettings(a.store.id);
+  assert.deepEqual([pos.who, pos.practice, pos.on[a.wh.id]], ["owner", false, false]);
+  assert.equal((await saveVoiceSettings(a.store.id, { who: "inventory" })).who, "owner", "not a choice for the selling screens");
+  await saveVoiceSettings(b.store.id, { on: { [a.s1.id]: true } }, "stock");
+  assert.equal((await voiceSettings(a.store.id, "stock")).on[a.s1.id], false, "B cannot switch A's store");
+  assert.equal((await switchMode(a.store.id, "rules", "stock")).ok, false);
+  assert.equal((await switchMode(a.store.id, "haiku", "stock")).ok, false, "its own goals first");
+});
+
+test("a stock step: read by the stock rules with porters and suppliers; counted, learned and limited apart from POS", async () => {
+  const a = await business();
+  const other = await business();
+  await prisma.kargador.create({ data: { storeId: a.store.id, name: "Boy", homeLocationId: a.wh.id } });
+  await prisma.kargador.create({ data: { storeId: a.store.id, name: "Elsewhere", homeLocationId: a.s1.id } });
+  await prisma.kargador.create({ data: { storeId: other.store.id, name: "Not ours" } });
+  await prisma.supplier.create({ data: { storeId: a.store.id, name: "Mang Tino" } });
+  const asked = fakeStock();
+  const r = await voiceStep({ storeId: a.store.id, userId: "u1", locationId: a.wh.id, screen: "inventory", form: "stockin", typed: "dumating sampung Alsa galing kay Mang Tino", cart: { customerId: null, lines: [{ key: "0", productId: a.dino.id, qty: 3, sourceLocationId: null }] } }, ENV);
+  await shadowsDone();
+  assert.equal(r?.answer?.actions[0]?.productId, a.alsa.id);
+  assert.equal(r?.answer?.stock?.supplier, "Mang Tino");
+  assert.ok(r?.answer?.stock?.porterId);
+  assert.match(asked[0]!.system[0]!.text, /Stock voice reader/);
+  assert.match(asked[0]!.system[1]!.text, /"Boy"/);
+  assert.ok(!/Elsewhere|Not ours|"price"/.test(asked[0]!.system[1]!.text));
+  const sent = JSON.parse(asked[0]!.messages[0]!.content) as { form: string; lines: unknown[] };
+  assert.equal(sent.form, "stockin");
+  assert.deepEqual(sent.lines, [{ product_id: "P2", qty: 3 }]);
+  assert.equal(await usedToday(a.store.id, "stock"), 1);
+  assert.equal(await usedToday(a.store.id), 0, "a count by voice never uses up the counter's limit");
+
+  assert.equal(await saveKept(a.store.id, r!.id, { outcome: "ok", rows: [{ op: "stock_in", productId: a.alsa.id, lineKey: null, qty: 10, price: null, sourceStoreId: null }] }), true);
+  const p = await learningProgress(a.store.id, new Date(), "stock");
+  assert.deepEqual([p.steps, p.haikuMatch, p.priceCustomer], [1, 100, 100]);
+  assert.equal(p.goals.find((g) => g.id === "money")?.label, "Numbers right");
+  assert.equal((await learningProgress(a.store.id)).steps, 0);
+  await prisma.kargador.deleteMany({ where: { storeId: { in: [a.store.id, other.store.id] } } });
+  await prisma.supplier.deleteMany({ where: { storeId: a.store.id } });
+});

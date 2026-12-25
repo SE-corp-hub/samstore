@@ -11,15 +11,22 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaJSONSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/beta/json-schema";
 import { ANSWER_SCHEMA, type VoiceAnswer, type VoiceInput } from "./voice-answer.js";
 import { VOICE_RULES } from "./voice-rules.js";
+import { STOCK_SCHEMA, type StockAnswer, type StockInput } from "./voice-stock-answer.js";
+import { STOCK_RULES } from "./voice-stock-rules.js";
 
 export type ReaderKind = "fast" | "strong";
 type Effort = "low" | "medium" | "high";
 
-export interface ReadResult {
+/** What a reader reads by: the rules and the exact answer shape. The selling screens and the stock screens have their own. */
+export interface VoiceBook { rules: string; schema: typeof ANSWER_SCHEMA | typeof STOCK_SCHEMA }
+export const SELLING_BOOK: VoiceBook = { rules: VOICE_RULES, schema: ANSWER_SCHEMA };
+export const STOCK_BOOK: VoiceBook = { rules: STOCK_RULES, schema: STOCK_SCHEMA };
+
+export interface ReadResult<A = VoiceAnswer> {
   reader: ReaderKind;
   model: string;
   ms: number;
-  answer: VoiceAnswer | null;
+  answer: A | null;
   /** Plain words for the owner when there is no answer ("No Claude key on the server", "Claude is busy"). */
   error: string | null;
   usage?: { input: number; output: number; cacheRead: number; cacheWrite: number };
@@ -37,9 +44,9 @@ export function readerModel(kind: ReaderKind, env: NodeJS.ProcessEnv = process.e
 export const readerReady = (env: NodeJS.ProcessEnv = process.env): boolean => !!env.ANTHROPIC_API_KEY?.trim();
 
 /** The two system blocks: the rules (cached on their own, they rarely change) and the catalog (cached too). */
-export function systemBlocks(catalog: unknown, examples?: string) {
+export function systemBlocks(catalog: unknown, examples?: string, rules: string = VOICE_RULES) {
   return [
-    { type: "text" as const, text: VOICE_RULES, cache_control: { type: "ephemeral" as const } },
+    { type: "text" as const, text: rules, cache_control: { type: "ephemeral" as const } },
     { type: "text" as const, text: `## Catalog\n\`\`\`json\n${JSON.stringify(catalog)}\n\`\`\``, cache_control: { type: "ephemeral" as const } },
     // Real sentences of this store and what the seller kept (changes once a day at most, so it is cached too).
     ...(examples ? [{ type: "text" as const, text: examples, cache_control: { type: "ephemeral" as const } }] : []),
@@ -78,7 +85,14 @@ export function claudeErrorWords(e: unknown): string {
 }
 
 /** One sentence through one reader. Never throws: a problem comes back in `error`. */
-export async function readSentence(kind: ReaderKind, catalog: unknown, input: VoiceInput, env: NodeJS.ProcessEnv = process.env, examples?: string): Promise<ReadResult> {
+export const readSentence = (kind: ReaderKind, catalog: unknown, input: VoiceInput, env: NodeJS.ProcessEnv = process.env, examples?: string): Promise<ReadResult> =>
+  readBy<VoiceAnswer>(SELLING_BOOK, kind, catalog, input, env, examples);
+
+/** The same for a sentence said on a stock screen, by the stock rules. */
+export const readStockSentence = (kind: ReaderKind, catalog: unknown, input: StockInput, env: NodeJS.ProcessEnv = process.env, examples?: string): Promise<ReadResult<StockAnswer>> =>
+  readBy<StockAnswer>(STOCK_BOOK, kind, catalog, input, env, examples);
+
+async function readBy<A>(book: VoiceBook, kind: ReaderKind, catalog: unknown, input: VoiceInput | StockInput, env: NodeJS.ProcessEnv, examples?: string): Promise<ReadResult<A>> {
   const { model, effort } = readerModel(kind, env);
   const started = Date.now();
   if (!clientForTests && !readerReady(env)) return { reader: kind, model, ms: 0, answer: null, error: "No Claude key on the server yet (ANTHROPIC_API_KEY)." };
@@ -86,9 +100,9 @@ export async function readSentence(kind: ReaderKind, catalog: unknown, input: Vo
     const res = await claude().beta.messages.parse({
       model,
       max_tokens: 4000,
-      system: systemBlocks(catalog, examples),
+      system: systemBlocks(catalog, examples, book.rules),
       messages: [{ role: "user", content: JSON.stringify(input) }],
-      output_config: { effort, format: betaJSONSchemaOutputFormat(ANSWER_SCHEMA) },
+      output_config: { effort, format: betaJSONSchemaOutputFormat(book.schema) },
       // Sonnet 5.5: if it declines a sentence for safety reasons, the API answers with the next model instead
       // (server-side fallback). Haiku has no such fallback; a decline shows "could not read" and the seller taps.
       ...(kind === "strong" ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
@@ -102,7 +116,7 @@ export async function readSentence(kind: ReaderKind, catalog: unknown, input: Vo
     };
     if (res.stop_reason === "refusal") return { reader: kind, model, ms, answer: null, error: "Claude declined this sentence.", usage };
     if (res.stop_reason === "max_tokens") return { reader: kind, model, ms, answer: null, error: "Claude's answer was cut off.", usage };
-    const answer = res.parsed_output as VoiceAnswer | null;
+    const answer = res.parsed_output as A | null;
     if (!answer) return { reader: kind, model, ms, answer: null, error: "Claude's answer could not be read.", usage };
     return { reader: kind, model, ms, answer, error: null, usage };
   } catch (e) {

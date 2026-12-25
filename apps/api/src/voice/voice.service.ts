@@ -16,15 +16,22 @@ export function manilaMidnight(now = new Date()): Date {
   return new Date(local - (local % DAY_MS) - MANILA_MS);
 }
 
-/** Voice uses allowed per business per day (every step and every test counts). VOICE_DAILY_LIMIT on Render. */
-export function dailyLimit(env: NodeJS.ProcessEnv = process.env): number {
-  const n = Number(env.VOICE_DAILY_LIMIT);
+/** The selling screens (POS, Pre-order, Products) and the stock screens each have their own switches, learning and limit. */
+export type VoiceGroup = "pos" | "stock";
+/** The voice log's name for a kept "Run the test list", per group. */
+export const TEST_LIST_LOG: Record<VoiceGroup, string> = { pos: "test-list", stock: "test-list-stock" };
+
+/** Voice uses allowed per business per day (every step and every test counts). VOICE_DAILY_LIMIT, VOICE_STOCK_DAILY_LIMIT on Render. */
+export function dailyLimit(env: NodeJS.ProcessEnv = process.env, group: VoiceGroup = "pos"): number {
+  const n = Number(group === "stock" ? env.VOICE_STOCK_DAILY_LIMIT : env.VOICE_DAILY_LIMIT);
   return Number.isInteger(n) && n > 0 ? n : 300;
 }
 
-export async function usedToday(storeId: string): Promise<number> {
-  // Every voice step and test counts; the owner's "Run the test list" record does not.
-  return prisma.voiceLog.count({ where: { storeId, createdAt: { gte: manilaMidnight() }, screen: { not: "test-list" } } });
+export async function usedToday(storeId: string, group: VoiceGroup = "pos"): Promise<number> {
+  // Every voice step and test counts; the owner's "Run the test list" record does not. A long count by voice never
+  // uses up the counter's own limit: stock steps are counted apart.
+  const screen = group === "stock" ? { equals: "inventory" } : { notIn: ["inventory", ...Object.values(TEST_LIST_LOG)] };
+  return prisma.voiceLog.count({ where: { storeId, createdAt: { gte: manilaMidnight() }, screen } });
 }
 
 /** The plan's safety rule: the voice log keeps 30 days. */

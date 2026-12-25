@@ -5,17 +5,17 @@
 //   POST /admin/voice/test/:id/check  the owner's marks: which service heard it right, each reader right or wrong
 //   GET  /admin/voice/tests           the last tests and the score per service and reader
 //   GET  /admin/voice/test-list       the last "Run the test list" per reader (running or done)
-//   POST /admin/voice/test-list       start one (the 257 typed sentences on the real Claude)
+//   POST /admin/voice/test-list       start one (the typed sentences on the real Claude); group "stock" = the stock sentences
 //
 // Owner only for now (the plan: the owner tests first). Nothing here changes a cart, a price or stock.
 
-import { Body, Controller, Get, Headers, HttpException, HttpStatus, Param, Post, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Headers, HttpException, HttpStatus, Param, Post, Query, Req, UseGuards } from "@nestjs/common";
 import { JwtAuthGuard, type AuthPrincipal } from "../auth/auth.guard.js";
 import { requireUser, resolveTenant, TENANT_ROLES } from "../auth/tenant-context.js";
 import { requireOwner } from "../auth/owner-only.js";
 import { LISTENERS, listenerReady, type ListenerId } from "./voice-listen.js";
 import { readerModel, readerReady, type ReaderKind } from "./voice-read.js";
-import { dailyLimit, runTest, saveCheck, sellingPlaces, testHistory, usedToday } from "./voice.service.js";
+import { dailyLimit, runTest, saveCheck, sellingPlaces, testHistory, usedToday, type VoiceGroup } from "./voice.service.js";
 import { isRunning, lastRuns, startTestList, testListSize } from "./voice-test-list.js";
 import { VOICE_RULES_VERSION } from "./voice-rules.js";
 import { keepTestList } from "./voice-pos.service.js";
@@ -50,6 +50,7 @@ export class VoiceController {
       dailyLimit: dailyLimit(),
       rulesVersion: VOICE_RULES_VERSION,
       testListSize: testListSize(),
+      stockListSize: testListSize("stock"),
       places: places.filter((p) => p.type !== "WAREHOUSE").map((p) => ({ id: p.id, name: p.name, code: p.code, sellPerKilo: p.sellPerKilo })),
     };
   }
@@ -115,19 +116,21 @@ export class VoiceController {
   }
 
   @Get("test-list")
-  async testList(@Req() req: Req, @Headers("x-store-id") headerStoreId?: string) {
+  async testList(@Req() req: Req, @Query("group") groupQ?: string, @Headers("x-store-id") headerStoreId?: string) {
     const { storeId } = await this.owner(req, headerStoreId);
-    return { size: testListSize(), running: isRunning(storeId), runs: lastRuns(storeId) };
+    const group: VoiceGroup = groupQ === "stock" ? "stock" : "pos";
+    return { size: testListSize(group), running: isRunning(storeId), runs: lastRuns(storeId, group) };
   }
 
   @Post("test-list")
-  async runTestList(@Req() req: Req, @Body() body: { reader?: unknown; only?: unknown }, @Headers("x-store-id") headerStoreId?: string) {
+  async runTestList(@Req() req: Req, @Body() body: { reader?: unknown; only?: unknown; group?: unknown }, @Headers("x-store-id") headerStoreId?: string) {
     const { storeId } = await this.owner(req, headerStoreId);
     if (!readerReady()) throw bad("No Claude key on the server yet. Add ANTHROPIC_API_KEY on Render.");
     if (isRunning(storeId)) throw bad("The test list is already running. Wait for it to finish.", HttpStatus.CONFLICT);
     const reader: ReaderKind = body?.reader === "strong" ? "strong" : "fast";
     const only = Array.isArray(body?.only) ? (body.only as unknown[]).filter((x): x is string => typeof x === "string").slice(0, 300) : undefined;
-    startTestList(storeId, reader, { only, model: readerModel(reader).model, onDone: (run) => keepTestList(storeId, run) });
-    return { size: testListSize(), running: true, runs: lastRuns(storeId) };
+    const group: VoiceGroup = body?.group === "stock" ? "stock" : "pos";
+    startTestList(storeId, reader, { group, only, model: readerModel(reader).model, onDone: (run) => keepTestList(storeId, run, group) });
+    return { size: testListSize(group), running: true, runs: lastRuns(storeId, group) };
   }
 }
