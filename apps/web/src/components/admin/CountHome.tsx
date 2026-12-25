@@ -14,6 +14,7 @@ import { countDraft, saveDraft } from "../../lib/voice-draft";
 import { usePosKeys } from "../../lib/pos-keys";
 import QuickCount from "./QuickCount";
 import { useVoiceForm } from "./VoiceForm";
+import type { CountRow } from "./BilanginPanel";
 
 type ApiBody = { message?: string; errors?: string[] } & Record<string, unknown>;
 const errText = (d: ApiBody | null, f: string) => d?.errors?.join(", ") ?? d?.message ?? f;
@@ -23,7 +24,7 @@ async function call(method: "GET" | "POST", path: string, body?: unknown) {
   return { ok: res.ok, data: (await res.json().catch(() => null)) as ApiBody | null };
 }
 
-export default function CountHome({ locationId, owner, onOpen, onChanged, onError, onClosing, children, storeName, onCloseStore, closingOpen }: {
+export default function CountHome({ locationId, owner, onOpen, onChanged, onError, onClosing, children, storeName, onCloseStore, closingOpen, onReport, openCounts, onCancelCount }: {
   locationId: string;
   owner: boolean;
   /** The store being counted, for the "Close the store" card. */
@@ -38,6 +39,11 @@ export default function CountHome({ locationId, owner, onOpen, onChanged, onErro
   onChanged: () => void | Promise<void>;
   onError: (message: string | null) => void;
   onClosing: () => void;
+  /** "Ano ang kulang sa huling bilang?": the list of reports. */
+  onReport: () => void;
+  /** Counts not finished here, newest first, and cancelling one (after "Yes, cancel"). */
+  openCounts: CountRow[];
+  onCancelCount: (c: CountRow) => Promise<string | null>;
   /** The list of counts, shown under the search on the home view only. */
   children?: ReactNode;
 }) {
@@ -71,6 +77,18 @@ export default function CountHome({ locationId, owner, onOpen, onChanged, onErro
         items: list.map((i) => ({ id: i.productId, name: i.name, loose: i.loose, priceMinor: 0, costMinor: null, stock: {}, tracked: false })),
       };
     },
+    command: async (c, tools) => {
+      if (c.name === "last_report") { onReport(); return true; }
+      if (c.name !== "finish" && c.name !== "cancel_saved") return false;
+      if (!openCounts.length) return "No count is waiting here.";
+      const id = c.nth ? openCounts[c.nth - 1]?.id ?? null : await tools.pickOne(c.name === "finish" ? "Which count?" : "Cancel which count?", openCounts.map((x) => ({ id: x.id, label: x.docNumber, sub: `${x.lines} items` })));
+      const count = openCounts.find((x) => x.id === id);
+      if (!count) return c.nth ? `There ${openCounts.length === 1 ? "is only 1 count" : `are only ${openCounts.length} counts`} waiting.` : true;
+      if (c.name === "finish") { await onOpen(count.id); return true; }
+      if (!tools.canSay) { await onOpen(count.id); return "Tap Cancel at the bottom of the count."; }
+      tools.confirm({ action: "cancel", title: `Cancel ${count.docNumber}?`, say: `Cancel ${count.docNumber}, ${count.lines} items.`, lines: [], run: () => onCancelCount(count) });
+      return true;
+    },
     apply: async (plan) => {
       onError(null);
       const st = plan.start;
@@ -100,7 +118,7 @@ export default function CountHome({ locationId, owner, onOpen, onChanged, onErro
   if (picked) {
     return (
       <QuickCount start={said}
-        title={`Count — ${picked.name}`} cancelLabel="Cancel" productId={picked.productId} name={picked.name} loose={picked.loose} locationId={locationId}
+        title={`Count — ${picked.name}`} cancelLabel="Cancel" productId={picked.productId} name={picked.name} loose={picked.loose} locationId={locationId} voicePlace={storeName}
         onCancel={() => { setPicked(null); setSaid(""); }}
         onDone={async () => { setPicked(null); setSaid(""); setQ(""); await loadItems(); await onChanged(); }}
       />
@@ -124,7 +142,7 @@ export default function CountHome({ locationId, owner, onOpen, onChanged, onErro
   }
   return (
     <>
-      {voice.can && <div className="d-flex flex-wrap gap-2 mb-3">{voice.speak("inline", "Speak a count")}</div>}
+      {voice.can && <div className="d-flex flex-wrap gap-2 mb-3">{voice.speak("inline")}</div>}
       {voice.overlays}
       {voice.floating}
       {onCloseStore && <section className="close-card" aria-labelledby="close-title" style={{ maxWidth: 640 }}>

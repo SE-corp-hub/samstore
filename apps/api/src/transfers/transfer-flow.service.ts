@@ -450,7 +450,7 @@ export class TransferFlowService {
   /** Move rice between two locations now: both counts change, a numbered record is kept. */
   async moveNow(
     storeId: string, actor: Actor,
-    input: { fromLocationId?: string; toLocationId?: string; productId?: string; quantity?: unknown; note?: string },
+    input: { fromLocationId?: string; toLocationId?: string; productId?: string; quantity?: unknown; note?: string; byVoice?: boolean },
   ): Promise<FlowResult<{ id: string; docNumber: string; profitShareMinor?: number }>> {
     const qty = input.quantity;
     if (typeof qty !== "number" || !Number.isInteger(qty) || qty < 1) return invalid("Enter how many to move (1 or more)");
@@ -478,7 +478,7 @@ export class TransferFlowService {
           data: {
             storeId, kind: "RESTOCK", docNumber, fromWarehouseId: from.id, toWarehouseId: to.id, productId: product.id, quantity: qty, status: "COMPLETED",
             requestedById: actor.userId, approvedById: actor.userId, releasedQty: qty, receivedQty: qty, releasedAt: now, receivedAt: now, releasedById: actor.userId, receivedById: actor.userId, completedAt: now,
-            reason: input.note?.trim().slice(0, 200) || "Moved",
+            reason: input.note?.trim().slice(0, 200) || "Moved", byVoice: input.byVoice === true,
           },
           select: { id: true },
         });
@@ -488,7 +488,7 @@ export class TransferFlowService {
         const shareRef = { storeId, fromId: from.id, toId: to.id, productId: product.id, quantity: qty, actorId: actor.userId, ref: docNumber, transferId: t.id };
         // + Store 1 owes the store its profit, − the share came back. Only for those who see cost (the margin shows it).
         const share = (await bookProfitShare(tx, shareRef)) - (await takeBackShare(tx, shareRef));
-        await tx.auditLog.create({ data: { storeId, actorType: "USER", actorId: actor.userId, action: "transfer.move", entityType: "StockTransfer", entityId: t.id, after: { quantity: qty, from: from.name, to: to.name } } });
+        await tx.auditLog.create({ data: { storeId, actorType: "USER", actorId: actor.userId, action: "transfer.move", entityType: "StockTransfer", entityId: t.id, after: { quantity: qty, from: from.name, to: to.name, ...(input.byVoice === true ? { by: "voice" } : {}) } } });
         out = { id: t.id, docNumber, ...(share && seesCost(actor.role) ? { profitShareMinor: share } : {}) };
       }, txOptions());
       return out;
@@ -542,7 +542,7 @@ export class TransferFlowService {
       const entries = await prisma.storePayableEntry.findMany({ where: { storeId, transferId: { in: rows.map((t) => t.id) }, kind: { in: ["PROFIT_SHARE", "SHARE_BACK"] } }, select: { transferId: true, amountMinor: true } });
       for (const e of entries) if (e.transferId) shares.set(e.transferId, (shares.get(e.transferId) ?? 0) - e.amountMinor);
     }
-    return rows.map((t) => ({ id: t.id, docNumber: t.docNumber, productName: t.product.name, quantity: t.quantity, from: t.fromWarehouse.name, to: t.toWarehouse.name, note: t.reason, at: t.completedAt ?? t.createdAt, profitShareMinor: shares.get(t.id) ?? null, undone: t.status === "CANCELLED", canUndo: t.status === "COMPLETED" && undoable(t) && OWNER_MANAGER.has(actor.role) && !locationRefusal(actor, t.fromWarehouseId) }));
+    return rows.map((t) => ({ id: t.id, docNumber: t.docNumber, productName: t.product.name, quantity: t.quantity, from: t.fromWarehouse.name, to: t.toWarehouse.name, note: t.reason, at: t.completedAt ?? t.createdAt, profitShareMinor: shares.get(t.id) ?? null, byVoice: t.byVoice, undone: t.status === "CANCELLED", canUndo: t.status === "COMPLETED" && undoable(t) && OWNER_MANAGER.has(actor.role) && !locationRefusal(actor, t.fromWarehouseId) }));
   }
 
   /** Recent customer returns (newest first). */

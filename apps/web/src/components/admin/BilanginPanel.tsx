@@ -30,6 +30,10 @@ import { peso, kg } from "../../lib/number-format";
 import { countDraft } from "../../lib/voice-draft";
 import { useVoiceForm } from "./VoiceForm";
 import { usePosKeys } from "../../lib/pos-keys";
+import { manyWords } from "../../lib/voice-yes";
+import { peekHand, takeHand, VOICE_GO } from "../../lib/voice-hand";
+import VoiceAnywhere from "./VoiceAnywhere";
+import VoiceCamera from "./VoiceCamera";
 
 interface Loc { id: string; name: string; code: string | null; isActive: boolean }
 export interface CountRow { id: string; docNumber: string; kind: string; status: string; location: string; locationId: string; lines: number; startedAt: string; kulangValueMinor: number; sobraValueMinor: number; mine?: boolean; closing?: boolean }
@@ -110,6 +114,13 @@ export default function BilanginPanel({ role, onNavigate }: { role?: string; onN
     if (!res.ok) { setError(errText(d, "Could not open")); return; }
     setOpen(d as unknown as CountDetail);
   };
+  /** "Cancel yung unang count", after its "Yes, cancel". */
+  const cancelCount = async (c: CountRow): Promise<string | null> => {
+    const r = await post(`/admin/counts/${c.id}/cancel`, {});
+    if (!r.ok) { setError(errText(r.data, "Could not cancel")); return null; }
+    await loadCounts();
+    return `${c.docNumber} is cancelled.`;
+  };
   const startClosing = async () => {
     const r = await post("/admin/counts/closing", { locationId });
     if (!r.ok) { setError(errText(r.data, "Could not start")); return; }
@@ -136,6 +147,19 @@ export default function BilanginPanel({ role, onNavigate }: { role?: string; onN
     setTab("counts");
     void loadCounts().then((rows) => closeStore(rows));
   }, [pendingClose, locations, locationId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Said on another screen (2026-12-25): "isang sako Planters, nabasa" opens Write-off, a count opens Counts.
+  useEffect(() => {
+    const go = () => {
+      const h = peekHand("writeoff") ?? peekHand("count");
+      if (!h || !locations.length) return;
+      if (!locationId && h.locationId) { setLocationId(h.locationId); setChosen(true); }
+      if (h.answer?.stock?.command?.name === "last_report") { setOpen(null); setTab("report"); takeHand("count"); return; }
+      setTab(h.to === "writeoff" ? "bawas" : "counts");
+    };
+    go();
+    window.addEventListener(VOICE_GO, go);
+    return () => window.removeEventListener(VOICE_GO, go);
+  }, [locations, locationId]);
   const openClosing = counts.find((c) => c.closing && c.status === "OPEN");
 
   const here = locations.find((l) => l.id === locationId);
@@ -166,7 +190,8 @@ export default function BilanginPanel({ role, onNavigate }: { role?: string; onN
       {error && <div className="alert alert-danger py-2" role="alert">{error}</div>}
 
       {chosen && tab === "counts" && !open && (
-        <CountHome locationId={locationId} owner={owner} onOpen={openCount} onChanged={async () => { await loadCounts(); }} onError={setError} onClosing={() => void startClosing()}
+        <CountHome locationId={locationId} owner={owner} onOpen={openCount} onChanged={async () => { await loadCounts(); }} onError={setError} onClosing={() => void startClosing()} onReport={() => setTab("report")}
+          openCounts={counts.filter((c) => c.status === "OPEN")} onCancelCount={cancelCount}
           // 2026-12-13: closing the store makes the walk-in sale and counts the cash: not for the stock-only login.
           storeName={here?.name ?? ""} onCloseStore={role === "INVENTORY" ? undefined : () => void closeStore()} closingOpen={openClosing ? { lines: openClosing.lines } : null}>
           <h2 className="h6">Counts here</h2>
@@ -186,6 +211,7 @@ export default function BilanginPanel({ role, onNavigate }: { role?: string; onN
       )}
 
       {chosen && tab === "counts" && open && <CountSheet count={open} owner={owner} onClose={async () => { setOpen(null); await loadCounts(); }} onReload={() => void openCount(open.id)} />}
+      {chosen && tab === "report" && <VoiceAnywhere at="count" command={(c) => (c.name === "last_report" ? "The newest count is the first on this list." : false)} />}
       {chosen && tab === "report" && <CountReportList locations={locations} locationId={locationId} owner={owner && !homeLocationId} />}
       {chosen && tab === "stores" && owner && <CountOverview />}
       {chosen && tab === "look" && owner && !open && <NeedsLook onOpenCount={(id) => void openCount(id)} onNavigate={onNavigate} onChanged={() => void loadLooks()} />}
@@ -255,16 +281,17 @@ export function CountSheet({ count, owner, onClose, onReload }: { count: CountDe
     setResult(data.status === "APPROVED" ? `Count posted. The stock now matches what you counted.${skipped ? ` ${skipped} item${skipped === 1 ? " was" : "s were"} not counted and stay${skipped === 1 ? "s" : ""} as ${skipped === 1 ? "it is" : "they are"}.` : ""}` : "Submitted. The owner will check it, then the differences are posted.");
     setPrintNow(true);
   };
-  const cancel = async () => {
-    if (!(await askConfirm(`Cancel ${count.docNumber}?`, { ok: `Cancel ${count.docNumber}`, danger: true }))) return;
+  const cancel = async (asked = false): Promise<string | null> => {
+    if (!asked && !(await askConfirm(`Cancel ${count.docNumber}?`, { ok: `Cancel ${count.docNumber}`, danger: true }))) return null;
     const r = await post(`/admin/counts/${count.id}/cancel`, {});
-    if (!r.ok) { setError(errText(r.data, "Could not cancel")); return; }
+    if (!r.ok) { setError(errText(r.data, "Could not cancel")); return null; }
     voice.saved();
     onClose();
+    return null;
   };
 
   // Voice (2026-12-19): "bilang Planters labindalawa" types 12 on this sheet; "dagdag tatlo" adds to it (2026-12-25). The count stays blind (no stock
-  // answers while it is open); Check the count and the signature stay taps.
+  // answers while it is open); the signature stays a tap.
   const posKeys = usePosKeys();
   const voice = useVoiceForm<Record<string, string>>({
     kind: "count", locationId: count.locationId, placeName: count.location, keys: posKeys.on,
@@ -275,6 +302,31 @@ export function CountSheet({ count, owner, onClose, onReload }: { count: CountDe
       now: Object.fromEntries(Object.entries(values).filter(([, v]) => v !== "").map(([id, v]) => [id, Number(v) || 0])),
       items: count.lines.map((l) => ({ id: l.productId, name: l.name, loose: l.loose, priceMinor: 0, costMinor: null, stock: {}, tracked: false })),
     }),
+    handsFree: true,
+    command: async (c, tools) => {
+      const notCounted = count.lines.filter((l) => (values[l.productId] ?? "") === "");
+      const check = () => {
+        if (done === 0) return "Count something first.";
+        if (wholeListOnly && done < count.lines.length) return `${count.lines.length - done} more to count first.`;
+        void save(true); return true;
+      };
+      switch (c.name) {
+        // Names only: the count stays blind.
+        case "uncounted": tools.tell(notCounted.length ? `Not counted yet: ${notCounted.length}` : "Everything is counted", notCounted.length ? [...notCounted.slice(0, 12).map((l) => ({ title: l.name })), ...(notCounted.length > 12 ? [{ title: `and ${notCounted.length - 12} more` }] : [])] : [{ title: "Say “check the count”." }]); return true;
+        case "save_later": void save(false); return true;
+        case "check_count": case "save": return check();
+        case "done": return "Say or tap “Check the count” when you are ready.";
+        case "print_sheet": case "print_last": printSheet(); return "The count sheet is printing.";
+        case "last_report": return "Finish this count first, then ask on Count.";
+        case "cancel_saved": {
+          if (!canCancel) return "Only the owner, or who started it, can cancel this count.";
+          if (!tools.canSay) { void cancel(); return true; }
+          tools.confirm({ action: "cancel", title: `Cancel ${count.docNumber}?`, say: `Cancel this count. ${done} counted lines are thrown away.`, lines: [], run: () => cancel(true) });
+          return true;
+        }
+        default: return false;
+      }
+    },
     snapshot: () => values,
     restore: (v) => setValues(v),
     merge: (now, kept) => ({ ...now, ...kept }),
@@ -432,7 +484,9 @@ function WriteOffForm({ locationId, placeName, products }: { locationId: string;
     voice.saved();
     setProductId(""); setAmount(""); setReason(""); setNote(""); setPhoto(null); setSig(null); setSigKey((k) => k + 1);
   };
-  // Voice (2026-12-25): "isang sako Planters, nabasa" fills the rice, how many and why. Photo and signature stay taps.
+  const [camera, setCamera] = useState(false);
+  // Voice (2026-12-25): "isang sako Planters, nabasa" fills the rice, how many and why; "kunan ng litrato" opens the
+  // camera here. The signature stays a tap.
   const posKeys = usePosKeys();
   const voice = useVoiceForm<{ productId: string; amount: string; reason: string; note: string }>({
     kind: "writeoff", locationId, placeName, keys: posKeys.on, hidden: busy || !products.length,
@@ -441,6 +495,21 @@ function WriteOffForm({ locationId, placeName, products }: { locationId: string;
       now: productId && amount ? { [productId]: Number(amount) || 0 } : {},
       items: products.map((x) => ({ id: x.id, name: x.name, loose: isLoose(x), priceMinor: 0, costMinor: null, stock: {}, tracked: false })),
     }),
+    autoSave: true,
+    save: () => {
+      if (!productId && !amount && !reason) return null;
+      if (!p) return "Say or choose the rice first.";
+      if (!(Number(amount) > 0)) return "Say or type how many first.";
+      if (!reason) return "Say or choose the reason first.";
+      if (reason === "IBA" && note.trim().length < 3) return "Say or type the reason first.";
+      const lines = [{ name: p.name, qty: Number(amount), loose: isLoose(p) }];
+      const why = reason === "IBA" ? note.trim() : REASONS.find(([k]) => k === reason)?.[1] ?? "";
+      return {
+        action: "writeoff", title: `Write off: ${why}?`, say: `Write off, ${why}.`, lines, warn: manyWords(lines), sign: "Write off",
+        run: () => { document.getElementById("wo-sign")?.scrollIntoView({ block: "center" }); return "Now sign, then tap Write off."; },
+      };
+    },
+    command: (c) => { if (c.name !== "photo") return false; setCamera(true); return true; },
     snapshot: () => ({ productId, amount, reason, note }),
     restore: (s) => { setProductId(s.productId); setAmount(s.amount); setReason(s.reason); setNote(s.note); },
     isEmpty: (s) => !s.productId && !s.amount && !s.reason && !s.note,
@@ -449,6 +518,8 @@ function WriteOffForm({ locationId, placeName, products }: { locationId: string;
     apply: async (plan) => {
       if (plan.clear || (plan.removes.length && !plan.writeOff)) { setProductId(""); setAmount(""); setReason(""); setNote(""); return "Form cleared."; }
       const w = plan.writeOff;
+      // Only a reason in the person's own words: it goes under Other.
+      if (!w && plan.note && productId) { setReason("IBA"); setNote(plan.note.slice(0, 200)); return `Reason: ${plan.note}. Sign, then Write off.`; }
       if (!w) return null;
       const same = w.productId === productId;
       const x = products.find((y) => y.id === w.productId);
@@ -465,6 +536,7 @@ function WriteOffForm({ locationId, placeName, products }: { locationId: string;
         {voice.overlays}
         {voice.floating}
         {voice.kept}
+        {camera && <VoiceCamera locationId={locationId} onClose={() => setCamera(false)} onPhoto={(j) => { setPhoto(j); setCamera(false); toast("Photo added"); }} />}
         {error && <div className="alert alert-danger py-2">{error}</div>}
         <label className="form-label" htmlFor="wo-p">Product</label>
         <select id="wo-p" className="form-select form-select-lg mb-2" value={productId} onChange={(e) => setProductId(e.target.value)}>
@@ -480,7 +552,8 @@ function WriteOffForm({ locationId, placeName, products }: { locationId: string;
         <label className="form-label" htmlFor="wo-photo">Photo (if any)</label>
         <input id="wo-photo" type="file" accept="image/*" capture="environment" className="form-control mb-2"
           onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; try { setPhoto(await photoToJpeg(f)); } catch (err) { setError(err instanceof Error ? err.message : "Could not read the photo"); } }} />
-        <div className="fw-semibold">Your signature (staff)</div>
+        {photo && <div className="d-flex align-items-center gap-2 mb-2"><img src={photo} alt="The photo for this write-off" style={{ height: 72, borderRadius: 8 }} /><span className="me-auto">Photo added.</span><button type="button" className="btn btn-outline-secondary" style={{ minHeight: 44 }} onClick={() => setPhoto(null)}>Remove</button></div>}
+        <div className="fw-semibold" id="wo-sign">Your signature (staff)</div>
         <SignaturePad key={sigKey} onSignature={setSig} />
         <button type="button" className="btn btn-success btn-lg w-100 mt-3" disabled={!ready} onClick={() => void save()}>{busy ? "Please wait…" : "Write off"}</button>
       </div>

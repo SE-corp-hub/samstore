@@ -118,10 +118,10 @@ export default function CountCheck({ countId, docNumber, locationId, placeName, 
   };
 
   // Voice (2026-12-25): "Alsa natapon, Planters pinamigay", "lahat ng kulang nabenta". Reasons are saved, so the card
-  // always shows first. A new number only opens "Count again" filled in. The signature and Submit stay taps.
+  // always shows first. A new number only opens "Count again" filled in. "Yes, submit" goes to the signature, which stays a tap.
   const posKeys = usePosKeys();
   const voice = useVoiceForm<null>({
-    kind: "countcheck", locationId, placeName, keys: posKeys.on, hidden: !check?.lines.length || busy,
+    kind: "countcheck", locationId, placeName, keys: posKeys.on, hidden: !check || busy,
     getCtx: () => {
       const lines = check?.lines ?? [];
       return {
@@ -130,6 +130,24 @@ export default function CountCheck({ countId, docNumber, locationId, placeName, 
         differs: Object.fromEntries(lines.map((l) => [l.productId, { short: l.varianceQty < 0, reason: l.reason, whys: l.reasons }])),
         items: lines.map((l) => ({ id: l.productId, name: l.name, loose: l.loose, priceMinor: 0, costMinor: null, stock: {}, tracked: false })),
       };
+    },
+    save: () => {
+      if (!check) return null;
+      const open = check.lines.filter((l) => !l.reason).length;
+      if (open) return `Choose a reason for ${open} item${open === 1 ? "" : "s"} first.`;
+      return {
+        action: "submit", title: "Submit the count?", say: `Submit the count. ${check.counted} counted, ${check.lines.length} differ.`, sign: "Submit the count", warn: null,
+        lines: check.lines.map((l) => ({ name: l.name, qty: l.loose ? l.countedQty / 1000 : l.countedQty, loose: l.loose, sub: differenceText(l.loose, l.varianceQty) })),
+        run: () => { document.getElementById("cc-sign")?.scrollIntoView({ block: "center" }); return "Now sign, then tap Submit the count."; },
+      };
+    },
+    command: (c) => {
+      if (c.name === "photo") { document.getElementById("count-photo")?.scrollIntoView({ block: "center" }); return "Tap the photo button here."; }
+      if (c.name !== "opened_sack") return false;
+      const todo = check?.openedAutomatic ? [] : check?.openedSacks ?? [];
+      if (!todo.length) return "No opened sack is waiting for an answer.";
+      setResack((cur) => ({ ...cur, ...Object.fromEntries(todo.map((x) => [x.variety, true])) }));
+      return `Ticked: ${todo.map((x) => x.variety).join(", ")}, recorded as a resack when you submit.`;
     },
     lines: () => (check?.lines ?? []).map((l) => ({ key: l.productId, productId: l.productId, qty: l.loose ? l.countedQty / 1000 : l.countedQty })),
     apply: async (plan) => {
@@ -268,7 +286,7 @@ export default function CountCheck({ countId, docNumber, locationId, placeName, 
           {photo && <div className="small text-success mt-1">Photo added.</div>}
         </div>
       )}
-      <div className="fw-semibold">Your signature (staff) — to submit</div>
+      <div className="fw-semibold" id="cc-sign">Your signature (staff) — to submit</div>
       <SignaturePad onSignature={setSig} />
       <div className="d-flex justify-content-between align-items-center mt-3">
         <span className="small text-muted">{noReason > 0 ? `Choose a reason for ${noReason} item${noReason === 1 ? "" : "s"}.` : ""}</span>

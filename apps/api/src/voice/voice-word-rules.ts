@@ -17,7 +17,7 @@ import type { VoiceCatalog } from "./voice-catalog.js";
 
 type Product = VoiceCatalog["products"][number];
 
-const COUNTS: Record<string, number> = {
+export const COUNTS: Record<string, number> = {
   isa: 1, isang: 1, dalawa: 2, dalawang: 2, tatlo: 3, tatlong: 3, apat: 4, lima: 5, limang: 5, anim: 6, pito: 7, pitong: 7, walo: 8, walong: 8,
   siyam: 9, sampu: 10, sampung: 10, labingisa: 11, labingisang: 11, labindalawa: 12, labindalawang: 12, labintatlo: 13, labintatlong: 13,
   labingapat: 14, labinlima: 15, labinlimang: 15, labinganim: 16, labimpito: 17, labimpitong: 17, labingwalo: 18, labingwalong: 18, labinsiyam: 19,
@@ -27,19 +27,19 @@ const COUNTS: Record<string, number> = {
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14,
   fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50,
 };
-const SACK = new Set(["sako", "sakong", "sack", "sacks", "kaban", "kabang"]);
-const KILO = new Set(["kilo", "kilong", "kilos", "kg"]);
-const FIVE = new Set(["five", "lima", "limang", "5"]);
+export const SACK = new Set(["sako", "sakong", "sack", "sacks", "kaban", "kabang"]);
+export const KILO = new Set(["kilo", "kilong", "kilos", "kg"]);
+export const FIVE = new Set(["five", "lima", "limang", "5"]);
 const HALF = new Set(["kalahati", "kalahating"]);
 const JOIN = new Set([",", "at", "tsaka", "saka", "and"]);
 /** Small words that carry no meaning between a count and its rice. */
 const LINK = new Set(["ng", "na", "nang"]);
-const POLITE = new Set(["po", "ho"]);
+export const POLITE = new Set(["po", "ho"]);
 
 const norm = (s: string): string => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 
 /** The sentence as words. Commas stay as their own word; anything that is not a plain word makes it unreadable. */
-function words(sentence: string): string[] | null {
+export function words(sentence: string): string[] | null {
   const s = sentence.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[’`]/g, "'").replace(/\bwalk[\s-]?in\b/g, "walkin");
   if (/[?₱%:;/\\+=]|\.\.\.|…/.test(s)) return null;
   const out: string[] = [];
@@ -88,13 +88,13 @@ function customerFor(catalog: VoiceCatalog, said: string[]): string | null {
 const sansSize = (name: string): string => norm(name.replace(/\(.*?\)/g, " ").replace(/\b\d+(?:\.\d+)?\s*(?:kg|kilos?)\b/gi, " "));
 
 /** The names a rice answers to, each as one normalised string. */
-function riceNames(p: Product): string[] {
+export function riceNames(p: Product): string[] {
   return [...new Set([norm(p.rice), sansSize(p.name), ...p.also_called.map(norm)].filter(Boolean))];
 }
 
 const has = (hay: string, needle: string): boolean => ` ${hay} `.includes(` ${needle} `);
 
-type Size = "sack" | "5kg" | "kilo" | null;
+export type Size = "sack" | "5kg" | "kilo" | null;
 const kgOf = (p: Product): number => (p.size && p.size !== "kilo" ? parseFloat(p.size) : 0);
 const fits = (p: Product, size: Size): boolean => (size === null ? true : size === "kilo" ? p.size === "kilo" : size === "5kg" ? kgOf(p) === 5 : kgOf(p) >= 25);
 
@@ -102,7 +102,7 @@ const fits = (p: Product, size: Size): boolean => (size === null ? true : size =
  * The rice these words name. `one` = exactly that product; `many` = the same rice in several sizes (the card asks).
  * Null = not sure: the words are not a whole saved name, or another rice shares them.
  */
-function riceFor(products: Product[], phrase: string, size: Size): { one: Product } | { many: Product[] } | null {
+export function riceFor(products: Product[], phrase: string, size: Size): { one: Product } | { many: Product[] } | null {
   const exact = products.filter((p) => riceNames(p).includes(phrase));
   if (!exact.length) return null;
   const family = products.filter((p) => exact.some((e) => norm(e.rice) === norm(p.rice)));

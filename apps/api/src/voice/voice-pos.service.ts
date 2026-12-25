@@ -4,7 +4,7 @@
 //   read     learning: Sonnet reads and the card shows its answer; Haiku reads the same words in the background
 //            haiku:    Haiku reads; Sonnet reads too only when Haiku's answer fails the app checks
 //            rules:    our own word rules read the plainest orders (free, no Claude); Haiku reads the rest
-//            On the selling screens the word rules also read every sentence quietly in the other two modes, so
+//            The word rules also read every sentence quietly in the other two modes, so
 //            "Word rules" in Settings can show how often they would have been right.
 //   log      the voice log (words only, never the recording, 30 days), then what the seller kept on the card
 //
@@ -16,10 +16,11 @@ import { buildCatalog, catalogWords, cleanWords, type CatalogIds, type VoiceCata
 import { LISTENERS, listenWith, listenerReady, type Clip, type HeardResult, type ListenerId } from "./voice-listen.js";
 import { readSentence, readStockSentence, readerModel, readerReady, type ReaderKind, type ReadResult } from "./voice-read.js";
 import { claudeCart, compareToFinal, failsChecks, mapAnswer, type KeptStep, type PosAnswer, type ScreenCart, type VoiceScreen } from "./voice-pos.js";
-import { dailyLimit, sellingPlaces, TEST_LIST_LOG, usedToday, type VoiceGroup } from "./voice.service.js";
+import { dailyLimit, sellingPlaces, TEST_LIST_LOG, usedToday, YES_LOG, yesLimit, yesToday, type VoiceGroup } from "./voice.service.js";
 import { isRunning, startTestList, testListSize } from "./voice-test-list.js";
 import type { VoiceInput } from "./voice-answer.js";
 import { readByRules } from "./voice-word-rules.js";
+import { readFixed, readStockByRules } from "./voice-stock-word-rules.js";
 import { buildStockCatalog, compareStock, mapStockAnswer, stockInput, stockWords, type StockPeople } from "./voice-stock.js";
 import type { StockForm } from "./voice-stock-answer.js";
 
@@ -29,6 +30,8 @@ const MANILA_MS = 8 * 3_600_000;
 /** "inventory" = the owner and the Inventory managers (stock screens only). */
 export type VoiceWho = "owner" | "inventory" | "managers" | "all";
 export type VoiceMode = "learning" | "haiku" | "rules";
+/** Saving a stock change by a spoken "Yes, move": off (voice only fills) | practice (asks and listens, saves nothing) | on. */
+export type VoiceSave = "off" | "practice" | "on";
 
 /** What an owner's own command word may mean (a fixed list, so a word can never carry anything else to Claude). */
 export const COMMAND_MEANINGS = {
@@ -69,6 +72,8 @@ export function commandText(list: CommandWord[]): string | undefined {
 export interface VoiceSettings {
   who: VoiceWho;
   practice: boolean;
+  /** Stock screens only: what a spoken "Yes, move" does. */
+  save: VoiceSave;
   /** The owner's own command words. */
   commands: CommandWord[];
   mode: VoiceMode;
@@ -80,6 +85,7 @@ export interface VoiceSettings {
 }
 
 const whoOf = (v: string | null | undefined, group: VoiceGroup = "pos"): VoiceWho => (v === "managers" || v === "all" || (v === "inventory" && group === "stock") ? v : "owner");
+const saveOf = (v: string | null | undefined): VoiceSave => (v === "off" || v === "on" ? v : "practice");
 const modeOf = (v: string | null | undefined): VoiceMode => (v === "haiku" || v === "rules" ? v : "learning");
 
 /** Which switches a screen follows: the stock screens have their own, apart from selling and prices. */
@@ -88,26 +94,28 @@ export const groupOf = (screen: VoiceScreen): VoiceGroup => (screen === "invento
 export async function voiceSettings(storeId: string, group: VoiceGroup = "pos"): Promise<VoiceSettings> {
   const stock = group === "stock";
   const [s, places] = await Promise.all([
-    prisma.storeSettings.findUnique({ where: { storeId }, select: { voiceWho: true, voicePractice: true, voiceMode: true, voiceSwitchedAt: true, voiceCommands: true, voiceStockWho: true, voiceStockPractice: true, voiceStockMode: true, voiceStockSwitchedAt: true } }),
+    prisma.storeSettings.findUnique({ where: { storeId }, select: { voiceWho: true, voicePractice: true, voiceMode: true, voiceSwitchedAt: true, voiceCommands: true, voiceStockWho: true, voiceStockPractice: true, voiceStockMode: true, voiceStockSwitchedAt: true, voiceStockSave: true } }),
     prisma.warehouse.findMany({ where: { storeId, isActive: true }, select: { id: true, name: true, code: true, type: true, voiceOn: true, voiceStockOn: true }, orderBy: [{ code: "asc" }, { name: "asc" }] }),
   ]);
   return {
     who: whoOf(stock ? s?.voiceStockWho : s?.voiceWho, group), practice: !!(stock ? s?.voiceStockPractice : s?.voicePractice),
-    mode: stock ? (s?.voiceStockMode === "haiku" ? "haiku" : "learning") : modeOf(s?.voiceMode), switchedAt: (stock ? s?.voiceStockSwitchedAt : s?.voiceSwitchedAt) ?? null,
+    save: stock ? saveOf(s?.voiceStockSave) : "off",
+    mode: modeOf(stock ? s?.voiceStockMode : s?.voiceMode), switchedAt: (stock ? s?.voiceStockSwitchedAt : s?.voiceSwitchedAt) ?? null,
     commands: cleanCommands(s?.voiceCommands),
     on: Object.fromEntries(places.map((p) => [p.id, stock ? p.voiceStockOn : p.voiceOn])),
     places: places.filter((p) => p.type !== "BUFFER").map(({ id, name, code, type }) => ({ id, name, code, type })),
   };
 }
 
-export interface SettingsPatch { who?: VoiceWho; practice?: boolean; on?: Record<string, boolean> }
+export interface SettingsPatch { who?: VoiceWho; practice?: boolean; save?: VoiceSave; on?: Record<string, boolean> }
 
 /** The owner's switches. Only locations of this business can be switched. */
 export async function saveVoiceSettings(storeId: string, patch: SettingsPatch, group: VoiceGroup = "pos"): Promise<VoiceSettings> {
   const stock = group === "stock";
-  const data: { voiceWho?: string; voicePractice?: boolean; voiceStockWho?: string; voiceStockPractice?: boolean } = {};
+  const data: { voiceWho?: string; voicePractice?: boolean; voiceStockWho?: string; voiceStockPractice?: boolean; voiceStockSave?: string } = {};
   if (patch.who) data[stock ? "voiceStockWho" : "voiceWho"] = whoOf(patch.who, group);
   if (typeof patch.practice === "boolean") data[stock ? "voiceStockPractice" : "voicePractice"] = patch.practice;
+  if (stock && patch.save) data.voiceStockSave = saveOf(patch.save);
   if (Object.keys(data).length) await prisma.storeSettings.upsert({ where: { storeId }, create: { storeId, ...data }, update: data });
   for (const [id, on] of Object.entries(patch.on ?? {})) {
     if (typeof on !== "boolean") continue;
@@ -277,7 +285,7 @@ export async function voiceStep(req: StepRequest, env: NodeJS.ProcessEnv = proce
   const own = commandText(settings.commands);
   const extraFor = async (kind: ReaderKind): Promise<string | undefined> =>
     [own, kind === "fast" && input.screen === "pos" ? await storeExamples(req.storeId, ids) : undefined].filter(Boolean).join("\n\n") || undefined;
-  // The word rules (selling screens only): free and instant. Shown only in "rules" mode; kept quietly otherwise.
+  // The word rules (POS, and Count and Stock in): free and instant. Shown only in "rules" mode; kept quietly otherwise.
   let rules: StepRead | null = null;
   if (text && input.screen === "pos") {
     const t0 = Date.now();
@@ -286,6 +294,19 @@ export async function voiceStep(req: StepRequest, env: NodeJS.ProcessEnv = proce
       const answer = mapAnswer(byRules, ids, lineKeys);
       rules = { reader: "rules", model: RULES_NAME, ms: Date.now() - t0, error: null, answer, check: failsChecks(answer) };
       reads.push(rules);
+    }
+  }
+  // On a stock form a whole sentence that means one thing ("tapos na", "ibalik mo") never needs Claude, in any mode.
+  let plain = false;
+  if (text && stock && forStock) {
+    const t0 = Date.now();
+    const fixed = readFixed(forStock);
+    const byRules = fixed ?? readStockByRules(stock.catalog, forStock);
+    if (byRules) {
+      const answer = mapStockAnswer(byRules, ids, stock.stockIds);
+      rules = { reader: "rules", model: RULES_NAME, ms: Date.now() - t0, error: null, answer, check: failsChecks(answer) };
+      reads.push(rules);
+      if (fixed) { main = rules; plain = true; }
     }
   }
   if (text && settings.mode === "rules" && rules && !rules.check) main = rules;
@@ -323,7 +344,7 @@ export async function voiceStep(req: StepRequest, env: NodeJS.ProcessEnv = proce
   });
 
   // 3. Learning: Haiku reads the same words quietly; its answer is kept for "Haiku matches the final cart".
-  if (text && settings.mode === "learning" && readerReady(env)) {
+  if (text && !plain && settings.mode === "learning" && readerReady(env)) {
     const p = (async () => {
       const shadow = await readBy("fast", await extraFor("fast"));
       const now = await prisma.voiceLog.findUnique({ where: { id: row.id }, select: { read: true } });
@@ -335,6 +356,32 @@ export async function voiceStep(req: StepRequest, env: NodeJS.ProcessEnv = proce
   }
 
   return { id: row.id, heard: text, service, answer: unsafe ? null : main?.answer ?? null, error, reader: main?.reader ?? null, model: main?.model ?? null, ms };
+}
+
+/** The words of a spoken answer to a read-back, so the listening service spells them right. */
+const YES_WORDS = ["Yes, move", "Yes, receive", "Yes, submit", "Yes, resack", "Yes, write off", "Yes, cancel", "Oo, ilipat", "Oo, tanggapin", "Oo, i-submit", "Oo", "cancel", "ulitin mo"];
+
+/**
+ * The answer to "Say Yes, move" (2026-12-25): sound to words, and nothing else. No Claude, no reading, no saving: the
+ * screen checks the exact words itself. Not counted in the daily limit; its own much higher cap stops a runaway screen.
+ */
+export async function hearYes(req: { storeId: string; userId: string; locationId: string; clip: Clip; seconds?: number; mic?: string; about: string }, env: NodeJS.ProcessEnv = process.env): Promise<{ heard: string | null; error: string | null }> {
+  if ((await yesToday(req.storeId)) >= yesLimit(env)) return { heard: null, error: "Too many spoken answers today. Tap the button." };
+  const heard: HeardResult[] = [];
+  let text: string | null = null;
+  for (const id of listenOrder(env)) {
+    const h = await listenWith(id, req.clip, YES_WORDS, env);
+    heard.push(h);
+    if (h.text) { text = h.text; break; }
+    if (h.error === "Heard nothing.") break;
+  }
+  await prisma.voiceLog.create({
+    data: {
+      storeId: req.storeId, locationId: req.locationId, userId: req.userId, screen: YES_LOG, seconds: req.seconds ?? null, mic: req.mic?.slice(0, 120) ?? null,
+      heard: heard as unknown as object, read: [], check: { text, about: req.about.slice(0, 20) } as unknown as object,
+    },
+  });
+  return { heard: text, error: text ? null : "Didn't hear a yes. Say it again, or tap." };
 }
 
 // ─────────────────────────────── learning carried to Haiku ───────────────────────────────
@@ -394,7 +441,7 @@ export async function storeExamples(storeId: string, ids: CatalogIds, now = new 
 }
 
 /** Voice log rows that are tests, not something said on a screen. */
-const NOT_STEPS = ["test", ...Object.values(TEST_LIST_LOG)];
+const NOT_STEPS = ["test", YES_LOG, ...Object.values(TEST_LIST_LOG)];
 
 /** The name the voice log shows for a sentence our own word rules read. */
 export const RULES_NAME = "word rules";
@@ -558,7 +605,7 @@ export async function learningProgress(storeId: string, now = new Date(), group:
     const kept = check.kept;
     return {
       rulesRead: !!byRules,
-      rules: kept && byRules ? compareToFinal(byRules.answer, kept) : null,
+      rules: kept && byRules ? compare(byRules.answer, kept) : null,
       at: r.createdAt, day: dayOf(r.createdAt), learning: (check.mode ?? "learning") === "learning", practice: !!check.practice,
       fast: kept && fast ? compare(fast.answer, kept) : null,
       strong: kept && strong ? compare(strong.answer, kept) : null,
@@ -628,7 +675,6 @@ export async function learningProgress(storeId: string, now = new Date(), group:
  * or go back a step (any time: word rules → Haiku, Haiku → Sonnet).
  */
 export async function switchMode(storeId: string, to: VoiceMode, group: VoiceGroup = "pos"): Promise<{ ok: true; mode: VoiceMode } | { ok: false; message: string }> {
-  if (to === "rules" && group === "stock") return { ok: false, message: "Word rules are for the selling screens only." };
   if (to !== "learning") {
     const p = await learningProgress(storeId, new Date(), group);
     if (to === "haiku" && p.mode === "learning" && !p.ready) return { ok: false, message: "Not ready yet: every goal in Learning progress must have a tick first." };

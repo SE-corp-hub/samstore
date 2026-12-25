@@ -315,8 +315,9 @@ model StoreSettings {
   // 2026-12-25 stock voice (Stock in, Count, Move, Resack, Write-off): its own switches, apart from the selling screens.
   voiceStockWho             String         @default("owner") // "owner" | "inventory" (owner + Inventory managers) | "managers" | "all"
   voiceStockPractice        Boolean        @default(false)
-  voiceStockMode            String         @default("learning") // "learning" | "haiku"
+  voiceStockMode            String         @default("learning") // "learning" | "haiku" | "rules"
   voiceStockSwitchedAt      DateTime?
+  voiceStockSave            String         @default("practice") // save after a spoken "Yes, move": "off" (fill only) | "practice" (asks and listens, saves nothing) | "on"
   // Quota promo (2026-11-09): with at least quotaPromoMinSacks sacks of the chosen groups (categories) in
   // one sale or pre-order, each of those sacks is quotaPromoOffMinor cheaper. The tablet applies it.
   quotaPromoEnabled         Boolean        @default(false)
@@ -1043,6 +1044,7 @@ model StockTransfer {
   receivedAt      DateTime?
   receivedById    String?
   customerName    String? // ORDER_RELEASE: who the delivery is for
+  byVoice         Boolean        @default(false) // 2026-12-25: a one-step move saved by a spoken "Yes, move"
   deliveryNote    String?
 
   @@unique([storeId, docNumber])

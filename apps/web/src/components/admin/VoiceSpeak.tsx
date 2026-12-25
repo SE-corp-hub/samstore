@@ -20,7 +20,7 @@ import { ReasonButtons, lastReason } from "./PriceReason";
 
 export type VoiceScreen = "pos" | "preorder" | "products" | "inventory";
 
-export interface VoiceStatus { canUse: boolean; why: string | null; practice: boolean; mode: string; usedToday: number; dailyLimit: number; ready: boolean }
+export interface VoiceStatus { canUse: boolean; why: string | null; practice: boolean; /** Stock screens: what a spoken "Yes, move" does. */ save?: "off" | "practice" | "on"; mode: string; usedToday: number; dailyLimit: number; ready: boolean }
 
 /** May this login speak here? Asked again when the store changes; quiet on failure (no Speak then). */
 export function useVoiceStatus(locationId: string, screen: VoiceScreen): [VoiceStatus | null, (s: Partial<VoiceStatus>) => void] {
@@ -69,27 +69,33 @@ export function useVoiceSession({ screen, locationId, form, cart, previous, onAn
   const live = useRef({ screen, locationId, form, cart, previous, onAnswer, onProblem });
   live.current = { screen, locationId, form, cart, previous, onAnswer, onProblem };
 
-  const send = useCallback(async (clip: Clip) => {
-    const stop = new AbortController();
-    setWorking({ since: Date.now(), stop }); setSlow(false);
-    const slowTimer = window.setTimeout(() => setSlow(true), 8000);
+  /** Ask the server about one clip, or about words already heard. Used alone by Hands-free, which shows no Working state. */
+  const ask = useCallback(async (said: Clip | { typed: string }, signal?: AbortSignal): Promise<{ answer: StepAnswer } | { problem: string } | null> => {
     const { screen: s, locationId: loc, form: f, cart: getCart, previous: prev } = live.current;
     try {
       const res = await fetch(`${API_URL}/admin/voice/step`, {
-        method: "POST", signal: stop.signal,
+        method: "POST", signal,
         headers: { "Content-Type": "application/json", ...adminHeaders() },
-        body: JSON.stringify({ ...clip, locationId: loc, screen: s, ...(f ? { form: f } : {}), cart: getCart(), previous: prev }),
+        body: JSON.stringify({ ...said, locationId: loc, screen: s, ...(f ? { form: f } : {}), cart: getCart(), previous: prev }),
       });
       const d = await res.json().catch(() => null);
-      if (!res.ok) { live.current.onProblem(d?.message ?? d?.errors?.[0] ?? "Voice did not work. Tap as usual."); return; }
-      live.current.onAnswer(d as StepAnswer);
+      if (!res.ok) return { problem: d?.message ?? d?.errors?.[0] ?? "Voice did not work. Tap as usual." };
+      return { answer: d as StepAnswer };
     } catch (e) {
-      if ((e as { name?: string })?.name !== "AbortError") live.current.onProblem("No answer from the server. Check the internet, then say again or tap.");
-    } finally {
-      window.clearTimeout(slowTimer);
-      setWorking(null); setSlow(false);
+      return (e as { name?: string })?.name === "AbortError" ? null : { problem: "No answer from the server. Check the internet, then say again or tap." };
     }
   }, []);
+
+  const send = useCallback(async (clip: Clip | { typed: string }) => {
+    const stop = new AbortController();
+    setWorking({ since: Date.now(), stop }); setSlow(false);
+    const slowTimer = window.setTimeout(() => setSlow(true), 8000);
+    const r = await ask(clip, stop.signal);
+    window.clearTimeout(slowTimer);
+    setWorking(null); setSlow(false);
+    if (!r) return;
+    if ("problem" in r) live.current.onProblem(r.problem); else live.current.onAnswer(r.answer);
+  }, [ask]);
 
   const rec = useVoiceRecorder({ onClip: (c) => void send(c), onProblem: (w) => live.current.onProblem(w), short: screen === "inventory" });
   const phase: Phase = working ? "working" : rec.phase;
@@ -105,7 +111,7 @@ export function useVoiceSession({ screen, locationId, form, cart, previous, onAn
     else if (rec.phase === "listening") void rec.stop("cancel");
   }, [working, rec]);
 
-  return { phase, slow, level: rec.level, elapsed: rec.elapsed, micLabel: rec.micLabel, micGone: rec.micGone, tap, cancel };
+  return { phase, slow, level: rec.level, elapsed: rec.elapsed, micLabel: rec.micLabel, micGone: rec.micGone, tap, cancel, ask, type: (words: string) => void send({ typed: words.slice(0, 300) }) };
 }
 
 const MIC = (
@@ -142,7 +148,7 @@ export function SpeakButton({ session, grey, place, label = "Speak", onHelp, pra
         {(phase === "starting" || phase === "listening") && <>
           <span className="vk-dot" aria-hidden="true"></span><span>Listening…<span className="vk-timer"> 0:{String(Math.floor(secs)).padStart(2, "0")}</span></span>
           <span className="vk-sub">{usb ? "USB mic · " : ""}tap to stop</span>
-          <span className="vk-level" aria-hidden="true"><i style={{ width: `${barWidth(level)}%` }}></i></span>
+          <span className="vk-level" aria-hidden="true"><i style={{ width: `${barWidth(level) * 100}%` }}></i></span>
         </>}
         {phase === "working" && <><span className="vk-spin" aria-hidden="true"></span><span>{slow ? "Taking long…" : "Working…"}</span><span className="vk-sub">tap to cancel</span></>}
       </button>
@@ -372,11 +378,13 @@ const FORM_GUIDE: Record<GuideKind, { title: string; intro: string; say: { title
     tap: "New rice, names, pictures, hiding at a store, delete.",
   },
   stockin: {
-    title: "How to fill Stock in by voice", intro: "Say what arrived. The voice only fills the form: you still sign and tap Receive.",
+    title: "How to fill Stock in by voice", intro: "Say what arrived. The app fills the form and reads it back; you still sign and tap Receive.",
     say: [
       { title: "What arrived", say: ["dumating sampung sako Alsa at limang Planters", "labing-dalawang five kilo Samrice", "dalawampung kilo Sinandomeng"] },
       { title: "Supplier or order", say: ["galing kay Mang Tino", "ito yung order sa ABC Trading, kumpleto", "yung order ng ABC, kulang ng dalawa ang Alsa"] },
       { title: "Fix it", say: ["dose pala", "dagdag tatlo sa Alsa", "tanggalin ang Mango", "ibalik mo"] },
+      { title: "Without stopping", say: ["hands-free", "Alsa sampu … Planters lima … mali, siyam … tapos na"], note: "Tap Hands-free once and keep talking. It beeps for each line and reads them back at a pause." },
+      { title: "Receipt", say: ["i-print ulit ang huling resibo"] },
       { title: "Cost of this delivery (owner only)", say: ["sampung Alsa, puhunan 1100"] },
     ],
     tap: "The signature and Receive, a new rice.",
@@ -396,8 +404,10 @@ const FORM_GUIDE: Record<GuideKind, { title: string; intro: string; say: { title
       { title: "What you counted", say: ["bilang Planters labindalawa", "Alsa walo, Planters lima", "Sinandomeng dalawampu't isa't kalahating kilo", "wala nang Alsa"] },
       { title: "Add to it", say: ["dagdag tatlo sa Alsa", "may dalawa pa", "bawas isa"], note: "“Alsa walo” puts 8. “Dagdag tatlo” makes it 11." },
       { title: "One size at a time", say: ["sako muna", "five kilo muna"], note: "Then “Mango walo” is the sack, with no question." },
+      { title: "Without stopping", say: ["hands-free", "Alsa walo … Planters lima … mali, siyam … tapos na"], note: "Tap Hands-free once and keep counting. It beeps for each line, reads them back at a pause and asks when a rice is not clear." },
+      { title: "The sheet", say: ["ano pa ang hindi nabilang?", "save for now", "check the count", "print the count sheet", "cancel the count"] },
     ],
-    tap: "Check the count, the signature and Submit.",
+    tap: "The signature.",
   },
   countcheck: {
     title: "How to say why a count differs", intro: "Say the rice and the reason. A card shows it: it is saved when you tap OK save.",
@@ -405,41 +415,56 @@ const FORM_GUIDE: Record<GuideKind, { title: string; intro: string; say: { title
       { title: "Reasons", say: ["Alsa, nabenta pero hindi na-punch", "yung Planters nabasa", "Alsa natapon, Planters pinamigay", "hindi ko alam ang sa Alsa"] },
       { title: "All at once", say: ["lahat ng kulang nabenta"] },
       { title: "Counted again", say: ["Alsa, dose pala"] },
+      { title: "An opened sack", say: ["oo, may binuksang sako"] },
+      { title: "Ready", say: ["i-submit na ang bilang"], note: "It is read back first, then you sign." },
     ],
     tap: "The signature and Submit the count, the photo.",
   },
   move: {
-    title: "How to fill Move stock by voice", intro: "Say the rice, how many and where to. The voice only fills the form: you still tap Move now.",
+    title: "How to fill Move stock by voice", intro: "Say the rice, how many and where to. The app fills the form, reads it back and asks for your yes.",
     say: [
       { title: "One move", say: ["ilipat limang sako Alsa sa Lipa", "mula Bodega, sampung Planters papuntang Bogs and Lucy"] },
-      { title: "Several moves", say: ["ilipat lima Alsa at tatlong Planters sa Lipa"], note: "The first fills the form. The others wait under “Next moves” and fill it one by one after each Move now." },
+      { title: "Several moves", say: ["ilipat lima Alsa at tatlong Planters sa Lipa"], note: "They are read back together. One “Yes, move” moves them all." },
+      { title: "Save it", say: ["Yes, move", "Oo, ilipat"], note: "Say only those words, after the read-back. Anything else does not save." },
+      { title: "Note, receipt, past moves", say: ["note: sakay ng tricycle ni Jun", "i-print ulit ang huling lipat", "mga nilipat kahapon"] },
       { title: "Fix it", say: ["dose pala", "tanggalin ang Planters", "ibalik mo"] },
     ],
-    tap: "Move now and the receipt.",
+    tap: "Undoing a saved move (the owner or a manager).",
   },
   resack: {
-    title: "How to fill Resack by voice", intro: "Say what went in, what came out and who did it. The voice only fills the form: the porter still signs.",
+    title: "How to fill Resack by voice", intro: "Say what went in, what came out and who did it. The app reads it back; the porter still signs.",
     say: [
       { title: "In and out", say: ["resack isang sako Mango, lumabas limang five kilo", "dalawang sako Samrice naging siyam na five kilo at limang kilo na tingi"] },
       { title: "The porter", say: ["si Boy ang kargador"] },
+      { title: "Check and finish", say: ["tama ba ang timbang?", "tapusin ang resack ni Jun", "cancel yung resack"] },
       { title: "Fix it", say: ["apat pala", "tanggalin ang five kilo", "ibalik mo"] },
     ],
-    tap: "Next, the porter's signature, cancelling a resack.",
+    tap: "The porter's signature, typing why a resack is cancelled.",
   },
   writeoff: {
-    title: "How to fill a write-off by voice", intro: "Say the rice, how many and why. The voice only fills the form: you still sign and tap Write off.",
+    title: "How to fill a write-off by voice", intro: "Say the rice, how many and why. The app reads it back; you still sign and tap Write off.",
     say: [
       { title: "What and why", say: ["isang sako Planters, nabasa", "natapon ang tatlong kilo ng Mango", "dalawang Alsa, binukbok", "isang Mango five kilo, kinain ng daga"], note: "One write-off at a time: each has its own signature." },
+      { title: "Photo", say: ["kunan ng litrato", "kuha"], note: "“Kunan ng litrato” opens the camera here. “Kuha” takes the photo." },
     ],
-    tap: "The photo, the signature and Write off.",
+    tap: "The signature and Write off.",
   },
   inventory: {
-    title: "How to ask about stock", intro: "Ask about a rice. A blue card answers: nothing is changed here.",
-    say: [{ title: "Questions", say: ["ilan pa ang Alsa?", "may Alsa pa ba sa Bodega?", "saan may Princess Blue?", "ano ang paubos?"], note: "Tap “Read aloud” on the answer and this tablet reads it to you." }],
-    tap: "Stock in, Count, Move stock and Resack are on their own screens (with their own Speak). Prices are on Products.",
+    title: "What you can say here", intro: "Ask about a rice, or say the work: the right screen opens already filled.",
+    say: [{ title: "Questions", say: ["ilan pa ang Alsa?", "may Alsa pa ba sa Bodega?", "saan may Princess Blue?", "ano ang paubos?"], note: "Tap “Read aloud” on the answer and this tablet reads it to you." },
+      { title: "Do the work from here", say: ["dumating sampung sako Alsa", "ilipat lima Alsa sa Lipa", "isang sako Planters, nabasa", "bilangin lahat"] },
+      { title: "The list", say: ["ipakita ang ubos na", "5 kilo lang", "unahin ang pinakakonti", "ano ang nangyari sa Planters?"] },
+    ],
+    tap: "Prices and costs (Products), Adjust, a new rice, undoing a saved move, Truck arrived, closing the store: the owner or a manager does these.",
   },
 };
 
+/** On every stock screen. */
+const ANYWHERE: { title: string; say: string[]; note?: string } = {
+  title: "On any stock screen", say: ["buksan ang Resack", "ano ang kailangan kong gawin?", "may hindi pa ba na-upload?", "ulitin mo", "test print"],
+  note: "Work for another screen opens that screen, already filled. A screen with a lock PIN still asks for it.",
+};
+const PRIVACY = "Your recording goes to Google to be turned into words, and the words go to Claude to be read. The app keeps the words for 30 days, never the recording. Nobody has to use voice: tapping always works.";
 const NOT_BY_VOICE = "Pay, payment method, credit (utang), print, hold, cash in, expense, open sacks, open or close the day, void, refund, return.";
 const PRINT_ORDER: GuideKind[] = ["products", "stockin", "move", "resack", "counthome", "count", "countcheck", "writeoff", "inventory"];
 
@@ -462,6 +487,7 @@ function GuideSheet() {
         {GUIDE.map(block)}
         <section><h3>Not by voice (tap these)</h3><p className="vk-ps-note">{NOT_BY_VOICE}</p></section>
       </div>
+      <p>{PRIVACY}</p>
       {PRINT_ORDER.map((k) => (
         <div key={k} className="vk-ps-part">
           <h2>{FORM_GUIDE[k].title.replace(/^How to /, "").replace(/^\w/, (c) => c.toUpperCase())}</h2>
@@ -472,6 +498,7 @@ function GuideSheet() {
           </div>
         </div>
       ))}
+      <div className="vk-ps-part"><h2>{ANYWHERE.title}</h2><div className="vk-ps-cols">{block({ ...ANYWHERE, title: "Say" })}</div></div>
     </div>,
     document.body,
   );
@@ -498,7 +525,7 @@ export function VoiceGuide({ onClose, extra, kind }: { onClose: () => void; extr
         <div className="vk-head"><h2 id="vk-guide" ref={head} tabIndex={-1}>{form?.title ?? "How to speak an order"}</h2><span className="vk-tag">Tagalog, English or Taglish</span></div>
         <div className="vk-body">
           <p className="vk-p">Tap Speak, wait for the beep, speak close to the microphone, then tap again or stay quiet. {form?.intro ?? "A card shows what was heard: nothing changes until you tap its green button."}</p>
-          {(form?.say ?? GUIDE).map((g) => (
+          {(form ? (kind === "products" ? form.say : [...form.say, ANYWHERE]) : GUIDE).map((g) => (
             <section key={g.title} className="vk-guide-sec">
               <h3>{g.title}</h3>
               {g.say.map((s) => <div key={s} className="vk-say">“{s}”</div>)}
@@ -509,6 +536,7 @@ export function VoiceGuide({ onClose, extra, kind }: { onClose: () => void; extr
             <h3>Not by voice (tap these)</h3>
             <p className="vk-note">{form?.tap ?? NOT_BY_VOICE}</p>
           </section>
+          <p className="vk-note">{PRIVACY}</p>
           {extra}
         </div>
         <div className="vk-foot"><div className="vk-btns">

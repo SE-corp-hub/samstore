@@ -24,7 +24,9 @@ export type VoiceOp =
 /** Said on a stock form only (2026-12-25). The last five are rows the app makes from what was said beside the rice. */
 export type StockVoiceOp =
   | "count_add" | "resack_in" | "resack_out" | "write_off" | "set_reason" | "reason_all_short" | "clear"
-  | "supplier" | "order" | "porter" | "note" | "start";
+  | "supplier" | "order" | "porter" | "note" | "start"
+  /** "Ano ang nangyari sa Planters?": opens that rice's stock history. */
+  | "history";
 
 export interface PosAction {
   op: VoiceOp;
@@ -52,7 +54,10 @@ export interface StockExtra {
   note: string | null;
   start: { how: "all" | "kind" | "stale" | "suggested" | "best_sellers" | "pick"; kind: string | null; days: number | null } | null;
   sizeFirst: "sack" | "pack" | null;
+  /** Something to do that is not a line of rice: open a screen, print, save, cancel (voice-stock-answer.ts, STOCK_COMMANDS). */
+  command?: StockCommand | null;
 }
+export interface StockCommand { name: string; target: string | null; nth: number | null }
 
 export interface PosCustomer {
   heard: string;
@@ -65,7 +70,7 @@ export interface PosCustomer {
 }
 
 export interface PosAnswer {
-  intent: "sale" | "cart_edit" | "price_change" | "cost_change" | "stock_in" | "count" | "move" | "resack" | "write_off" | "question" | "cancel" | "not_allowed" | "unclear";
+  intent: "sale" | "cart_edit" | "price_change" | "cost_change" | "stock_in" | "count" | "move" | "resack" | "write_off" | "question" | "command" | "cancel" | "not_allowed" | "unclear";
   customer: PosCustomer | null;
   actions: PosAction[];
   ignored: string[];

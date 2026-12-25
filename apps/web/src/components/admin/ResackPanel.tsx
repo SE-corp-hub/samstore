@@ -19,6 +19,7 @@ import { askText } from "../../lib/ask";
 import { printSlip, type Slip } from "../../lib/slip-print";
 import { usePosKeys } from "../../lib/pos-keys";
 import { useVoiceForm } from "./VoiceForm";
+import { manyWords } from "../../lib/voice-yes";
 
 interface Product { id: string; name: string; stockBaseUnit: string | null; stockBaseQuantity: number | null; stockConversionFamily: string | null; isActive?: boolean }
 interface Location { id: string; name: string; code: string | null; isActive: boolean }
@@ -151,6 +152,50 @@ export default function ResackPanel() {
       side: Object.fromEntries([...outs.map((o) => [o.productId, "out"] as const), ...(finishing ? [] : ins.map((o) => [o.productId, "in"] as const))]),
       items: products.map((p) => ({ id: p.id, name: p.name, loose: isLoose(p), priceMinor: 0, costMinor: null, stock: { [locationId]: stock[p.id] ?? 0 }, tracked: true })),
     }),
+    autoSave: true, pickPlace: homeLocationId ? undefined : (id) => { setLocationId(id); reset(); setReceipt(null); },
+    save: () => {
+      if (!mode && !finishing) return null;
+      if (!finishing && !ins.some((r) => r.productId) && !outs.some((r) => r.productId)) return null;
+      if (!finishing && !insValid) return "Say or type what went in first.";
+      if (!outsValid) return "Say or type what came out first.";
+      if (gramsOut > gramsIn) return "More came out than went in. Weigh again.";
+      if (!readyToSign) return "Say or choose the porter first.";
+      const row = (o: OutRow, sub: string) => { const p = byId.get(o.productId); return { name: p?.name ?? "Rice", qty: Number(o.amount.replace(",", ".")), loose: isLoose(p), sub }; };
+      const lines = [...(finishing ? [] : ins.map((o) => row(o, "going in"))), ...outs.map((o) => row(o, "coming out"))];
+      const who = kargadors.find((k) => k.id === (finishing?.kargador?.id ?? kargadorId))?.name ?? "";
+      const short = loss > 0 ? `Short ${kg(loss)} kilos.` : "";
+      return {
+        action: "resack", title: `Resack${who ? ` by ${who}` : ""}?`, say: `Resack${who ? ` by ${who}` : ""}. ${short}`, lines,
+        warn: [manyWords(lines), overTolerance ? `Short ${kg(loss)} kg, more than 1%: the owner will be told.` : ""].filter(Boolean).join(" ") || null, sign: "Done",
+        run: () => { setSigning(true); return "Now the porter signs, then tap Done."; },
+      };
+    },
+    command: async (c, tools) => {
+      if (c.name === "weight") {
+        if (!mode && !finishing) return "Fill the resack first.";
+        if (!gramsIn) return "Say what went in first.";
+        tools.tell("Weight", [{ title: `In ${kg(gramsIn)} kg · Out ${kg(gramsOut)} kg`, sub: gramsOut > gramsIn ? "More came out than went in. Weigh again." : loss > 0 ? `Short ${kg(loss)} kg (${lossPct.toFixed(1)}%). ${overTolerance ? "Over 1%: the owner will be told." : "OK, within 1%."}` : "Correct, nothing short." }]);
+        return true;
+      }
+      if (c.name === "print_last") {
+        const w = waiting[waiting.length - 1];
+        if (receipt ?? w) { printSlip((receipt ?? w)!); return "The last resack is printing."; }
+        const j = recent.find((x) => x.status === "FINISHED");
+        if (!j) return "No resack here yet to print.";
+        reprint(j); return `Printing ${j.docNumber}.`;
+      }
+      if (c.name === "finish" || c.name === "cancel_saved") {
+        if (!started.length) return "No resack is waiting here.";
+        const mine = tools.porterId ? started.filter((j) => j.kargador?.id === tools.porterId) : started;
+        const list = mine.length ? mine : started;
+        const id = c.nth && list[c.nth - 1] ? list[c.nth - 1]!.id : await tools.pickOne(c.name === "finish" ? "Finish which resack?" : "Cancel which resack?", list.map((j) => ({ id: j.id, label: `${j.docNumber} · ${j.inputQty} × ${j.input.name}`, sub: j.kargador?.name })));
+        const j = started.find((x) => x.id === id);
+        if (!j) return true;
+        if (c.name === "finish") { setFinishing(j); setOuts([{ productId: "", amount: "" }]); return `Finishing ${j.docNumber}. Say what came out.`; }
+        void cancelJob(j); return true;
+      }
+      return false;
+    },
     snapshot: () => ({ open: !!mode, ins, outs, kargadorId }),
     restore: (s) => { if (!finishing) { setMode(s.open ? "now" : null); setIns(s.ins); } setOuts(s.outs); setKargadorId(s.kargadorId); },
     isEmpty: (s) => !s.kargadorId && [...s.ins, ...s.outs].every((r) => !r.productId),

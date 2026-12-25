@@ -260,6 +260,35 @@
 .vk-cart-strip.vk-empty-strip { margin-top: .5rem; }
 .vk-cart-strip.vk-empty-strip > span { flex: 1 1 10rem; font-weight: 700; color: #1f6f3f; }
 
+/* ───── The read-back card ("Yes, move"), Hands-free and the camera (2026-12-25) ───── */
+.vk-yes-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .4rem; }
+.vk-yes-lines li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .5rem .75rem; border: 2px solid var(--vk-green-line); background: var(--vk-green-bg); border-radius: .75rem; }
+.vk-yes-lines li > span { font-size: 1.25rem; font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
+.vk-yes-lines li small { display: block; font-size: 1rem; font-weight: 600; color: var(--vk-muted); }
+.vk-yes-lines li > b { font-size: 2rem; line-height: 1.1; flex: none; font-variant-numeric: tabular-nums; }
+.vk-yes-mic { position: relative; display: flex; align-items: center; gap: .6rem; min-height: 3.5rem; padding: .5rem .9rem .7rem; border-radius: .85rem; background: var(--vk-heard); font-size: 1.1rem; font-weight: 700; flex: none; }
+.vk-yes-mic > span:not(.vk-dot):not(.vk-level) { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.vk-yes-mic.is-on { background: var(--vk-red); color: #fff; }
+.vk-yes-mic .vk-level { position: absolute; left: .75rem; right: .75rem; bottom: .3rem; height: .3rem; border-radius: .2rem; background: rgba(255,255,255,.35); overflow: hidden; }
+.vk-yes-mic .vk-level i { display: block; height: 100%; background: #fff; border-radius: inherit; }
+.vk-yes-left { flex: none; font-variant-numeric: tabular-nums; }
+.vk-camera { width: 100%; max-height: 55vh; background: #000; border-radius: .75rem; object-fit: contain; }
+/* Speak, Hands-free and "Sacks first" stay side by side. */
+.vk-speak-set { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .6rem; max-width: 100%; }
+/* Hands-free: stays at the top while the list scrolls. */
+.vk-hands { position: sticky; top: calc(var(--vk-hands-top, 0px) + .5rem); z-index: 1010; margin: 0 0 .75rem; padding: .6rem .9rem; border-radius: 1rem; background: var(--vk-ink); color: #fff; box-shadow: 0 .4rem 1.2rem rgba(0,0,0,.25); display: flex; flex-direction: column; gap: .35rem; }
+.vk-hands-top { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
+.vk-hands .vk-dot { background: #FF8A80; }
+.vk-hands-state { flex: 1 1 8rem; font-weight: 700; }
+.vk-hands .vk-btn { background: #fff; border-color: #fff; }
+.vk-hands .vk-hands-stop { background: var(--vk-red); border-color: #fff; color: #fff; }
+.vk-hands-last { font-size: 1.9rem; line-height: 1.15; font-weight: 800; overflow-wrap: anywhere; }
+.vk-hands-bad { padding: .4rem .7rem; border-radius: .6rem; background: var(--vk-amber-bg); color: var(--vk-amber); font-weight: 700; overflow-wrap: anywhere; }
+.vk-hands-ask { display: flex; flex-direction: column; gap: .4rem; padding: .5rem .7rem; border-radius: .7rem; background: var(--vk-amber-bg); color: #4F3300; max-height: 40vh; overflow-y: auto; }
+.vk-hands-hint { margin: 0; font-size: 1rem; }
+.vk-size-first.vk-hands-start { border-color: #1F6F3F; background: #fff; color: #1F6F3F; }
+@media (max-width: 599.98px), (max-height: 499.98px) { .vk-hands-last { font-size: 1.5rem; } .vk-hands-hint { display: none; } }
+
 /* ───── The speaking guide on paper (the guide's "Print the guide" button, 2026-12-21) ─────
    The sheet sits beside the app in <body> and shows only in print, and only while html has .vk-print, so the
    receipts' own printing is untouched. Two columns, black on white, nothing that needs colour. */

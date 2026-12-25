@@ -2,8 +2,10 @@
 // the selling screens' shape (voice-answer.ts), so the POS rules, their 257 test sentences and Claude's saved copy of
 // them do not change when the stock rules do.
 //
-// Claude's structured outputs allow 16 fields that may be null in one shape; this one uses 11. A choice that may be
+// Claude's structured outputs allow 16 fields that may be null in one shape; this one uses 12. A choice that may be
 // missing says "none" instead of null.
+// 2026-12-25 (later): `command`, `target` and `nth` for what is not a line on a form ("buksan ang Resack", "ano ang
+// kailangan kong gawin?", "cancel yung unang count").
 
 const nullable = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type: "null" }] });
 const str = { type: "string" } as const;
@@ -14,10 +16,10 @@ const strList = { type: "array", items: { type: "string" } } as const;
 export const STOCK_FORMS = ["home", "stockin", "counthome", "count", "countcheck", "move", "resack", "writeoff"] as const;
 export type StockForm = (typeof STOCK_FORMS)[number];
 
-export const STOCK_INTENTS = ["stock_in", "count", "move", "resack", "write_off", "question", "cancel", "not_allowed", "unclear"] as const;
+export const STOCK_INTENTS = ["stock_in", "count", "move", "resack", "write_off", "question", "command", "cancel", "not_allowed", "unclear"] as const;
 export const STOCK_OPS = [
   "stock_in", "set_cost", "count", "count_add", "move", "resack_in", "resack_out", "write_off", "set_reason", "reason_all_short",
-  "remove", "clear", "undo", "ask_stock", "ask_low",
+  "remove", "clear", "undo", "ask_stock", "ask_low", "history",
 ] as const;
 export type StockOp = (typeof STOCK_OPS)[number];
 
@@ -29,10 +31,23 @@ export type StockWhy = (typeof WRITE_OFF_WHY)[number] | (typeof COUNT_WHY)[numbe
 export const COUNT_STARTS = ["all", "kind", "stale", "suggested", "best_sellers", "pick"] as const;
 export type CountStart = (typeof COUNT_STARTS)[number];
 
+/** What is said about the screen itself, not about a rice line. */
+export const STOCK_COMMANDS = [
+  "open", "filter", "sort", "todo", "uploads", "help", "again", "print_last", "print_sheet", "test_print", "past", "uncounted",
+  "save", "save_later", "check_count", "last_report", "weight", "photo", "opened_sack", "finish", "cancel_saved", "hands_free", "done", "skip",
+] as const;
+export type StockCommand = (typeof STOCK_COMMANDS)[number];
+/** Which screen, filter, order or day a command means. */
+export const STOCK_TARGETS = [
+  "home", "inventory", "stockin", "move", "resack", "count", "writeoff", "tofinish", "pin", "guide",
+  "out", "low", "enough", "all", "sack", "pack", "kilo", "fewest", "name", "group", "today", "yesterday", "week",
+] as const;
+export type StockTarget = (typeof STOCK_TARGETS)[number];
+
 export const STOCK_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["intent", "actions", "supplier", "order_id", "porter_id", "porter_options", "note", "count_start", "count_kind", "count_days", "size_first", "ignored", "not_allowed"],
+  required: ["intent", "actions", "supplier", "order_id", "porter_id", "porter_options", "note", "count_start", "count_kind", "count_days", "size_first", "command", "target", "nth", "ignored", "not_allowed"],
   properties: {
     intent: { type: "string", enum: [...STOCK_INTENTS] },
     actions: {
@@ -63,6 +78,9 @@ export const STOCK_SCHEMA = {
     count_kind: nullable(str),
     count_days: nullable(num),
     size_first: { type: "string", enum: ["none", "sack", "pack"] },
+    command: { type: "string", enum: ["none", ...STOCK_COMMANDS] },
+    target: { type: "string", enum: ["none", ...STOCK_TARGETS] },
+    nth: nullable(num),
     ignored: strList,
     not_allowed: { type: "string" },
   },
@@ -92,6 +110,10 @@ export interface StockAnswer {
   count_kind: string | null;
   count_days: number | null;
   size_first: "none" | "sack" | "pack";
+  command: StockCommand | "none";
+  target: StockTarget | "none";
+  /** "Yung unang count" = 1. */
+  nth: number | null;
   ignored: string[];
   /** Empty = nothing refused. */
   not_allowed: string;

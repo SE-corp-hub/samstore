@@ -77,6 +77,8 @@ export interface FormPlan {
   /** Checking a count: a reason per rice, or one reason for everything short without a reason. */
   reasons: { productId: string; why: string; note: string | null }[];
   allShort: string | null;
+  /** A note said beside the rice (Move, Write-off). */
+  note: string | null;
   start: { how: "all" | "kind" | "stale" | "suggested" | "best_sellers" | "pick"; kind: string | null; days: number | null } | null;
   supplier: string | null;
   orderId: string | null;
@@ -435,7 +437,7 @@ export function formCard(ans: PosAnswer, ctx: FormContext): VoiceCard {
         }
       }
     }
-    if (s.note && (ctx.kind === "writeoff" || ctx.kind === "countcheck")) rows.push(extra("note", `Note: ${s.note}`, s.note));
+    if (s.note && (ctx.kind === "writeoff" || ctx.kind === "countcheck" || ctx.kind === "move")) rows.push(extra("note", `Note: ${s.note}`, s.note));
   }
 }
 
@@ -470,12 +472,14 @@ export const fillsAtOnce = (card: VoiceCard, kind?: FormKind) => card.kind === "
 /** OK on a stock or price card: what to save or fill, and what to tell the server. */
 export function formPlan(card: VoiceCard, st: CardState): FormPlan {
   const plan: FormPlan = {
-    prices: [], costs: [], fills: [], moves: [], ins: [], outs: [], writeOff: null, reasons: [], allShort: null, start: null,
+    prices: [], costs: [], fills: [], moves: [], ins: [], outs: [], writeOff: null, reasons: [], allShort: null, note: null, start: null,
     supplier: null, orderId: null, porterId: null, removes: [], clear: false, undo: false,
     kept: { outcome: "ok", customer: null, rows: [] }, learned: [], summary: "",
   };
   const note = card.rows.find((r) => r.op === "note" && !st.removed.includes(r.id))?.sourceId ?? null;
   const said: string[] = [];
+  plan.note = note;
+  if (note) said.push(`note: ${note}`);
   let changed = false;
   for (const r of card.rows) {
     if (r.tone === "no" || r.tone === "info") continue;

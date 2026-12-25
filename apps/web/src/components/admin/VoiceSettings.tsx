@@ -4,6 +4,7 @@
 // with "Switch to Haiku", Word rules (the free reader for plain orders, 2026-12-21), new words to approve, other
 // names for rice and customers, and the voice log.
 // 2026-12-25: the stock screens have their own switches, practice and learning (Selling screens / Stock screens on top).
+// and "Save by voice" (Off / Practice / On): what a spoken "Yes, move" does.
 // The voice test (microphone, real orders, test list) stays below this, in VoiceTest.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -13,7 +14,7 @@ import { toast } from "../../lib/toast";
 
 interface Command { word: string; means: string }
 type Group = "pos" | "stock";
-interface Settings { who: "owner" | "inventory" | "managers" | "all"; practice: boolean; commands?: Command[]; mode: Mode; switchedAt: string | null; on: Record<string, boolean>; places: { id: string; name: string; code: string | null; type: string }[] }
+interface Settings { who: "owner" | "inventory" | "managers" | "all"; practice: boolean; save?: "off" | "practice" | "on"; commands?: Command[]; mode: Mode; switchedAt: string | null; on: Record<string, boolean>; places: { id: string; name: string; code: string | null; type: string }[] }
 type Mode = "learning" | "haiku" | "rules";
 interface Goal { id: string; label: string; done: boolean; now: string; goal: string }
 interface WordRules { read: number; of: number; streak: number; goals: Goal[]; ready: boolean; slipping: boolean }
@@ -57,7 +58,7 @@ const GROUPS: Record<Group, { tab: string; title: string; note: string; who: Who
     practice: "Cards show, but nothing goes in the cart. Good for the first week.", learning: "every order", cost: "About ₱115 to ₱155 a month at 100 orders a day.",
   },
   stock: {
-    tab: "Stock screens", title: "Speak on stock screens", note: "Turn it on place by place. Speak then shows on Stock in, Move stock, Resack, Count, Write-off and Inventory there. It only fills the form: signing and the last button stay taps.",
+    tab: "Stock screens", title: "Speak on stock screens", note: "Turn it on place by place. Speak then shows on Stock in, Move stock, Resack, Count, Write-off and Inventory there. It fills the form; “Save by voice” below decides what a spoken yes does. Signatures are always by finger.",
     who: [
       { id: "owner", label: "Owner only", sub: "Try it yourself first." },
       { id: "inventory", label: "Owner and Inventory managers", sub: "The stock-only logins." },
@@ -66,6 +67,16 @@ const GROUPS: Record<Group, { tab: string; title: string; note: string; who: Who
     ],
     practice: "Shows what it heard, but the form is not filled. Good for the first days.", learning: "every stock sentence", cost: "Haiku costs a small part of what Sonnet does.",
   },
+};
+const SAVES: { id: NonNullable<Settings["save"]>; label: string; sub: string }[] = [
+  { id: "off", label: "Off", sub: "Voice only fills the form." },
+  { id: "practice", label: "Practice", sub: "Reads back and listens for the yes, but a move is not saved. Start here, for about a week." },
+  { id: "on", label: "On", sub: "A spoken “Yes, move” moves the stock." },
+];
+/** The word rules box, per group. */
+const RULES: Record<Group, { on: string; off: string; what: string }> = {
+  pos: { on: "On. Plain orders like “kay Ester, dalawang sako Alsa” are read by the app itself, at no Claude cost. Anything else still goes to Haiku.", off: "The app can read plain orders by itself, at no Claude cost. It already reads every order quietly, so you can see how it does before you turn it on.", what: "spoken orders" },
+  stock: { on: "On. Plain lines like “Alsa walo” or “dumating sampung sako Planters” are read by the app itself, at no Claude cost. Anything else still goes to Haiku.", off: "On Count and Stock in the app can read plain lines like “Alsa walo” by itself, at no Claude cost. It already reads them quietly, so you can see how it does before you turn it on.", what: "spoken stock lines" },
 };
 /** What an own command word may mean (the server keeps the same list). */
 const MEANS: { id: string; label: string }[] = [
@@ -92,7 +103,7 @@ function GroupSettings({ group }: { group: Group }) {
       .catch((e) => { if (live) setProblem(e instanceof Error ? e.message : "Could not load voice ordering."); });
     return () => { live = false; };
   }, [group]);
-  const save = async (patch: Partial<Pick<Settings, "who" | "practice" | "on">>) => {
+  const save = async (patch: Partial<Pick<Settings, "who" | "practice" | "on" | "save">>) => {
     if (!s) return;
     setBusy(true);
     try { setS(await call<Settings>("settings", { method: "PATCH", body: { ...patch, group } })); toast("Saved"); }
@@ -125,6 +136,17 @@ function GroupSettings({ group }: { group: Group }) {
         <Switch id="vs-practice" on={s.practice} busy={busy} label="Practice mode" sub={G.practice} onChange={(v) => void save({ practice: v })} />
       </section>
 
+      {group === "stock" && (
+        <section className="vk-box" aria-labelledby="vs-save">
+          <h2 id="vs-save">Save by voice</h2>
+          <p className="vk-note">When a form is complete, the app reads it back and listens for “Yes, move” or “Oo, ilipat”. Only those exact words count, and a move saved this way is marked “by voice”.</p>
+          <div className="vk-opts" role="radiogroup" aria-labelledby="vs-save">
+            {SAVES.map((w) => <button key={w.id} type="button" role="radio" className="vk-opt" aria-checked={(s.save ?? "practice") === w.id} aria-pressed={(s.save ?? "practice") === w.id} disabled={busy} onClick={() => void save({ save: w.id })}>{w.label}<small>{w.sub}</small></button>)}
+          </div>
+          <p className="vk-note mb-0">Stock in, Count, Resack and Write-off still need the signature and the last tap: there the yes only takes you to the signature.</p>
+        </section>
+      )}
+
       <section className="vk-box" aria-labelledby="vs-learn">
         <h2 id="vs-learn">Learning progress</h2>
         <p className="vk-note">{p.mode === "learning"
@@ -153,12 +175,10 @@ function GroupSettings({ group }: { group: Group }) {
         {p.mode === "haiku" && !p.slipping && <button type="button" className="vk-btn align-self-start" disabled={busy} onClick={() => void switchTo("learning")}>Go back to Sonnet</button>}
       </section>
 
-      {group === "pos" && p.wordRules && (
+      {p.wordRules && (
         <section className="vk-box" aria-labelledby="vs-rules">
           <h2 id="vs-rules">Word rules</h2>
-          <p className="vk-note">{p.mode === "rules"
-            ? "On. Plain orders like “kay Ester, dalawang sako Alsa” are read by the app itself, at no Claude cost. Anything else still goes to Haiku."
-            : "The app can read plain orders by itself, at no Claude cost. It already reads every order quietly, so you can see how it does before you turn it on."}</p>
+          <p className="vk-note">{p.mode === "rules" ? RULES[group].on : RULES[group].off}</p>
           {p.wordRules.slipping && <div className="vk-row vk-no"><span className="vk-ok" aria-hidden="true">!</span><div className="vk-name"><b>Word rules are slipping</b><small>Two or more misses in the last 7 days.</small></div><button type="button" className="vk-btn" disabled={busy} onClick={() => void switchTo("haiku")}>Go back to Haiku</button></div>}
           <table className="vk-table vk-stack">
             <thead><tr><th>Goal</th><th>Now</th><th>Ready when</th></tr></thead>
@@ -172,10 +192,10 @@ function GroupSettings({ group }: { group: Group }) {
               ))}
             </tbody>
           </table>
-          <p className="vk-note mb-0">{p.wordRules.of ? `In the last 14 days the word rules could read ${p.wordRules.read} of ${p.wordRules.of} spoken orders.` : "No spoken orders in the last 14 days yet."}</p>
+          <p className="vk-note mb-0">{p.wordRules.of ? `In the last 14 days the word rules could read ${p.wordRules.read} of ${p.wordRules.of} ${RULES[group].what}.` : `No ${RULES[group].what} in the last 14 days yet.`}</p>
           {p.mode !== "rules" && (p.wordRules.ready
             ? (confirmRules
-              ? <div className="vk-row"><div className="vk-name"><b>Turn on word rules?</b><small>Plain orders will cost nothing to read. You can go back to Haiku any time.</small></div><button type="button" className="vk-btn" onClick={() => setConfirmRules(false)}>Cancel</button><button type="button" className="vk-btn vk-main" disabled={busy} onClick={() => void switchTo("rules")}>Turn on word rules</button></div>
+              ? <div className="vk-row"><div className="vk-name"><b>Turn on word rules?</b><small>Plain lines will cost nothing to read. You can go back to Haiku any time.</small></div><button type="button" className="vk-btn" onClick={() => setConfirmRules(false)}>Cancel</button><button type="button" className="vk-btn vk-main" disabled={busy} onClick={() => void switchTo("rules")}>Turn on word rules</button></div>
               : <button type="button" className="vk-btn vk-main align-self-start" onClick={() => setConfirmRules(true)}>Ready: Turn on word rules</button>)
             : <p className="vk-note mb-0">Not ready to turn on yet.</p>)}
           {p.mode === "rules" && !p.wordRules.slipping && <button type="button" className="vk-btn align-self-start" disabled={busy} onClick={() => void switchTo("haiku")}>Go back to Haiku</button>}

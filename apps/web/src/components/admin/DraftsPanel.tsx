@@ -10,6 +10,7 @@ import { API_URL } from "../../config";
 import { adminHeaders } from "../../lib/admin";
 import { toast } from "../../lib/toast";
 import { askConfirm } from "../../lib/ask";
+import VoiceAnywhere from "./VoiceAnywhere";
 
 interface Draft {
   id: string;
@@ -46,20 +47,37 @@ export default function DraftsPanel() {
 
   useEffect(() => { void load(); }, [load]);
 
-  const cancel = async (d: Draft) => {
-    if (!(await askConfirm(`Cancel this ${FLOW_LABEL[d.flow] ?? d.flow}? No stock will move.`, { ok: "Yes, cancel", danger: true }))) return;
+  const cancel = async (d: Draft, asked = false): Promise<string | null> => {
+    if (!asked && !(await askConfirm(`Cancel this ${FLOW_LABEL[d.flow] ?? d.flow}? No stock will move.`, { ok: "Yes, cancel", danger: true }))) return null;
     const res = await fetch(`${API_URL}/admin/drafts/${d.id}/close`, {
       method: "POST", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify({ status: "CANCELLED" }),
     });
     const body = await res.json().catch(() => null);
-    if (!res.ok) { setError(body?.errors?.join(", ") ?? body?.message ?? "Did not go through"); return; }
+    if (!res.ok) { setError(body?.errors?.join(", ") ?? body?.message ?? "Did not go through"); return null; }
     toast("Cancelled");
     await load();
+    return "Cancelled.";
   };
+  const nameOf = (d: Draft) => `${FLOW_LABEL[d.flow] ?? d.flow}${d.docNumber ? ` ${d.docNumber}` : ""}`;
+  const whenOf = (d: Draft) => `${d.location ? `${d.location.name} · ` : ""}last change ${new Date(d.updatedAt).toLocaleString("en-PH")}`;
 
   return (
     <div style={{ fontSize: 18 }}>
-      <h1 className="h4 mb-3">To finish</h1>
+      <VoiceAnywhere at="tofinish" title="To finish" command={async (c, tools) => {
+        // "Ano ang hindi pa tapos?" reads this list, or what is waiting anywhere when it is empty; "cancel yung unang count" is read back and needs "Yes, cancel".
+        if (c.name === "todo" && rows.length) { tools.tell("To finish", rows.map((d) => ({ title: nameOf(d), sub: whenOf(d) }))); return true; }
+        if (c.name !== "cancel_saved" && c.name !== "finish") return false;
+        const flow = c.target === "count" ? "COUNT" : c.target === "resack" ? "RESACK" : c.target === "stockin" ? "STOCK_IN" : c.target === "writeoff" ? "WRITE_OFF" : null;
+        const list = rows.filter((d) => !flow || d.flow === flow);
+        if (!list.length) return "Nothing like that is waiting here.";
+        if (c.name === "finish") return "Open its own screen to finish it, for example “buksan ang Count”.";
+        const id = c.nth ? list[c.nth - 1]?.id ?? null : await tools.pickOne("Cancel which one?", list.map((d) => ({ id: d.id, label: nameOf(d), sub: whenOf(d) })));
+        const d = list.find((x) => x.id === id);
+        if (!d) return c.nth ? `There are only ${list.length} on the list.` : true;
+        if (tools.canSay) tools.confirm({ action: "cancel", title: `Cancel ${nameOf(d)}?`, say: `Cancel ${nameOf(d)}. No stock will move.`, lines: [], run: () => cancel(d, true) });
+        else void cancel(d);
+        return true;
+      }} />
       {error && <div className="alert alert-danger py-2" role="alert">{error}</div>}
       {loading ? <p className="text-muted">Loading…</p> : rows.length === 0 ? (
         <div className="text-center text-muted py-5">

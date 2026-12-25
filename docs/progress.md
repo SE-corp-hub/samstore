@@ -1,11 +1,26 @@
 # PINDIAN — Progress Log
 
+## Stock voice: go anywhere, save by a spoken yes, hands-free (2026-12-25)
+
+Steps 3 to 6 of the "Inventory manager by voice" plan, in one update.
+- **Go anywhere.** Speak is on every screen of the Inventory manager. "Dumating sampung sako Alsa" on Home opens Stock in already filled; "buksan ang Resack", "ano ang kailangan kong gawin?", "may hindi pa ba na-upload?", "ulitin mo" and "ano ang pwede kong sabihin?" work everywhere. Inventory filters, sorts and opens a rice's history; Move shows past days and prints the last receipt; Count lists what is uncounted (names only), saves for now, checks, prints the sheet and cancels ("Yes, cancel"); Write-off has a camera ("kunan ng litrato", then "kuha"). A screen with a lock PIN still asks for it.
+- **Save by voice.** A complete form is read back (card and aloud, English, can be turned off on the device), then the microphone opens by itself for 15 seconds. Only the exact words count ("Yes, move", "Oo, ilipat"; `lib/voice-yes.ts`): anything extra is refused, and Claude is never asked. One save per card. Over 50 on one line, or more than the store has, is asked twice; 15 and 50 are read twice ("15, one five"). Only Move saves on the yes; Stock in, Count, Resack and Write-off go on to the signature. With no internet the move waits on the tablet like a tapped one. A move saved by voice is marked "by voice" in the list and the audit log.
+- Settings > Voice ordering > Stock screens > **Save by voice**: Off, Practice (the start: the yes is heard, nothing is saved), On.
+- **Hands-free** on Stock in and the count sheet: one tap, then keep talking. A beep and big words per line, filled in the order said; two low beeps when a line is not clear; at a 3 second pause it reads back or asks which rice; "mali, siyam" fixes the last; stops on "tapos na", Stop or 60 seconds of quiet. The screen stays awake where the browser can.
+- **Word rules** for stock lines ("Alsa walo", "dumating sampung sako Planters"): read by the app at no Claude cost, silent when unsure; they read quietly until the owner turns them on. The POS rules and their 257 sentences are untouched. The stock test list has over 250 sentences.
+- Not by voice: prices and costs, selling, new rice, Adjust, undoing a saved move, Truck arrived, closing the store, PINs and signatures.
+- The words of a yes are not counted in the daily limit (they have their own, 4 times as high). The guide says where the recording goes.
+- Migration to apply: `20261225220000_voice_stock_save` (add-only: StoreSettings.voiceStockSave, StockTransfer.byVoice).
+- Fixed on the way: the level bar on Speak hardly moved.
+- Not tested: real speech, real Claude and Gemini answers, the tablet's own reading voice and screen lock.
+- Code: server `apps/api/src/voice/voice-stock*.ts`, `POST /admin/voice/yes`; web `lib/voice-{yes,hand}.ts`, `lib/{hands-free,use-hands-free,stock-waiting}.ts`, `components/admin/Voice{Yes,Anywhere,Camera,Form}.tsx`. Tests sit beside them.
+
 ## Stock voice: speak on every stock form (2026-12-25)
 
 Step 2 of the "Inventory manager by voice" plan. Voice fills the forms; signing and the last button stay taps.
 - Speak now works on Stock in (supplier, supplier order, adding to a line), Move stock (several moves in one sentence: the first fills the form, the rest wait in "Next moves"), Resack (going in, coming out, porter), Count (start a count, the sheet, "dagdag tatlo", the reasons on Check the count, count again), Write-off (rice, how many, reason), and stock questions.
 - Stock voice has its own rules, its own word list (rice, suppliers, porters, action words) and its own test list of just over 200 sentences. The POS rules and their 257 sentences are untouched.
-- Its own settings (Settings > Voice ordering > Stock screens): on/off per place, who may speak, practice mode, learning, and its own daily limit (`VOICE_STOCK_DAILY_LIMIT`, 300). Everything starts off.
+- Its own settings (Settings > Voice ordering > Stock screens): on/off per place, who may speak, practice mode, learning, and its own daily limit (`VOICE_STOCK_DAILY_LIMIT`, 300). The migration copies who may speak, practice mode and on/off per place from the POS voice settings, so stock Speak starts on wherever POS Speak was on.
 - "Sako muna" or "Five kilo muna" sets the size when none is said. Clips under 1 second count on stock screens, so a bare "walo" is heard.
 - Spoken lines stay on the tablet for 12 hours when the screen is left, with a bar to keep or clear them. A tapped-only form is not kept.
 - Migration to apply by hand: `20261225090000_voice_stock` (add-only).

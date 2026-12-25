@@ -57,7 +57,7 @@ export interface PosAction {
 }
 
 export interface PosAnswer {
-  intent: VoiceAnswer["intent"] | "resack" | "write_off";
+  intent: VoiceAnswer["intent"] | "resack" | "write_off" | "command";
   customer: PosCustomer | null;
   actions: PosAction[];
   ignored: string[];
