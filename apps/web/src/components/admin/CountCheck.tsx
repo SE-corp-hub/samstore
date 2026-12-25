@@ -158,7 +158,7 @@ export default function CountCheck({ countId, docNumber, locationId, placeName, 
       {steps}
       <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
         <h2 className="h5 mb-0 me-auto">{docNumber} · Check the count</h2>
-        {voice.speak("inline", "Speak the reasons")}
+        {voice.speak("inline")}
       </div>
       {voice.overlays}
       {voice.floating}
