@@ -241,6 +241,7 @@ export default function MovePanel() {
   };
   /** After "Yes, move": every line in turn. What was moved stays moved; a refused one stays on the form with the reason. */
   const moveAll = async (all: MoveLine[], byVoice: boolean): Promise<string | null> => {
+    const waitingBefore = waitingMoves().length;
     setError(null);
     const left: { m: MoveLine; why: string }[] = [];
     for (const m of all) { const why = await sendMove(m, byVoice); if (why) left.push({ m, why }); }
@@ -253,7 +254,8 @@ export default function MovePanel() {
       return all.length > left.length ? `${all.length - left.length} moved, ${left.length} not. The one left is on the form with the reason.` : "Not moved. The reason is on the form.";
     }
     setNote(""); setQty("1"); setProductId(""); setNext([]);
-    return `Moved: ${all.map((m) => `${m.qty} × ${nameOf(m.productId)}`).join(", ")}.`;
+    const what = all.map((m) => `${m.qty} × ${nameOf(m.productId)}`).join(", ");
+    return waitingMoves().length > waitingBefore ? `Saved on this tablet, uploads when online: ${what}.` : `Moved: ${what}.`;
   };
 
   return (

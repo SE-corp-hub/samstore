@@ -56,9 +56,8 @@ export function placeOf(ans: PosAnswer, kind: FormKind, at: VoicePlace): VoicePl
   const acts = ans.actions;
   if (c && !acts.length) {
     let to = COMMAND_PLACE[c.name] ?? null;
-    // "Tapusin ang resack ni Jun", "cancel yung resack": the resack list is on Resack; the rest are on To finish.
-    if ((c.name === "finish" || c.name === "cancel_saved") && !FORMS.includes(at)) to = c.target === "resack" ? "resack" : c.name === "cancel_saved" ? "tofinish" : c.target === "count" ? "count" : "tofinish";
-    if ((c.name === "finish" || c.name === "cancel_saved") && c.target === "resack") to = "resack";
+    // Resacks and counts left open are listed on their own screens; anything else half-done is on To finish.
+    if (c.name === "finish" || c.name === "cancel_saved") to = c.target === "resack" ? "resack" : c.target === "count" ? "count" : FORMS.includes(at) ? null : "tofinish";
     return to && to !== at ? to : null;
   }
   if (acts.some((a) => a.op === "history")) return at === "inventory" ? null : "inventory";

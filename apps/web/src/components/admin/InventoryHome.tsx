@@ -88,7 +88,7 @@ export default function InventoryHome({ onNavigate, isLocked }: Props) {
       ) : (
         <>
           <section aria-labelledby="inv-home-now">
-            <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
               <h2 id="inv-home-now" className="inv-home-title mb-0">Stock now</h2>
               {voice.speak("inline")}
             </div>

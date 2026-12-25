@@ -351,7 +351,7 @@ export function useVoiceForm<Snap>(o: VoiceFormOptions<Snap>) {
     if (status?.practice) return { lines: sure.map((x) => `${x.title} (practice)`), bad: no?.title };
     if (sure.length) { await run({ ...card, rows: sure }, emptyState(), a.heard ?? "", a.id, true); await settle(); }
     return {
-      lines: sure.map((x) => x.title), bad: no ? `${no.title}${no.sub ? ` ${no.sub}` : ""}` : first && !card.rows.length ? undefined : card.rows.length ? undefined : "Say the rice and the number.",
+      lines: sure.map((x) => x.title), bad: no ? `${no.title}${no.sub ? `. ${no.sub}` : ""}` : first && !card.rows.length ? undefined : card.rows.length ? undefined : "Say the rice and the number.",
       ...(first && !card.rows.length ? { lines: [first === "sack" ? "Sacks first" : "Packs first"] } : {}),
       asks: asks.map((x): HandsAsk => ({
         key: x.id, what: `${x.heard || "Which rice"}${x.qty !== null ? ` ${x.qty}` : ""}`, choices: (x.choices ?? []).map((k) => ({ id: k.id, label: k.label })),
@@ -387,11 +387,11 @@ export function useVoiceForm<Snap>(o: VoiceFormOptions<Snap>) {
   const grey: Grey = offline ? "offline" : status && !status.ready ? "notset" : status && status.usedToday >= status.dailyLimit ? "limit" : null;
   const can = !o.hidden && !!status?.canUse;
   const speak = (place: "inline" | "title" | "cart" | "start" | "row", label = "Speak"): ReactNode => (can && !hands.state.on
-    ? <>
+    ? <div className="vk-speak-set">
       <SpeakButton session={session} grey={grey} place={place} label={label} onHelp={() => setGuide(true)} practice={status?.practice} />
       {o.handsFree && !grey && session.phase === "idle" && <button type="button" className="vk-size-first vk-hands-start" onClick={() => { setProblem(null); setUndo(null); void hands.start(); }}>Hands-free</button>}
       {sizeFirst && <button type="button" className="vk-size-first" onClick={() => setSizeFirst(null)} aria-label={`${sizeFirst === "sack" ? "Sacks" : "Packs"} first. Tap to turn off`}>{sizeFirst === "sack" ? "Sacks first" : "Packs first"} <span aria-hidden="true">✕</span></button>}
-    </>
+    </div>
     : null);
 
   const overlays = (

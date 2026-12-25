@@ -64,8 +64,8 @@ export default function DraftsPanel() {
   return (
     <div style={{ fontSize: 18 }}>
       <VoiceAnywhere at="tofinish" title="To finish" command={async (c, tools) => {
-        // "Ano ang hindi pa tapos?" reads this list; "cancel yung unang count" is read back and needs "Yes, cancel".
-        if (c.name === "todo") { tools.tell("To finish", rows.length ? rows.map((d) => ({ title: nameOf(d), sub: whenOf(d) })) : [{ title: "Nothing left unfinished." }]); return true; }
+        // "Ano ang hindi pa tapos?" reads this list, or what is waiting anywhere when it is empty; "cancel yung unang count" is read back and needs "Yes, cancel".
+        if (c.name === "todo" && rows.length) { tools.tell("To finish", rows.map((d) => ({ title: nameOf(d), sub: whenOf(d) }))); return true; }
         if (c.name !== "cancel_saved" && c.name !== "finish") return false;
         const flow = c.target === "count" ? "COUNT" : c.target === "resack" ? "RESACK" : c.target === "stockin" ? "STOCK_IN" : c.target === "writeoff" ? "WRITE_OFF" : null;
         const list = rows.filter((d) => !flow || d.flow === flow);

@@ -25,7 +25,7 @@ describe("where the words belong", () => {
   it("commands", () => {
     assert.equal(placeOf(cmd("filter", "out"), "inventory", "home"), "inventory"); assert.equal(placeOf(cmd("filter", "out"), "inventory", "inventory"), null);
     assert.equal(placeOf(cmd("past", "yesterday"), "stockin", "stockin"), "move"); assert.equal(placeOf(cmd("finish", "resack"), "inventory", "home"), "resack");
-    assert.equal(placeOf(cmd("cancel_saved", "count"), "inventory", "home"), "tofinish"); assert.equal(placeOf(cmd("cancel_saved", "count"), "count", "count"), null);
+    assert.equal(placeOf(cmd("cancel_saved", "count"), "inventory", "tofinish"), "count"); assert.equal(placeOf(cmd("cancel_saved"), "inventory", "home"), "tofinish"); assert.equal(placeOf(cmd("cancel_saved"), "resack", "resack"), null); assert.equal(placeOf(cmd("cancel_saved", "count"), "count", "count"), null);
     assert.equal(placeOf(cmd("todo"), "move", "move"), null); assert.equal(placeOf(cmd("photo"), "countcheck", "count"), "writeoff");
   });
   it("is taken once, by its own screen, and not after a few minutes", () => {

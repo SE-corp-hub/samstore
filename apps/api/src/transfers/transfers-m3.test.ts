@@ -382,3 +382,13 @@ test("Move stock refuses kilo rice (kept in grams, it stays at its store): 1 wou
   const left = await prisma.stockLevel.findFirstOrThrow({ where: { storeId: fx.storeId, productId: kilo.id, warehouseId: fx.s2 } });
   assert.equal(left.quantityOnHand, 25_000);
 });
+
+test("a move saved by a spoken yes is marked by voice, in the list and in the audit log", async () => {
+  const fx = await fixture({ s1: 9 });
+  const flow = new TransferFlowService();
+  for (const byVoice of [true, false]) assert.equal((await flow.moveNow(fx.storeId, fx.owner, { fromLocationId: fx.s1, toLocationId: fx.s2, productId: fx.productId, quantity: 2, byVoice })).ok, true);
+  const rows = await prisma.stockTransfer.findMany({ where: { storeId: fx.storeId }, orderBy: { createdAt: "asc" }, select: { id: true, byVoice: true } });
+  assert.deepEqual(rows.map((r) => r.byVoice), [true, false]);
+  const log = await prisma.auditLog.findMany({ where: { storeId: fx.storeId, action: "transfer.move" }, select: { entityId: true, after: true } });
+  assert.deepEqual(rows.map((r) => (log.find((l) => l.entityId === r.id)?.after as { by?: string }).by), ["voice", undefined]);
+});
