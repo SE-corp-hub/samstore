@@ -57,6 +57,8 @@ export interface CheckLine {
   /** Price of one app pack, and the row's amount (centavos). */
   priceMinor: number | null;
   amountMinor: number | null;
+  /** The price itself is written on the row; false when it was worked out from the amount. */
+  priceRead: boolean;
   why: Why[];
   customer: string;
   pay: PaperPay;
@@ -246,7 +248,7 @@ export function checkPaper(input: CheckInput): PaperCheck {
     if (!priced || (price === null && amount === null)) why.push("COUNT");
     return {
       ...base, text: shownText, state: "yellow", productId: rice.product?.id ?? null, options: rice.options, paper: packs.packs, shown: [qty.summed, packs.shown].filter(Boolean).join(", ") || null,
-      factor: packs.factor, priceMinor: packPrice, amountMinor: rowSum, why,
+      factor: packs.factor, priceMinor: packPrice, amountMinor: rowSum, priceRead: price !== null, why,
     };
   });
 
@@ -279,7 +281,7 @@ export function checkPaper(input: CheckInput): PaperCheck {
     l.why = [...new Set(l.why)];
     l.askNumber = l.why.some((w) => NUMBER_IN_DOUBT.includes(w));
     // A number in doubt never leaves the server, and neither does a hint of it.
-    if (l.askNumber) { l.paper = null; l.shown = null; }
+    if (l.askNumber) { l.paper = null; l.shown = null; if (!l.priceRead) l.priceMinor = null; } // amount ÷ price would tell it
     if (l.why.length === 0) l.state = "green";
     if (l.productId && !byId.has(l.productId)) l.productId = null;
   }
@@ -291,7 +293,7 @@ export function checkPaper(input: CheckInput): PaperCheck {
 
 const plain = (l: PaperLineAnswer, i: number): CheckLine => ({
   i, page: l.page, text: l.text, state: "yellow", what: l.what, side: l.side, productId: null, options: [], paper: null, askNumber: false, shown: null, factor: 1,
-  priceMinor: null, amountMinor: null, why: [], customer: l.customer, pay: l.pay, top: l.top, bottom: Math.max(l.bottom, l.top),
+  priceMinor: null, amountMinor: null, priceRead: false, why: [], customer: l.customer, pay: l.pay, top: l.top, bottom: Math.max(l.bottom, l.top),
 });
 const secondAsLine = (l: SecondLineAnswer): PaperLineAnswer => ({
   page: l.page, text: l.text, what: "rice", product: "", options: [], quantity: null, quantity_text: "", unit: "none", size: "", price: null, amount: null, crossed: false, side: "none", customer: "", pay: "none", top: 0, bottom: 0,
@@ -389,8 +391,8 @@ export function settle(check: PaperCheck | null, kept: readonly KeptLine[], opts
     const open = asked.filter((l) => l.why.includes("COUNT") && !byLine.get(l.i)?.skip && !byLine.get(l.i)?.ok);
     if (open.length) {
       const packs = Math.round(lines.reduce((s, l) => s + l.paper, 0) * 1000) / 1000;
-      if (opts.typedPacks === null || opts.typedLines === null) errors.push("Type the total sacks and how many lines are on the paper.");
-      else if (opts.typedPacks !== packs || opts.typedLines !== lines.length) errors.push("The total sacks or the number of lines you typed does not match the lines here. Check each line beside the photo.");
+      if (opts.typedPacks === null || opts.typedLines === null) errors.push("Type all the numbers on the paper added up, and how many lines have a number.");
+      else if (opts.typedPacks !== packs || opts.typedLines !== lines.length) errors.push("The two totals you typed do not match the lines here. Check each line beside the photo.");
     }
   }
   if (!lines.length && !errors.length) errors.push("There is no rice line to save.");

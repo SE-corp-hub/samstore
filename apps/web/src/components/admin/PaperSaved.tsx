@@ -4,6 +4,7 @@
 
 import { useState } from "react";
 import { askConfirm } from "../../lib/ask";
+import { sendToCount } from "../../lib/paper-go";
 import { DOC_TAB, dayWords, GOT_WORD, paperCall, PAY_WORD, whenWords, wordsOf, type PaperDetail, type PaperKind, type PaperSetup } from "../../lib/paper";
 import { peso } from "../../lib/number-format";
 import { toast } from "../../lib/toast";
@@ -53,7 +54,7 @@ export default function PaperSaved({ detail: d, setup, photos, opening, onBack, 
             <table className="table pp-table"><thead><tr><th scope="col">Rice</th><th scope="col">Paper</th><th scope="col">{GOT_WORD[d.kind as PaperKind] || "Saved"}</th></tr></thead>
               <tbody>{f.lines.map((l, i) => { const off = l.skip || l.got !== l.paper; return <tr key={i} className={off ? "is-off" : ""}><td>{name(l.productId)}</td><td>{l.paper ?? ""}</td><td>{l.skip ? "Left out" : l.got}{off && !l.skip && <small> ({(l.got ?? 0) > (l.paper ?? 0) ? "+" : "−"}{Math.abs((l.got ?? 0) - (l.paper ?? 0))})</small>}</td></tr>; })}</tbody></table>
           )}
-          {d.docs.length > 0 && <div className="pp-picks">{d.docs.map((x) => <button key={x.id} type="button" className="btn btn-outline-dark btn-lg" onClick={() => onNavigate(DOC_TAB[x.type] ?? "papers")}>See {x.no}</button>)}</div>}
+          {d.docs.length > 0 && <div className="pp-picks">{d.docs.map((x) => <button key={x.id} type="button" className="btn btn-outline-dark btn-lg" onClick={() => { if (x.type === "COUNT") sendToCount({ locationId: d.locationId, id: x.id }); onNavigate(DOC_TAB[x.type] ?? "papers"); }}>See {x.no}</button>)}</div>}
           {d.asks.some((a) => a.state !== "open") && <ul className="mt-2 mb-0">{d.asks.filter((a) => a.state !== "open").map((a) => <li key={a.id}>{a.text} <strong>{a.state === "yes" ? "Yes" : "No"}</strong></li>)}</ul>}
           {d.canUndo && <button type="button" className="btn btn-outline-danger btn-lg mt-3" disabled={busy} onClick={() => void undo()}><i className="bi bi-arrow-counterclockwise me-2" aria-hidden="true"></i>Undo this paper</button>}
           {d.status === "SAVED" && !d.undoneAt && !d.canUndo && FIX[d.kind] && <p className="pp-soft mt-3 mb-0">{FIX[d.kind]}</p>}

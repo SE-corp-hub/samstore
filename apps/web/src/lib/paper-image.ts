@@ -173,7 +173,7 @@ export interface Row { i: number; page: number; top: number; bottom: number }
 /** One written row cut out of its page and made bigger: shown beside its number, and read once more when it is in doubt. */
 export async function cutRow(page: string | HTMLImageElement, r: Pick<Row, "top" | "bottom">, wide = 1400): Promise<string> {
   const img = typeof page === "string" ? await open(page) : page;
-  const pad = Math.max(1.2, (r.bottom - r.top) * 0.45); // the reader says where a row is only roughly
+  const pad = Math.max(1.5, (r.bottom - r.top) * 0.6); // the reader says where a row is only roughly
   const y0 = Math.max(0, ((r.top - pad) / 100) * img.naturalHeight), y1 = Math.min(img.naturalHeight, ((r.bottom + pad) / 100) * img.naturalHeight);
   const scale = Math.min(2, wide / img.naturalWidth);
   const c = document.createElement("canvas");

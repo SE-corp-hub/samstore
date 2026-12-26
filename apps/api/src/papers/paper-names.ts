@@ -42,7 +42,12 @@ export interface NameMatch {
 }
 
 export function matchRice(text: string, products: readonly PaperProduct[]): NameMatch {
-  const want = bare(text);
+  const found = matchName(bare(text), products);
+  // "Perfect Blue 25": the size written without kg. The size itself is taken from the reader's size box only.
+  const short = bare(text).replace(/ (?:5|10|25|50)$/, "");
+  return found.hits.length || short === bare(text) ? found : matchName(short, products);
+}
+function matchName(want: string, products: readonly PaperProduct[]): NameMatch {
   if (!want) return { how: "none", hits: [] };
   const own = products.filter((p) => bare(p.name) === want || bare(p.rice) === want);
   if (own.length) return { how: "name", hits: own };
@@ -76,7 +81,7 @@ export function riceChoices(text: string, suggested: readonly string[], products
   return [...new Set([...suggested.filter((id) => known.has(id)), ...near])].slice(0, max);
 }
 
-export interface PaperPerson { id: string; name: string; alsoCalled: string[] }
+export interface PaperPerson { id: string; name: string; alsoCalled: string[]; credit?: boolean }
 const noTown = (t: string) => norm(t).replace(/\s*\b(?:bauan|lipa)\b\s*$/, "").trim();
 
 /** A supplier or a customer by the written name: sure only when the name is the same, else a short list to choose from. */

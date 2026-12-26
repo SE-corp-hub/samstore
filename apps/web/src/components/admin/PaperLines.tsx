@@ -5,7 +5,7 @@
 // because a suggested number is too easy to accept.
 
 import { useState } from "react";
-import { GOT_WORD, isSale, PAY_WORD, rowFits, WHY_WORDS, type KeptLine, type LineView, type PaperCheck, type PaperForm, type PaperKind, type PaperSetup, type Progress, type SaleForm, type SalePay } from "../../lib/paper";
+import { GOT_WORD, isSale, noCredit, PAY_WORD, rowFits, WHY_WORDS, type KeptLine, type LineView, type PaperCheck, type PaperForm, type PaperKind, type PaperSetup, type Progress, type SaleForm, type SalePay } from "../../lib/paper";
 import { peso } from "../../lib/number-format";
 
 const n3 = (v: number) => v.toLocaleString("en-PH", { maximumFractionDigits: 3 });
@@ -56,8 +56,9 @@ export function LineCard({ view, kind, setup, form, practice, strip, looking, fo
   const fits = rowFits(line, kept);
   const open = wide || state === "open";
   // The person's typing is only checked once the number is in, so the box never says "wrong" while they type.
-  const setPaper = (paper: number | null) => onChange({ paper, got: !two || kept.got === kept.paper || kept.got === null ? paper : kept.got, ok: false });
-  const money = line && typeof line.priceMinor === "number" && line.priceMinor > 0;
+  // Only the amount is written: the price of one follows the number they type, so a wrong number shows as an odd price.
+  const setPaper = (paper: number | null) => onChange({ paper, got: !two || kept.got === kept.paper || kept.got === null ? paper : kept.got, ok: false, ...(line && !line.priceRead && line.amountMinor && paper ? { priceMinor: Math.round(line.amountMinor / paper) } : {}) });
+  const money = line && line.priceRead && typeof line.priceMinor === "number" && line.priceMinor > 0;
   const mark = state === "out" ? { icon: "bi-dash-circle", word: "Left out" } : state === "open" ? { icon: "bi-pencil-square", word: line ? "Check this" : "Fill this in" } : line?.state === "green" && !kept.ok ? { icon: "bi-check-circle-fill", word: "Read right" } : { icon: "bi-check-circle", word: line ? "You checked it" : "You added it" };
   const why = (line?.why ?? []).filter((w) => !(w === "COUNT" && (line?.why.length ?? 0) > 1));
   const options = [...new Set([...(line?.productId ? [line.productId] : []), ...(line?.options ?? [])])].slice(0, 4);
@@ -75,8 +76,7 @@ export function LineCard({ view, kind, setup, form, practice, strip, looking, fo
         <div className="pp-line-short">
           <strong className={state === "out" ? "text-decoration-line-through" : ""}>{p?.name ?? line?.text ?? "Rice"}</strong>
           {state !== "out" && two && <span>Paper {n3(kept.paper ?? 0)}</span>}
-          {state !== "out" && <NumBox id={`${id}-got`} label={GOT_WORD[kind]} value={kept.got} loose={loose} stepper onChange={(got) => onChange(two ? { got } : { got, paper: got, ok: kept.ok || got !== kept.paper })} />}
-          {state !== "out" && <span className="pp-unit">{unit}</span>}
+          {state !== "out" && <NumBox id={`${id}-got`} label={`${GOT_WORD[kind]} (${unit})`} value={kept.got} loose={loose} stepper onChange={(got) => onChange(two ? { got } : { got, paper: got, ok: kept.ok || got !== kept.paper })} />}
           {state === "out"
             ? <button type="button" className="btn btn-outline-dark" onClick={() => onChange({ skip: false })}>Put it back</button>
             : <button type="button" className="btn btn-outline-dark" onClick={() => setWide(true)}>Change</button>}
@@ -176,6 +176,7 @@ export function SaleHead({ sale, setup, kind, onChange, totalMinor }: { sale: Sa
         </label>
         {sale.method && sale.method !== "cash" && sale.method !== "utang" && <label className="pp-num-field" htmlFor={`${id}-ref`}>Reference number<input id={`${id}-ref`} className="form-control form-control-lg" maxLength={60} value={sale.reference} onChange={(e) => onChange({ reference: e.target.value })} /></label>}
       </div>
+      {!sale.skip && noCredit(sale, setup.customers) && <p className="pp-sum is-bad" role="status"><i className="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>{saleName(sale, setup)} has no credit limit yet. The owner sets it in Credit. Or choose Cash or GCash.</p>}
       {kind === "NOTEBOOK" && <label className="pp-check"><input type="checkbox" className="form-check-input" checked={sale.skip} onChange={(e) => onChange({ skip: e.target.checked })} />Skip this sale (it is already in the app)</label>}
     </div>
   );
@@ -189,9 +190,9 @@ export function PaperSums({ check, prog, money, onTotals, form }: { check: Paper
       {check.countNeeded && (
         <div className={`pp-card pp-totals is-${prog.totals}`}>
           <h3 className="h5 mb-1">Count the paper yourself</h3>
-          <p className="mb-2">There are no prices to check the numbers with. Look at the paper and type its totals.</p>
+          <p className="mb-2">The paper has no prices or no total to check the numbers with. Look at the paper and type these two.</p>
           <div className="pp-line-nums">
-            <NumBox id="pp-t-packs" label="All sacks and packs added up" value={form.typedPacks} loose={false} onChange={(typedPacks) => onTotals({ typedPacks, typedLines: form.typedLines })} />
+            <NumBox id="pp-t-packs" label="All the numbers added up" value={form.typedPacks} loose onChange={(typedPacks) => onTotals({ typedPacks, typedLines: form.typedLines })} />
             <NumBox id="pp-t-lines" label="How many lines have a number" value={form.typedLines} loose={false} onChange={(typedLines) => onTotals({ typedPacks: form.typedPacks, typedLines })} />
           </div>
           {prog.totals === "right" && <p className="pp-sum is-ok"><i className="bi bi-check-circle-fill" aria-hidden="true"></i>Your totals and the lines are the same.</p>}

@@ -380,8 +380,8 @@ test("a count sheet: compared with the stock at the time counted, a blank box is
   const t = await take(fx, fx.stock);
   assert.deepEqual(t.d.check!.lines.map((l) => l.state), ["yellow", "blank", "yellow"]);
   assert.match(msg(await save(fx, fx.stock, t.id, { ...t.form, time: "" })), /What time was this counted/);
-  assert.match(msg(await save(fx, fx.stock, t.id, t.form)), /Type the total sacks/);
-  assert.match(msg(await save(fx, fx.stock, t.id, { ...t.form, typedPacks: 21, typedLines: 2 })), /does not match/);
+  assert.match(msg(await save(fx, fx.stock, t.id, t.form)), /Type all the numbers/);
+  assert.match(msg(await save(fx, fx.stock, t.id, { ...t.form, typedPacks: 21, typedLines: 2 })), /do not match/);
   const r = saved(await save(fx, fx.stock, t.id, { ...t.form, typedPacks: 20, typedLines: 2 }));
   assert.equal(r.next, "COUNT");
   const c = await prisma.stockCount.findFirstOrThrow({ where: { storeId: fx.storeId }, include: { lines: true } });
@@ -487,6 +487,35 @@ test("a notebook page: one sale per customer, the cash where the person said, cr
   assert.ok(await prisma.order.findFirst({ where: { storeId: fx.storeId, paperSlipNo: `S1-N${mmdd}-2-01` } }), "a second page of that day has its own numbers");
   const kept = await prisma.cashHandover.findFirstOrThrow({ where: { storeId: fx.storeId } });
   assert.deepEqual([kept.amountMinor, kept.receivedById], [117_000, fx.owner.userId], "with the owner: out of today's drawer");
+});
+
+test("credit is checked for the whole page first: over the limit or a new customer, and nothing is saved", async () => {
+  const fx = await fixture();
+  await fx.shelf(fx.mango, 20);
+  const ben = await fx.cust("Mang Ben Bauan");
+  await prisma.storeCustomer.update({ where: { id: ben.id }, data: { creditUnlimited: false, creditApproved: true, creditLimitMinor: 300_000 } });
+  reads(paper("NOTEBOOK", [priced("Mango 25kg", 1, 1100, { customer: "Aling Nena", pay: "cash" }), priced("Mango 25kg", 3, 1100, { customer: "Mang Ben", pay: "credit" })]));
+  const t = await take(fx, fx.owner);
+  const form = { ...t.form, cash: "drawer" as const, sales: t.form.sales.map((s) => (s.customerId ? s : { ...s, newName: "Aling Nena" })) };
+  const none = async (r: unknown, words: RegExp) => {
+    assert.match(msg(r as Parameters<typeof msg>[0]), words);
+    assert.equal(await prisma.order.count({ where: { storeId: fx.storeId } }), 0, "not even the first sale");
+    assert.equal(await prisma.storeCustomer.count({ where: { storeId: fx.storeId } }), 1, "no customer was added");
+    assert.equal((await prisma.paperScan.findUniqueOrThrow({ where: { id: t.id } })).status, "WAITING");
+  };
+  await none(await save(fx, fx.owner, t.id, form), /Mang Ben Bauan owes ₱0 and this page adds ₱3,300, which passes the ₱3,000 limit\. Nothing is saved yet/);
+  await none(await save(fx, fx.owner, t.id, { ...form, sales: form.sales.map((s) => (s.customerId ? { ...s, method: "cash" as const } : { ...s, method: "utang" as const })) }), /Aling Nena is new and has no credit limit yet\. Nothing is saved yet/);
+  assert.equal(saved(await save(fx, fx.owner, t.id, { ...form, sales: form.sales.map((s) => ({ ...s, method: "cash" as const })) })).docs.length, 2);
+  // A page cut off after its first sale: another page of that day goes on, and the first one finishes under its own number.
+  const first = await prisma.paperScan.findUniqueOrThrow({ where: { id: t.id } });
+  const [one, other] = first.docs as { n: number; id: string }[];
+  await prisma.order.updateMany({ where: { id: other!.id }, data: { paperSlipNo: null, idempotencyKey: null } });
+  await prisma.paperScan.update({ where: { id: t.id }, data: { status: "WAITING", docs: [{ ...one }] } });
+  const two = await take(fx, fx.owner);
+  saved(await save(fx, fx.owner, two.id, { ...two.form, cash: "drawer", sales: two.form.sales.map((s) => ({ ...s, method: "cash" as const })) }, ["SAME_SALE"]));
+  saved(await save(fx, fx.owner, t.id, { ...form, sales: form.sales.map((s) => ({ ...s, method: "cash" as const })) }));
+  const numbers = (await prisma.order.findMany({ where: { storeId: fx.storeId, paperSlipNo: { not: null } }, select: { paperSlipNo: true } })).map((o) => o.paperSlipNo!.replace(/^S1-N\d{4}-/, "")).sort();
+  assert.deepEqual(numbers, ["1-01", "1-02", "2-01", "2-02"]);
 });
 
 test("walk-ins that Close the store already recorded start as Skip", async () => {

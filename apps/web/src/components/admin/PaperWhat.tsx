@@ -47,10 +47,10 @@ function Who({ id, label, list, value, name, written, typed, onPick }: { id: str
           onChange={(e) => { const v = e.target.value; setOther(v === "other"); if (v === "other") onPick(null, name || written); else onPick(v || null, list.find((x) => x.id === v)?.name ?? ""); }}>
           <option value="">Choose</option>
           {list.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-          {typed && <option value="other">Not in the list, type the name</option>}
+          {typed && <option value="other">Not in the list</option>}
         </select>
       </label>
-      {typed && other && !value && <label className="pp-num-field" htmlFor={`${id}-name`}>Name<input id={`${id}-name`} className="form-control form-control-lg" maxLength={80} value={name} onChange={(e) => onPick(null, e.target.value)} /></label>}
+      {typed && other && !value && <label className="pp-num-field" htmlFor={`${id}-name`}>Type the name<input id={`${id}-name`} className="form-control form-control-lg" maxLength={80} value={name} onChange={(e) => onPick(null, e.target.value)} /></label>}
     </div>
   );
 }

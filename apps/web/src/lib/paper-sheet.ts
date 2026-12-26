@@ -58,7 +58,7 @@ header { display: flex; justify-content: space-between; align-items: flex-start;
 h1 { font-size: 18px; margin: 0; color: #1f6f3f; } h2 { font-size: 13px; margin: 1mm 0 0; } .p { margin: 1mm 0 0; font-size: 13px; }
 .c { text-align: center; } .c img { display: block; width: 23mm; height: 23mm; } .c small { font-size: 10px; }
 .f { display: flex; gap: 8mm; margin: 1mm 0 2.5mm; font-weight: bold; } .f u { display: inline-block; width: 62mm; height: 5mm; text-decoration: none; border-bottom: 1px solid #000; } .f u.t { width: 34mm; }
-table { border-collapse: collapse; width: 100%; } td, th { border: 1px solid #7d7468; padding: 0 2mm; height: 6.7mm; text-align: left; } th { background: #f1ede6; font-size: 11px; height: 5mm; }
+table { border-collapse: collapse; width: calc(100% - .5mm); } td, th { border: 1px solid #7d7468; padding: 0 2mm; height: 6.7mm; text-align: left; } th { background: #f1ede6; font-size: 11px; height: 5mm; }
 .g td { color: #fff; font-weight: bold; height: 5.4mm; } .green td { background: #1f6f3f; } .blue td { background: #0b4f8a; } .brown td { background: #5d4630; }
 .s { width: 20mm; text-align: center; } .q { width: 46mm; text-align: center; white-space: nowrap; } td.q { padding: 0; } .r { font-size: 13px; }
 .b { display: inline-block; width: 8mm; height: 5.9mm; border: 1.3px solid #000; margin: 0 .8mm; vertical-align: middle; background: #fffbe9; } td.q i { font: bold 16px Arial; }

@@ -154,8 +154,8 @@ test("a paper with no prices waits for the typed totals", () => {
   assert.deepEqual(why(c, 0), ["COUNT"]);
   const kept: KeptLine[] = [k(0, "alsa", 50), k(1, "mango25", 30)];
   const opts = { practice: false, name: (id: string) => id, loose: () => false };
-  assert.match(settle(c, kept, { ...opts, typedPacks: null, typedLines: null }).errors[0]!, /Type the total sacks/);
-  assert.match(settle(c, kept, { ...opts, typedPacks: 81, typedLines: 2 }).errors[0]!, /does not match/);
+  assert.match(settle(c, kept, { ...opts, typedPacks: null, typedLines: null }).errors[0]!, /Type all the numbers/);
+  assert.match(settle(c, kept, { ...opts, typedPacks: 81, typedLines: 2 }).errors[0]!, /do not match/);
   assert.deepEqual(settle(c, kept, { ...opts, typedPacks: 80, typedLines: 2 }).errors, []);
 });
 
@@ -169,6 +169,12 @@ test("a sale row with only its amount is proven by the store's own price", () =>
   const c = check(main([{ text: "Alsa 25kg", q: 2, amount: 2400 }, { text: "Mango 25kg", q: 1, amount: 1100 }], { kind: "SLIP", total: 3500 }), second([{ text: "Alsa 25kg", q: 2 }, { text: "Mango 25kg", q: 1 }]), "SLIP");
   assert.deepEqual(states(c), ["green", "yellow"]);
   assert.deepEqual(why(c, 1), ["COUNT"]);
+});
+
+test("only the amount is written and the number is in doubt: no price either, because amount ÷ price would tell the number", () => {
+  const c = check(main([{ text: "Alsa 25kg", q: 3, amount: 3600 }], { kind: "NOTEBOOK" }), second([{ text: "Alsa 25kg", q: 8 }]), "NOTEBOOK");
+  const l = c.lines[0]!;
+  assert.deepEqual([l.askNumber, l.paper, l.priceMinor, l.amountMinor], [true, null, null, 360000]);
 });
 
 test("a payment: both readers must read the same amount, and its rows must add up to it", () => {
@@ -244,6 +250,8 @@ test("names and sizes as written", () => {
   assert.equal(kilosIn("3r Maharlika"), null);
   assert.equal(matchRice("SUPER  ALSA 25 kg", RICE).how, "also");
   assert.equal(matchRice("Alsaa", RICE).how, "none");
+  assert.deepEqual(matchRice("Deliciozo 25", RICE).hits.map((r) => r.id), ["deli"], "the size without kg");
+  assert.equal(matchRice("Deliciozo 64", RICE).how, "none", "64 is not a sack size");
   assert.ok(riceChoices("Alsaa", [], RICE).includes("alsa"));
   assert.equal(WRITTEN_NAMES.length, 17);
 });

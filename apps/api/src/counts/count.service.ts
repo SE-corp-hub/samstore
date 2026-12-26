@@ -245,7 +245,7 @@ export class CountService {
       if (staleDays !== 0 && (!Number.isInteger(staleDays) || staleDays < 1 || staleDays > 3650)) throw new CountError("Choose how many days (1 or more)");
       const scope = this.countable(storeId, loc);
       let products = await prisma.product.findMany({ where: chosen.length ? { AND: [scope, { id: { in: chosen } }] } : scope, select: { id: true, name: true, variety: true } });
-      if (chosen.length && products.length !== new Set(chosen).size) throw new CountError("Unknown product");
+      if (chosen.length && products.length !== new Set(chosen).size) throw new CountError("One of these rice is not counted at this store. Leave it out, or ask the owner.");
       if (!chosen.length && variety) products = products.filter((p) => varietyOf(p) === variety);
       if (!chosen.length && staleDays) {
         const last = await this.lastCounted(storeId, loc.id);

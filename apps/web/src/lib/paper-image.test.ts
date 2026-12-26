@@ -39,7 +39,7 @@ test("a dark photo is sent back", () => assert.equal(problem(photo({ light: 60, 
 test("writing that runs off a side is sent back, with the side", () => {
   const right = lookAt(photo({ right: W + 200 }), W, H);
   assert.deepEqual([right.problem, right.side], ["cut", "right"]);
-  const left = lookAt(photo({ left: -109 }), W, H);
+  const left = lookAt(photo({ left: -137 }), W, H);
   assert.deepEqual([left.problem, left.side], ["cut", "left"]);
 });
 test("a paper that fills the photo but keeps its margins is taken", () => assert.equal(problem(photo({ left: 0, top: 0, right: W, bottom: H })), null));

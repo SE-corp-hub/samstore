@@ -42,6 +42,7 @@ export default function PaperTake({ setup, locationId, kind, first, onStore, onR
   const [phase, setPhase] = useState<Phase>(null);
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [noStore, setNoStore] = useState(false);
   const gone = useRef(false);
   const stores = setup.stores.filter((s) => s.mine && s.mode !== "off");
   const here = setup.stores.find((s) => s.id === locationId);
@@ -56,6 +57,7 @@ export default function PaperTake({ setup, locationId, kind, first, onStore, onR
         if (at?.mine && at.mode !== "off" && !pages.length) onStore(at.id);
         else if (at) { setError(`This sheet is for ${at.name}. ${at.mine ? "Choose that store first." : "Give it to someone at that store."}`); return; }
       }
+      if (p.mark && pages.some((x) => x.mark?.page === p.mark!.page)) { setError(`This is page ${p.mark.page} again. Take the other page.`); return; }
       if (p.look.problem) setBad(p); else setPages((x) => [...x, p]);
     } catch (e) { setError(wordsOf(e)); }
     finally { if (!gone.current) setPhase(null); }
@@ -79,6 +81,7 @@ export default function PaperTake({ setup, locationId, kind, first, onStore, onR
     if (ok) onKept(); else { setPhase(null); setError("There is no internet, and this tablet has no room to keep the photo. Keep the paper and take the photo later."); }
   };
   const send = async () => {
+    if (!here) { setNoStore(true); return; }
     setError(null); setPhase("sending");
     if (isOffline() || (typeof navigator !== "undefined" && navigator.onLine === false)) { await keep(); return; }
     let id = "";
@@ -125,10 +128,11 @@ export default function PaperTake({ setup, locationId, kind, first, onStore, onR
   return (
     <section className="pp-take">
       <button type="button" className="btn btn-link px-0 mb-2" onClick={onBack}><i className="bi bi-chevron-left me-1" aria-hidden="true"></i>Papers</button>
-      {stores.length > 1 && (
-        <fieldset className="mb-3" disabled={pages.length > 0}>
+      {stores.length > 1 && !mark && (
+        <fieldset className={`mb-3 ${noStore ? "pp-need-store" : ""}`}>
           <legend className="form-label">Which store is this paper for?</legend>
-          <div className="d-flex flex-wrap gap-2">{stores.map((s) => <button key={s.id} type="button" className={`btn btn-lg ${s.id === locationId ? "btn-dark" : "btn-outline-dark"}`} aria-pressed={s.id === locationId} onClick={() => onStore(s.id)}>{s.name}</button>)}</div>
+          <div className="d-flex flex-wrap gap-2">{stores.map((s) => <button key={s.id} type="button" className={`btn btn-lg ${s.id === locationId ? "btn-dark" : "btn-outline-dark"}`} aria-pressed={s.id === locationId} onClick={() => { setNoStore(false); onStore(s.id); }}>{s.name}</button>)}</div>
+          {noStore && <p className="text-danger fw-bold mt-2 mb-0" role="alert">Choose the store first.</p>}
         </fieldset>
       )}
       {error && <div className="alert alert-danger" role="alert">{error}</div>}
@@ -157,7 +161,7 @@ export default function PaperTake({ setup, locationId, kind, first, onStore, onR
               </>
             ) : (
               <>
-                <div className="pp-say is-ok"><i className="bi bi-check-circle-fill" aria-hidden="true"></i><div><strong>{pages.length > 1 ? `${pages.length} pages. The photos are clear.` : "The photo is clear."}</strong>{mark && <div>{mark.sheet === "COUNT" ? "Count sheet" : "Order sheet"} for {setup.stores.find((s) => s.id === mark.locationId)?.name ?? "this store"}, page {mark.page} of {mark.pages}.</div>}</div></div>
+                <div className="pp-say is-ok"><i className="bi bi-check-circle-fill" aria-hidden="true"></i><div><strong>{pages.length > 1 ? `${pages.length} pages ready.` : shown.look.problem ? "Photo ready." : "The photo is clear."}</strong>{mark && <div>{mark.sheet === "COUNT" ? "Count sheet" : "Order sheet"} for {setup.stores.find((s) => s.id === mark.locationId)?.name ?? "this store"}.{pages.length < mark.pages ? ` It has ${mark.pages} pages. Add the next page.` : ""}</div>}</div></div>
                 <button type="button" className="btn btn-success btn-lg pp-big" onClick={() => void send()}>{setup.readers ? "Read this paper" : "Use this photo"}</button>
                 {pages.length < setup.maxPages && <PickPhoto camera className="btn btn-outline-dark btn-lg" onFile={(f) => void look(f)}><i className="bi bi-plus-lg me-2" aria-hidden="true"></i>Next page of this paper</PickPhoto>}
                 <button type="button" className="btn btn-outline-dark btn-lg" onClick={() => setPages((x) => x.slice(0, -1))}>Take {pages.length > 1 ? `page ${pages.length}` : "it"} again</button>

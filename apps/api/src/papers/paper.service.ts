@@ -39,8 +39,11 @@ export const WORKING_MS = 2 * 60_000;
 // ───────────────────────── the business's rice, people and stores ─────────────────────────
 
 export async function paperProducts(storeId: string, locationId: string | null): Promise<PaperProduct[]> {
+  const place = locationId ? await prisma.warehouse.findUnique({ where: { id: locationId }, select: { sellPerKilo: true } }) : null;
   const [products, prices] = await Promise.all([
-    prisma.product.findMany({ where: { storeId, isActive: true, deletedAt: null, mergedIntoId: null, reviewStatus: { not: "MERGED" } }, orderBy: { name: "asc" }, select: { id: true, name: true, stockBaseUnit: true, stockBaseQuantity: true, alsoCalled: true, costMinor: true, priceMinor: true } }),
+    prisma.product.findMany({ where: { storeId, isActive: true, deletedAt: null, mergedIntoId: null, reviewStatus: { not: "MERGED" },
+      // As on the Count screen: a store that sells by the sack only has kilo rice only when some is on its shelf.
+      ...(place && !place.sellPerKilo ? { OR: [{ soldByWeight: false }, { stockLevels: { some: { warehouseId: locationId!, quantityOnHand: { gt: 0 } } } }] } : {}) }, orderBy: { name: "asc" }, select: { id: true, name: true, stockBaseUnit: true, stockBaseQuantity: true, alsoCalled: true, costMinor: true, priceMinor: true } }),
     locationId ? prisma.locationPrice.findMany({ where: { storeId, warehouseId: locationId }, select: { productId: true, priceMinor: true } }) : Promise.resolve([]),
   ]);
   const here = new Map(prices.map((p) => [p.productId, p.priceMinor]));
@@ -55,11 +58,11 @@ export async function paperProducts(storeId: string, locationId: string | null):
 async function people(storeId: string): Promise<{ suppliers: PaperPerson[]; customers: PaperPerson[] }> {
   const [sup, cus] = await Promise.all([
     prisma.supplier.findMany({ where: { storeId }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
-    prisma.storeCustomer.findMany({ where: { storeId }, select: { id: true, nicknames: true, customer: { select: { name: true } } } }),
+    prisma.storeCustomer.findMany({ where: { storeId }, select: { id: true, nicknames: true, creditApproved: true, customer: { select: { name: true } } } }),
   ]);
   return {
     suppliers: sup.map((x) => ({ id: x.id, name: x.name, alsoCalled: [] })),
-    customers: cus.filter((c) => c.customer.name).map((c) => ({ id: c.id, name: c.customer.name!, alsoCalled: c.nicknames })).sort((a, b) => a.name.localeCompare(b.name)),
+    customers: cus.filter((c) => c.customer.name).map((c) => ({ id: c.id, name: c.customer.name!, alsoCalled: c.nicknames, credit: c.creditApproved })).sort((a, b) => a.name.localeCompare(b.name)),
   };
 }
 
@@ -94,7 +97,7 @@ export async function paperSetup(storeId: string, actor: Actor, locationId: stri
     // The app's cost only for those who may see it; the selling price is on every price list.
     products: products.map((p) => ({ id: p.id, name: p.name, kg: p.kg, loose: p.loose, priceMinor: p.priceMinor, ...(cost ? { costMinor: p.costMinor } : {}) })),
     suppliers: who.suppliers.map((x) => ({ id: x.id, name: x.name })),
-    customers: selling ? who.customers.map((x) => ({ id: x.id, name: x.name })) : [],
+    customers: selling ? who.customers.map((x) => ({ id: x.id, name: x.name, credit: !!x.credit })) : [],
     orders: orders.map((o) => ({ id: o.id, docNumber: o.docNumber, supplierId: o.supplierId, supplierName: o.supplierName, createdAt: o.createdAt.toISOString(), lines: o.lines.map((l) => ({ productId: l.productId, left: l.quantity - l.receivedQty })) })),
     porters,
   };
@@ -372,6 +375,8 @@ export async function paperDetail(storeId: string, actor: Actor, id: string) {
     prisma.warehouse.findUnique({ where: { id: p.locationId }, select: { name: true, code: true, photoPaper: true } }),
   ]);
   const r = p.read as unknown as KeptReading | null;
+  const says = r?.first.answer ? r.stores[r.first.answer.store] : undefined; // the store written on the paper
+  const saysName = !says ? null : says === p.locationId ? place?.name ?? null : (await prisma.warehouse.findFirst({ where: { id: says, storeId }, select: { name: true } }))?.name ?? null;
   const check = p.check as unknown as PaperCheck | null;
   const holder = p.status === "WAITING" ? heldBy(p, actor.userId) : null;
   const body = {
@@ -379,7 +384,7 @@ export async function paperDetail(storeId: string, actor: Actor, id: string) {
     practice: photoMode(place?.photoPaper) === "practice", pages: photos.map((x) => x.page), photo: photos.length > 0 && seesPhoto(actor, p),
     check, form: p.kept ? formFrom(p.kept) : { ...EMPTY_FORM }, notes: p.notes as string[],
     /** What the paper says about itself, to show beside the form. */
-    written: r?.first.answer ? { store: r.stores[r.first.answer.store] ?? null, date: r.first.answer.date_written, party: r.first.answer.party } : null,
+    written: r?.first.answer ? { store: saysName, date: r.first.answer.date_written, party: r.first.answer.party } : null,
     zoom: p.status === "WAITING" && r && !r.zoomed.length && check ? linesToZoom(check) : [],
     docs: p.docs as unknown as DocRef[], asks: isOwnerLogin(actor.role) ? (p.asks as unknown as PaperAsk[]) : [], different: p.different,
     documentNo: p.documentNo, takenBy: names.get(p.takenById) ?? "Someone", createdAt: p.createdAt.toISOString(),

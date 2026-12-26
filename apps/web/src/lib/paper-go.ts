@@ -31,6 +31,11 @@ export function usePapers(locationId?: string | null, refresh = 0): PaperWaiting
 export const papersWaitingWords = (n: number): string => (n === 1 ? "1 paper is waiting to be checked" : `${n} papers are waiting to be checked`);
 export const asksWords = (n: number): string => (n === 1 ? "1 question about a paper" : `${n} questions about papers`);
 
+/** "Finish the count": the Count screen opens the count the paper made, at its own store. */
+let count: { locationId: string; id: string } | null = null;
+export function sendToCount(c: { locationId: string; id: string }): void { count = c; }
+export function takePaperCount(): { locationId: string; id: string } | null { const c = count; count = null; return c; }
+
 /** "This delivery goes to more than one store": the checked lines wait here for the Truck arrived screen. */
 export interface PaperTruck { paperId: string; locationId: string; supplierName: string; note: string; purchaseOrderId: string | null; lines: { productId: string; name: string; good: number }[] }
 const TRUCK_KEY = "sam.paperTruck.v1";

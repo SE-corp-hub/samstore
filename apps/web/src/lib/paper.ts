@@ -15,13 +15,13 @@ export interface PaperProduct { id: string; name: string; kg: number | null; loo
 export interface PaperOrder { id: string; docNumber: string; supplierId: string | null; supplierName: string; createdAt: string; lines: { productId: string; left: number }[] }
 export interface PaperSetup {
   stores: PaperStore[]; locationId: string | null; kinds: { id: PaperKind; label: string }[]; owner: boolean; ownerOrManager: boolean; money: boolean; cost: boolean;
-  readers: boolean; limit: { used: number; of: number }; maxPages: number; products: PaperProduct[]; suppliers: { id: string; name: string }[]; customers: { id: string; name: string }[];
+  readers: boolean; limit: { used: number; of: number }; maxPages: number; products: PaperProduct[]; suppliers: { id: string; name: string }[]; customers: { id: string; name: string; credit?: boolean }[];
   orders: PaperOrder[]; porters: { id: string; name: string }[];
 }
 
 export interface CheckLine {
   i: number; page: number; text: string; state: "green" | "yellow" | "crossed" | "blank" | "other"; what: "rice" | string; side: "in" | "out" | "none"; productId: string | null; options: string[];
-  paper: number | null; askNumber: boolean; shown: string | null; factor: number; priceMinor?: number | null; amountMinor?: number | null; why: Why[]; customer: string; pay: string; top: number; bottom: number;
+  paper: number | null; askNumber: boolean; shown: string | null; factor: number; priceMinor?: number | null; amountMinor?: number | null; priceRead?: boolean; why: Why[]; customer: string; pay: string; top: number; bottom: number;
 }
 export interface PaperCheck { kind: PaperKind; lines: CheckLine[]; totalMinor?: number | null; linesSumMinor?: number | null; othersMinor?: number; sumsMatch: boolean | null; countNeeded: boolean; amountMinor?: number | null; twoReaders: boolean }
 export interface KeptLine { i: number | null; productId: string | null; paper: number | null; got: number | null; skip: boolean; ok: boolean; priceMinor: number | null; side: "in" | "out" | null; sale: number }
@@ -82,7 +82,7 @@ export const WHY_WORDS: Record<Why, string> = {
   ONE_READER: "Only one reader saw this number. Type the number you see.",
   LINE_SUM: "Number times price is not the amount on this line. Type the number you see.",
   TOTAL_SUM: "The lines do not add up to the paper's total. Check this line.",
-  COUNT: "There are no prices to check it with. Type the paper's totals at the top, or check this line.",
+  COUNT: "The paper has no prices or no total to check it with. Type its totals at the top, or check this line.",
   NAME: "This name is not in the app. Choose the rice.",
   NAME_OTHER: "The two readers read two different names. Choose the rice.",
   SIZE: "25kg or 5kg is not written. Choose which one.",
@@ -148,7 +148,7 @@ export function progressOf(check: PaperCheck | null, form: PaperForm, o: { pract
 
 /** After the person typed the number: does it fit the price and the amount on the same row? Never says which number would. */
 export function rowFits(l: CheckLine | null, k: KeptLine): boolean | null {
-  if (!l || !l.priceMinor || !l.amountMinor || k.paper === null) return null;
+  if (!l || !l.priceRead || !l.priceMinor || !l.amountMinor || k.paper === null) return null;
   return Math.abs(Math.round(l.priceMinor * k.paper) - l.amountMinor) <= 1;
 }
 
@@ -184,8 +184,16 @@ export function headNeeds(kind: string, f: PaperForm, o: { owner: boolean; today
   return out;
 }
 
+/** Only a customer with a credit limit may buy on credit. The server refuses the whole page, so say it at the sale itself. */
+export function noCredit(s: SaleForm, customers: PaperSetup["customers"] = []): boolean {
+  if (s.method !== "utang") return false;
+  const name = s.newName.trim().toLowerCase();
+  const known = customers.find((c) => (s.customerId ? c.id === s.customerId : !!name && c.name.toLowerCase() === name));
+  return known ? known.credit === false : !s.customerId && !!name;
+}
+
 /** The second step, beside what is open on the lines themselves. */
-export function linesNeed(kind: string, f: PaperForm, p: Progress): string[] {
+export function linesNeed(kind: string, f: PaperForm, p: Progress, customers: PaperSetup["customers"] = []): string[] {
   const out: string[] = [], live = p.views.filter((v) => v.state !== "out");
   if (isAmount(kind)) return out;
   if (!live.length) out.push("There are no lines yet. Add the rice on the paper.");
@@ -198,6 +206,7 @@ export function linesNeed(kind: string, f: PaperForm, p: Progress): string[] {
       const who = s.written || s.newName || "Walk-in";
       if (!s.method) out.push(`${who}: choose how it was paid.`);
       else if (s.method === "utang" && !s.customerId && !s.newName.trim()) out.push(`${who}: a credit sale needs a customer.`);
+      else if (noCredit(s, customers)) out.push(`${who} has no credit limit yet.`);
     }
     if (sales.some((s) => s.method === "cash") && !f.cash) out.push("Choose where the cash of these sales is.");
   }

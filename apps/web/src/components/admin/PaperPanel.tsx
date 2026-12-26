@@ -41,7 +41,9 @@ export default function PaperPanel({ onNavigate }: { onNavigate?: (tab: string) 
     try {
       const s = await cachedGet<PaperSetup>(`/admin/papers/setup${at ? `?locationId=${encodeURIComponent(at)}` : ""}`);
       if (!s) { setFailed(true); return null; }
-      setFailed(false); setSetup(s); setLocationId(s.locationId ?? "");
+      setFailed(false); setSetup(s);
+      // A login with several stores says each time whose paper it is: a wrong store would put the rice in the wrong place.
+      setLocationId(!at && s.stores.filter((x) => x.mine && x.mode !== "off").length > 1 ? "" : s.locationId ?? "");
       return s;
     } catch { setFailed(true); return null; }
   }, []);
@@ -68,7 +70,7 @@ export default function PaperPanel({ onNavigate }: { onNavigate?: (tab: string) 
   }, []);
   const begin = useCallback((s: PaperStart) => {
     if (s.open) { show({ at: "paper", id: s.open, sheetDate: null }); return; }
-    void (async () => { if (s.locationId && s.locationId !== setupNow.current?.locationId) await loadSetup(s.locationId); show({ at: "take", file: s.file, kind: s.kind }); })();
+    void (async () => { if (s.locationId && s.locationId !== setupNow.current?.locationId) await loadSetup(s.locationId); else if (s.locationId) setLocationId(s.locationId); show({ at: "take", file: s.file, kind: s.kind }); })();
   }, [loadSetup, show]);
 
   useEffect(() => {

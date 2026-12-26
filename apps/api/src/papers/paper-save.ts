@@ -6,8 +6,10 @@
 // one save only (two tablets, a double tap, a lost signal), and the record of which paper became what.
 
 import type { PaperScan, Prisma } from "@prisma/client";
+import { CreditService } from "../credit/credit.service.js";
 import { DEFAULT_APPROVERS } from "../domain/people.js";
 import { dayRange, manilaDate } from "../domain/reports.js";
+import { limitCheck } from "../domain/utang.js";
 import { closedDay } from "../day/day-gate.js";
 import { CountService } from "../counts/count.service.js";
 import { ExpensesService } from "../expenses/expenses.service.js";
@@ -32,7 +34,7 @@ import {
   conflict, forbidden, heldBy, invalid, missing, namesOf, paperFor, paperProducts, trustForm, UNDO_KINDS, walkInsCovered, WORKING_MS, type DocRef, type PaperAsk, type PaperResult,
 } from "./paper.service.js";
 
-const benta = new BentaService(), counts = new CountService(), flow = new TransferFlowService(), resacks = new ResackService(), orders = new PurchaseOrderService();
+const credit = new CreditService(), benta = new BentaService(), counts = new CountService(), flow = new TransferFlowService(), resacks = new ResackService(), orders = new PurchaseOrderService();
 const utang = new UtangService(), expenses = new ExpensesService(), pos = new PosService(new LoyaltyService());
 
 /** Something to look at before saving. The person says "Save anyway" (the code comes back in `accept`) or goes back. */
@@ -300,11 +302,42 @@ async function slipNumbers(w: Work, live: PaperSaleForm[]): Promise<string[]> {
   const loc = await prisma.warehouse.findUnique({ where: { id: w.paper.locationId }, select: { code: true } });
   const code = (loc?.code || "S").replace(/[^A-Za-z0-9]/g, "").toUpperCase().slice(0, 4);
   if (w.kind === "SLIP") { const no = w.form.paperNo.toUpperCase(); return [no.startsWith(`${code}-`) ? no : `${code}-${no}`.slice(0, 20)]; }
-  // The page number is counted once and then stays with the paper, so a second try writes the same numbers.
-  const kept = w.paper.kept as { page?: number } | null;
-  const page = kept?.page ?? 1 + (await prisma.paperScan.count({ where: { storeId: w.storeId, locationId: w.paper.locationId, kind: "NOTEBOOK", paperDate: w.form.date, status: { in: ["SAVED", "SAVING"] }, id: { not: w.paper.id } } }));
-  await prisma.paperScan.update({ where: { id: w.paper.id }, data: { paperDate: w.form.date, kept: { ...w.form, page } as unknown as Prisma.InputJsonValue } });
-  return live.map((_, i) => `${code}-N${w.form.date.slice(5, 7)}${w.form.date.slice(8, 10)}-${page}-${String(i + 1).padStart(2, "0")}`);
+  // The sales themselves say which page numbers of that day are used. Once a sale of this page is saved the page keeps
+  // its number, so a second try writes the same ones; until then it takes the next free one.
+  const start = `${code}-N${w.form.date.slice(5, 7)}${w.form.date.slice(8, 10)}-`;
+  const used = await prisma.order.findMany({ where: { storeId: w.storeId, paperSlipNo: { startsWith: start } }, select: { id: true, paperSlipNo: true } });
+  const pageOf = (no: string | null) => Number(no?.slice(start.length).split("-")[0]) || 0;
+  const mine = used.find((o) => (w.paper.docs as unknown as DocRef[]).some((d) => d.id === o.id));
+  const page = mine ? pageOf(mine.paperSlipNo) : 1 + Math.max(0, ...used.map((o) => pageOf(o.paperSlipNo)));
+  // The last part is the place of the sale on the page, skipped ones counted too, so it never moves between two tries.
+  return live.map((s) => `${start}${page}-${String(w.form.sales.indexOf(s) + 1).padStart(2, "0")}`);
+}
+
+/** Credit is checked for the whole page before the first sale is saved, so a page is never left half saved over a limit. */
+async function creditRefusal(w: Work, saved: ReadonlySet<number>): Promise<string | null> {
+  if (w.kind !== "SLIP" && w.kind !== "NOTEBOOK") return null;
+  const on = w.form.sales.filter((s) => !s.skip && s.method === "utang" && !saved.has(s.n + 1) && w.lines.some((l) => l.sale === s.n));
+  const fix = "Nothing is saved yet. The owner sets the limit in Credit, or choose Cash or GCash.";
+  const owed = new Map<string, number>();
+  for (const s of on) {
+    // A "new" name already on the list is that customer (the sale itself does the same).
+    const same = s.customerId ? null : await prisma.storeCustomer.findFirst({ where: { storeId: w.storeId, customer: { name: { equals: (s.newName || s.written).trim().replace(/\s+/g, " "), mode: "insensitive" } } }, orderBy: { createdAt: "asc" }, select: { id: true } });
+    const who = s.customerId ?? same?.id;
+    if (!who) return `${s.newName || s.written} is new and has no credit limit yet. ${fix}`;
+    const total = w.lines.filter((l) => l.sale === s.n).reduce((t, l) => t + Math.round(l.got * (l.priceMinor || w.products.get(l.productId)?.priceMinor || 0)), 0);
+    owed.set(who, (owed.get(who) ?? 0) + total);
+  }
+  for (const [customerId, total] of owed) {
+    const sc = await prisma.storeCustomer.findFirst({ where: { id: customerId, storeId: w.storeId }, include: { customer: { select: { name: true } } } });
+    if (!sc) return "One of the customers on this page is no longer in the app. Choose the customer again.";
+    const name = sc.customer.name ?? "This customer";
+    if (!sc.creditApproved) return `${name} has no credit limit yet. ${fix}`;
+    const limit = await credit.effectiveLimit(w.storeId, sc);
+    if (limit !== null && total > 0 && !limitCheck(sc.creditBalanceMinor, total, limit).ok) {
+      return `${name} owes ${peso(sc.creditBalanceMinor)} and this page adds ${peso(total)}, which passes the ${peso(limit)} limit. ${fix}`;
+    }
+  }
+  return null;
 }
 
 async function saleSteps(w: Work): Promise<Step[]> {
@@ -500,6 +533,8 @@ export async function savePaper(storeId: string, actor: Actor, id: string, input
     const warnings = (await warningsFor(w)).filter((x) => !accepted.has(x.code));
     if (warnings.length) return { ok: true, value: { saved: false, warnings } };
   }
+  const noCredit = await creditRefusal(w, new Set(docs.map((d) => d.n)));
+  if (noCredit) return conflict(docs.length ? noCredit.replace("Nothing is saved yet. ", "") : noCredit);
   if (!(await claim(id, w.form))) {
     const p = await prisma.paperScan.findUnique({ where: { id } });
     if (p?.status === "SAVED") return { ok: true, value: answerOf(p) };

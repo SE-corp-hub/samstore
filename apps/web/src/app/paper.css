@@ -62,9 +62,10 @@
 @media (min-width: 700px) { .pp-look, .pp-busy { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: start; } .pp-look > img, .pp-busy > img { max-height: 62vh; } }
 
 /* One paper: the photo and the work */
+.pp-head { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.25rem; margin-bottom: .6rem; } .pp-head .close-steps { margin: 0; }
 .pp-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
 .pp-main { min-width: 0; border: 0; padding: 0; margin: 0; }
-.pp-photo { position: sticky; top: 0; z-index: 4; align-self: start; background: var(--sam-bg, #faf7f2); padding-bottom: .35rem; min-width: 0; }
+.pp-photo { position: sticky; top: 0; z-index: 4; align-self: start; background: #fff; padding-bottom: .35rem; min-width: 0; }
 .pp-photo-bar { display: flex; align-items: center; gap: .5rem; padding: .25rem 0; }
 .pp-photo-bar .btn { min-width: 3rem; padding: .25rem .6rem; font-size: 1.2rem; background: #fff; }
 .pp-photo-bar .btn[aria-pressed="true"] { background: #212529; color: #fff; }
@@ -84,6 +85,7 @@
   .pp-photo { top: .5rem; }
   .pp-photo-box, .pp-side.is-sign .pp-photo-box { height: calc(100vh - 13.5rem - var(--staff-bar-h, 0px)); min-height: 15rem; }
   .pp-side.is-sign .pp-photo { position: sticky; }
+  .pp .pp-line { scroll-margin-top: .75rem; }
 }
 
 /* Step 1 */
@@ -96,7 +98,7 @@
 .pp-picks .btn small { display: block; font-size: 1rem; font-weight: 400; }
 .pp-two, .pp-line-nums, .pp-sale-row { display: flex; flex-wrap: wrap; gap: .75rem; }
 .pp-num-field { display: flex; flex-direction: column; gap: .3rem; flex: 1 1 11rem; min-width: 0; font-weight: 700; font-size: 1.05rem; }
-.pp-num-field > label { font-weight: 700; margin: 0; }
+.pp-num-field > label { font-weight: 700; margin: 0; } .pp-fields > .pp-num-field, .pp-line-wide > .pp-num-field { flex: none; } .pp-sale-row > .pp-num-field { flex-basis: 13rem; }
 .pp-num-field input, .pp-num-field select { font-weight: 400; }
 .pp .pp-ask { border: 2px solid var(--pp-amber-line); background-color: var(--pp-amber-bg); }
 .pp-radios { display: flex; flex-direction: column; gap: .5rem; }
@@ -119,12 +121,15 @@
 .pp-line-short > strong { flex: 1 1 9rem; min-width: 0; align-self: center; font-size: 1.15rem; overflow-wrap: anywhere; }
 .pp-line-short > span { align-self: center; }
 .pp-line-short .pp-num-field { flex: 0 0 auto; } .pp-line-short .pp-num-field label { font-size: 1rem; font-weight: 600; }
-.pp-line-short .form-control { width: 4.75rem; text-align: center; font-weight: 700; }
+.pp-line-short .form-control { width: 5.5rem; text-align: center; font-weight: 700; }
 .pp-num-row { display: flex; gap: .4rem; } .pp-num-row .btn { min-width: 3rem; font-size: 1.4rem; line-height: 1; padding: 0 .5rem; background: #fff; }
 .pp-num-row .btn:hover:not(:disabled) { background: #212529; }
-.pp-num-row .form-control { min-width: 0; font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+.pp-num-row .form-control { min-width: 0; }
+.pp-line .form-control { font-size: 1.35rem; font-variant-numeric: tabular-nums; }
 .pp-line-wide { display: flex; flex-direction: column; gap: .75rem; margin-top: .5rem; }
 .pp-why { margin: 0; padding-left: 1.2rem; font-weight: 600; }
+/* A line that is scrolled to stops under the photo, not behind it, and never behind the bar at the bottom. */
+.pp-line { scroll-margin: calc(32vh + 4.5rem) 0 9rem; }
 .pp-strip { margin: 0; border: 2px solid var(--pp-amber-line); border-radius: .6rem; overflow: hidden; background: #fff; }
 .pp-strip img { display: block; width: 100%; height: auto; max-height: 11rem; object-fit: contain; }
 .pp-rice { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; font-size: 1.15rem; } .pp-rice strong { flex: 1 1 9rem; min-width: 0; }
@@ -160,7 +165,10 @@
 
 @media (max-width: 575.98px) {
   .pp-bar .btn { flex: 1 1 8rem; min-width: 0; } .pp-bar .progress-text { flex-basis: 100%; }
-  .pp-photo-box { height: 28vh; } .pp-facts dt { flex-basis: 100%; }
+  /* A phone has no room for the photo and the line together: each line shows its own row of the paper. */
+  .pp-line { scroll-margin-top: .75rem; }
+  .pp-strip { overflow-x: auto; } .pp-strip img { width: 34rem; max-width: none; max-height: none; }
+  .pp-photo { position: static; } .pp-photo-box { height: 34vh; } .pp-facts dt { flex-basis: 100%; }
 }
 
 /* Settings and the paper test */
@@ -176,3 +184,5 @@
 .pp-tests button { width: 100%; min-height: 3.5rem; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .5rem; border: 1px solid var(--pp-line); border-radius: .8rem; background: #fff; padding: .5rem .75rem; text-align: left; color: inherit; font: inherit; }
 .pp-test-line { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem; border-top: 1px solid #eee8de; padding-top: .6rem; } .pp-test-line .pp-num-field:first-child { flex: 3 1 13rem; } .pp-test-line .pp-num-field { flex: 1 1 7rem; } .pp-test-line > .btn { min-width: 3.25rem; min-height: 3.1rem; }
 .pp-pairs small { font-size: 1rem; color: var(--pp-soft); } .pp-pairs td { vertical-align: middle; }
+
+.pp .pp-need-store .btn { border-color: #b02a37; }

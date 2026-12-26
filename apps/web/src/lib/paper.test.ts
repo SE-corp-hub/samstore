@@ -1,9 +1,9 @@
 // Photo of paper: what is still open on the screen. The server settles by the same rules (apps/api/src/papers/paper-check.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { headNeeds, linesNeed, newLine, progressOf, rowFits, saleTotal, type CheckLine, type KeptLine, type PaperCheck, type PaperForm } from "./paper";
+import { headNeeds, linesNeed, newLine, noCredit, progressOf, rowFits, saleTotal, type CheckLine, type KeptLine, type PaperCheck, type PaperForm } from "./paper";
 
-const line = (i: number, more: Partial<CheckLine> = {}): CheckLine => ({ i, page: 1, text: `Rice ${i}`, state: "green", what: "rice", side: "none", productId: `p${i}`, options: [], paper: 10, askNumber: false, shown: null, factor: 1, priceMinor: 100_00, amountMinor: 1000_00, why: [], customer: "", pay: "none", top: 0, bottom: 10, ...more });
+const line = (i: number, more: Partial<CheckLine> = {}): CheckLine => ({ i, page: 1, text: `Rice ${i}`, state: "green", what: "rice", side: "none", productId: `p${i}`, options: [], paper: 10, askNumber: false, shown: null, factor: 1, priceMinor: 100_00, amountMinor: 1000_00, priceRead: true, why: [], customer: "", pay: "none", top: 0, bottom: 10, ...more });
 const kept = (i: number | null, more: Partial<KeptLine> = {}): KeptLine => ({ ...newLine("DELIVERY"), i, productId: `p${i}`, paper: 10, got: 10, priceMinor: 100_00, ...more });
 const form = (lines: KeptLine[], more: Partial<PaperForm> = {}): PaperForm => ({
   supplierId: null, supplierName: "", paperNo: "", date: "", time: "", purchaseOrderId: null, makeOrder: false, toLocationId: null, kargadorId: null, reason: "", note: "", amountMinor: null, method: null, reference: "",
@@ -53,6 +53,7 @@ test("a typed number is checked against the price and the amount of its own row"
   assert.equal(rowFits(line(1), kept(1)), true);
   assert.equal(rowFits(line(1), kept(1, { paper: 70 })), false);
   assert.equal(rowFits(line(1, { amountMinor: null }), kept(1)), null);
+  assert.equal(rowFits(line(1, { priceRead: false }), kept(1)), null, "a price worked out from the amount proves nothing");
 });
 
 test("what the paper itself needs, by kind", () => {
@@ -73,7 +74,9 @@ test("what the lines need: a resack goes in and comes out, a cash sale says wher
   const cash = form([kept(null, { productId: "p1", sale: 1, got: 2, priceMinor: 1200_00 })], { sales: [sale] });
   assert.deepEqual(linesNeed("NOTEBOOK", cash, p(cash)), ["Choose where the cash of these sales is."]);
   assert.equal(saleTotal(cash, 1), 2400_00);
-  const credit = { ...cash, sales: [{ ...sale, method: "utang" as const }] };
+  const buy = { ...sale, method: "utang" as const }, credit = { ...cash, sales: [buy] };
   assert.deepEqual(linesNeed("NOTEBOOK", credit, p(credit)), ["Aling Rosa: a credit sale needs a customer."]);
+  assert.equal(noCredit({ ...buy, newName: "Aling Rosa" }), true, "a new customer has no limit yet");
+  assert.deepEqual([true, false].map((c) => noCredit({ ...buy, customerId: "c1" }, [{ id: "c1", name: "Aling Rosa", credit: c }])), [false, true]);
   assert.deepEqual(linesNeed("DELIVERY", form([]), p(form([]))), ["There are no lines yet. Add the rice on the paper."]);
 });

@@ -7,11 +7,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { askConfirm } from "../../lib/ask";
 import { cachedGet } from "../../lib/offlineCache";
 import {
-  DOC_TAB, GOT_WORD, headNeeds, isAmount, isSale, linesNeed, needsSignature, newLine, NoAnswer, paperCall, PaperError, progressOf, saleTotal, wordsOf,
+  DOC_TAB, GOT_WORD, headNeeds, isAmount, isSale, linesNeed, needsSignature, newLine, NoAnswer, paperCall, PAY_WORD, PaperError, progressOf, saleTotal, wordsOf,
   type KeptLine, type LineView, type PaperDetail, type PaperForm, type PaperKind, type PaperSetup, type PaperWarning, type SaleForm, type SaveAnswer,
 } from "../../lib/paper";
 import { cutRow, openPage } from "../../lib/paper-image";
-import { sendToTruck, type PaperTruck } from "../../lib/paper-go";
+import { sendToCount, sendToTruck, type PaperTruck } from "../../lib/paper-go";
 import { peso } from "../../lib/number-format";
 import { toast } from "../../lib/toast";
 import { LineCard, PaperSums, SaleHead } from "./PaperLines";
@@ -176,7 +176,7 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
       {done.docs.length > 1 && <p>{done.docs.map((d) => d.no).join(", ")}</p>}
       {done.asked > 0 && <p>{setup.owner ? "One question is waiting for you on this paper." : "The owner is asked about the cost or what is owed."}</p>}
       <div className="pp-done-btns">
-        {done.next === "COUNT" ? <button type="button" className="btn btn-success btn-lg" onClick={() => onNavigate("bilangin")}>Finish the count</button>
+        {done.next === "COUNT" ? <button type="button" className="btn btn-success btn-lg" onClick={() => { const c = done.docs.find((d) => d.type === "COUNT"); if (c) sendToCount({ locationId: detail.locationId, id: c.id }); onNavigate("bilangin"); }}>Finish the count</button>
           : waiting > 1 ? <button type="button" className="btn btn-success btn-lg" onClick={onNext}>Next paper ({waiting - 1} waiting)</button>
             : <button type="button" className="btn btn-success btn-lg" onClick={onBack}>Done</button>}
         <button type="button" className="btn btn-outline-dark btn-lg" onClick={() => { setDone(null); void load(); }}>See this paper</button>
@@ -190,7 +190,7 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
 
   // ───────── the work ─────────
   const amount = isAmount(kind), selling = isSale(kind);
-  const heads = headNeeds(kind, form, { owner: setup.owner }), lineNeeds = linesNeed(kind, form, prog);
+  const heads = headNeeds(kind, form, { owner: setup.owner }), lineNeeds = linesNeed(kind, form, prog, setup.customers);
   const steps: { id: Step; label: string }[] = [{ id: "what", label: "What it is" }, ...(amount ? [] : [{ id: "lines" as const, label: "Check" }]), { id: "sign", label: needsSignature(kind) ? "Sign" : "Save" }];
   const nowAt = steps.findIndex((s) => s.id === step);
   const readOnly = !!holder;
@@ -199,7 +199,7 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
   const toLine = (v: LineView | undefined) => {
     if (!v) return;
     setFocusAt(v.at);
-    requestAnimationFrame(() => { const el = document.getElementById(`line-${v.at}`); el?.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); el?.querySelector<HTMLElement>("input,select,button")?.focus({ preventScroll: true }); });
+    requestAnimationFrame(() => { const el = document.getElementById(`line-${v.at}`); el?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); el?.querySelector<HTMLElement>("input,select,button")?.focus({ preventScroll: true }); });
   };
   const next = () => {
     setTried(true);
@@ -243,7 +243,7 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
   const addLine = (sale = 0) => {
     const n = form.lines.length;
     change({ lines: [...form.lines, newLine(kind, sale)], ...(selling && !form.sales.length ? { sales: [{ n: 0, written: "", customerId: null, newName: "", method: "cash", reference: "", skip: false }] } : {}) });
-    setTimeout(() => document.getElementById(`line-${n}`)?.scrollIntoView({ block: "center" }), 60);
+    setTimeout(() => document.getElementById(`line-${n}`)?.scrollIntoView({ block: "start" }), 60);
   };
   const newSale = (line: number) => {
     const n = Math.max(-1, ...form.sales.map((s) => s.n)) + 1;
@@ -256,15 +256,17 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
     <LineCard key={v.at} view={v} kind={kind as PaperKind} setup={setup} form={form} practice={detail.practice} strip={v.line ? strips[v.line.i] ?? null : null} looking={!!v.line && looking.includes(v.line.i)}
       focused={focusAt === v.at} onFocus={() => setFocusAt(v.at)} onChange={(p) => changeLine(v.at, p)} onRemove={() => change({ lines: form.lines.filter((_, i) => i !== v.at) })} onNewSale={() => newSale(v.at)} />
   );
-  const needList = step === "what" ? heads : step === "lines" ? [...(prog.open ? [prog.open === 1 ? "1 line still needs you." : `${prog.open} lines still need you.`] : []), ...lineNeeds] : [];
-  const stock = prog.views.filter((v) => v.state === "done" && (v.kept.got ?? 0) > 0);
+  const needList = step === "what" ? heads : step === "lines" && !prog.open ? lineNeeds : [];
+  const stock = prog.views.filter((v) => v.state === "done" && (kind === "COUNT" || (v.kept.got ?? 0) > 0)) // a count of 0 is a count;
 
   return (
     <div ref={top} className="pp-work">
-      <button type="button" className="btn btn-link px-0" onClick={onBack}><i className="bi bi-chevron-left me-1" aria-hidden="true"></i>Papers</button>
-      <ol className="close-steps" aria-label="Steps">
-        {steps.map((s, i) => <li key={s.id} className={i < nowAt ? "done" : ""} aria-current={i === nowAt ? "step" : undefined}><span className="n" aria-hidden="true">{i < nowAt ? <i className="bi bi-check-lg"></i> : i + 1}</span>{s.label}</li>)}
-      </ol>
+      <div className="pp-head">
+        <button type="button" className="btn btn-link px-0" onClick={onBack}><i className="bi bi-chevron-left me-1" aria-hidden="true"></i>Papers</button>
+        <ol className="close-steps" aria-label="Steps">
+          {steps.map((s, i) => <li key={s.id} className={i < nowAt ? "done" : ""} aria-current={i === nowAt ? "step" : undefined}><span className="n" aria-hidden="true">{i < nowAt ? <i className="bi bi-check-lg"></i> : i + 1}</span>{s.label}</li>)}
+        </ol>
+      </div>
       {holder && <div className="pp-say is-info" role="status"><i className="bi bi-person-fill" aria-hidden="true"></i><div><strong>{holder} is checking this paper.</strong><div>You can look. It opens for you when they are done.</div></div></div>}
       {status === "SAVING" && <div className="pp-say is-ask" role="status"><i className="bi bi-exclamation-triangle-fill" aria-hidden="true"></i><div><strong>The last save was cut off.</strong><div>Tap Save again. What is already saved is not saved twice.</div></div></div>}
       {detail.docs.length > 0 && <div className="pp-say is-info"><i className="bi bi-info-circle-fill" aria-hidden="true"></i><div>Already saved from this paper: {detail.docs.map((d) => d.no).join(", ")}.</div></div>}
@@ -301,9 +303,9 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
             <>
               <h2 className="h4 mb-2">{kind === "COUNT" ? "Save the count" : "Sign and save"}</h2>
               <div className="pp-recap">
-                <strong>{detail.kindLabel}, {detail.locationName}</strong>
+                <strong>{kind === "MOVE" ? `From ${detail.locationName} to ${setup.stores.find((s) => s.id === form.toLocationId)?.name ?? "another store"}` : `${detail.kindLabel}, ${detail.locationName}`}</strong>
                 {amount ? <p className="pp-recap-amt">{peso(form.amountMinor ?? 0)}{form.supplierName || form.customerName ? `, ${form.supplierName || form.customerName}` : ""}</p>
-                  : selling ? <ul>{form.sales.filter((s) => !s.skip && stock.some((v) => v.kept.sale === s.n)).map((s) => <li key={s.n}><span>{setup.customers.find((c) => c.id === s.customerId)?.name ?? (s.newName || s.written || "Walk-in")}</span><b>{peso(saleTotal(form, s.n))}</b></li>)}</ul>
+                  : selling ? <ul>{form.sales.filter((s) => !s.skip && stock.some((v) => v.kept.sale === s.n)).map((s) => <li key={s.n}><span>{setup.customers.find((c) => c.id === s.customerId)?.name ?? (s.newName || s.written || "Walk-in")}{s.method ? `, ${PAY_WORD[s.method]}` : ""}</span><b>{peso(saleTotal(form, s.n))}</b></li>)}</ul>
                     : <ul>{stock.map((v) => <li key={v.at}><span>{setup.products.find((p) => p.id === v.kept.productId)?.name ?? "Rice"}{kind === "RESACK" ? (v.kept.side === "in" ? " (went in)" : " (came out)") : ""}</span><b>{(v.kept.got ?? 0).toLocaleString("en-PH")}{loose(v.kept.productId ?? "") ? " kg" : ""}{v.kept.got !== v.kept.paper ? <small> (paper {v.kept.paper})</small> : null}</b></li>)}</ul>}
                 {kind === "DELIVERY" && <p className="mb-0">{form.purchaseOrderId ? "The stock goes up, and what you owe follows the supplier order." : form.makeOrder ? "The stock goes up, and a supplier order is made, so what you owe is recorded." : "The stock goes up. What you owe stays the same."}</p>}
                 {kind === "COUNT" && <p className="mb-0">The numbers go to the Count screen. You finish the count there, and only then does the stock change.</p>}
