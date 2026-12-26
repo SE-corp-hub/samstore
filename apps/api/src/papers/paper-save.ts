@@ -31,7 +31,7 @@ import { formFrom, type PaperForm, type PaperSaleForm } from "./paper-form.js";
 import { AMOUNT_KINDS, isOwnerLogin, isOwnerOrManager, isPaperKind, KIND_LABEL, kindRefusal, photoMode, type PaperKind } from "./paper-kinds.js";
 import { bare, type PaperProduct } from "./paper-names.js";
 import {
-  conflict, forbidden, heldBy, invalid, missing, namesOf, paperFor, paperProducts, trustForm, UNDO_KINDS, walkInsCovered, WORKING_MS, type DocRef, type PaperAsk, type PaperResult,
+  conflict, forbidden, heldRefusal, invalid, missing, paperFor, paperProducts, trustForm, UNDO_KINDS, walkInsCovered, WORKING_MS, type DocRef, type KeptReading, type PaperAsk, type PaperResult,
 } from "./paper.service.js";
 
 const credit = new CreditService(), benta = new BentaService(), counts = new CountService(), flow = new TransferFlowService(), resacks = new ResackService(), orders = new PurchaseOrderService();
@@ -39,7 +39,7 @@ const utang = new UtangService(), expenses = new ExpensesService(), pos = new Po
 
 /** Something to look at before saving. The person says "Save anyway" (the code comes back in `accept`) or goes back. */
 export interface PaperWarning {
-  code: "DATE" | "SAME_NO" | "SAME_LINES" | "RECENT" | "COUNTED" | "BELOW_COST" | "WALKINS" | "SAME_SALE" | "SAME_AMOUNT";
+  code: "DATE" | "DIRECTION" | "SAME_NO" | "SAME_LINES" | "SAME_PAPER" | "RECENT" | "COUNTED" | "BELOW_COST" | "WALKINS" | "SAME_SALE" | "SAME_AMOUNT";
   text: string;
   doc?: DocRef;
 }
@@ -125,6 +125,7 @@ function needs(w: Pick<Work, "kind" | "form" | "actor" | "at" | "signatures">, l
   if (AMOUNT_KINDS.includes(kind) && !form.amountMinor) out.push("Type the amount on the paper.");
   if (kind === "SUPPLIER_PAYMENT" && !form.supplierId) out.push("Choose the supplier you paid.");
   if (kind === "EXPENSE" && !form.category) out.push("Choose what it was for.");
+  if (kind === "EXPENSE" && !form.cash) out.push("Was it paid from the drawer? Choose Yes or No."); // no answer is not a No: the drawer would be short
   if (kind === "CREDIT_PAYMENT") {
     if (!form.customerId) out.push("Choose the customer who paid.");
     if (form.method !== "cash" && form.method !== "gcash") out.push("Cash or GCash?");
@@ -135,6 +136,22 @@ function needs(w: Pick<Work, "kind" | "form" | "actor" | "at" | "signatures">, l
 }
 
 // ───────────────────────── was it already entered? ─────────────────────────
+
+/** What a paper says, to find the same one photographed twice. */
+const saysOf = (kind: string, f: PaperForm): string => ((AMOUNT_KINDS as readonly string[]).includes(kind) ? [f.amountMinor, f.supplierId ?? f.customerId ?? f.category].join(":")
+  : f.lines.filter((l) => !l.skip && l.productId && l.got !== null).map((l) => [l.productId, l.got, l.side].join(":")).sort().join("|"));
+
+/** Another photo of a paper that is already saved: the same kind, store and day, with the same rice and numbers. */
+async function samePaper(w: Work, recent: Date): Promise<PaperWarning | null> {
+  const says = saysOf(w.kind, w.form);
+  if (!says) return null;
+  const saved = await prisma.paperScan.findMany({
+    where: { storeId: w.storeId, locationId: w.paper.locationId, kind: w.kind, status: "SAVED", undoneAt: null, id: { not: w.paper.id }, savedAt: { gte: new Date(Date.now() - 31 * 86_400_000) } },
+    orderBy: { savedAt: "desc" }, take: 200, select: { documentNo: true, documentType: true, documentId: true, savedAt: true, paperNo: true, paperDate: true, kept: true },
+  });
+  const hit = saved.find((p) => (w.form.date && p.paperDate ? p.paperDate === w.form.date : p.savedAt! >= recent) && !(w.form.paperNo && p.paperNo && p.paperNo !== w.form.paperNo) && saysOf(w.kind, formFrom(p.kept)) === says);
+  return hit ? { code: "SAME_PAPER", text: `This looks like a paper that was already saved on ${dayOf(hit.savedAt!)} (${hit.documentNo}), with the same ${AMOUNT_KINDS.includes(w.kind) ? "amount" : "rice and numbers"}. Is this another one?`, ...(hit.documentId ? { doc: { n: 1, type: hit.documentType!, id: hit.documentId, no: hit.documentNo ?? "" } } : {}) } : null;
+}
 
 const inRef = (d: { id: string; docNumber: string }): DocRef => ({ n: 1, type: "STOCK_IN", id: d.id, no: d.docNumber });
 
@@ -181,8 +198,19 @@ async function warningsFor(w: Work): Promise<PaperWarning[]> {
     if (later) out.push({ code: "COUNTED", text: `${nameOf(later.productId)} was counted again after this sheet (${later.count.docNumber}). Is this sheet still the right one?`, doc: { n: 1, type: "COUNT", id: later.count.id, no: later.count.docNumber } });
   }
   if (kind === "MOVE") {
+    const read = paper.read as unknown as KeptReading | null, a = read?.first.answer;
+    if (a && read.stores[a.to_store] === paper.locationId) out.push({ code: "DIRECTION", text: "The paper says this rice came to this store. Saving it here takes the rice out of this store. Is that right?" });
     const moved = await prisma.stockTransfer.findFirst({ where: { storeId, kind: "RESTOCK", status: "COMPLETED", fromWarehouseId: paper.locationId, toWarehouseId: form.toLocationId ?? "", createdAt: { gte: recent }, AND: [{ OR: [{ reason: null }, { NOT: { reason: { contains: mine } } }] }, { OR: rice.map((r) => ({ productId: r.productId, quantity: r.got })) }] }, orderBy: { createdAt: "desc" }, select: { id: true, docNumber: true, productId: true, quantity: true, createdAt: true } });
     if (moved) out.push({ code: "RECENT", text: `${moved.quantity} ${nameOf(moved.productId)} was already sent there on ${dayOf(moved.createdAt)} (${moved.docNumber}). Is this another one?`, doc: { n: 1, type: "TRANSFER", id: moved.id, no: moved.docNumber ?? "" } });
+  }
+  if (kind === "RESACK") {
+    const went = perRice(w.lines.filter((l) => l.side === "in")).map((l) => ({ inputProductId: l.productId, inputQty: stockQty(products.get(l.productId)!, l.got) }));
+    const job = await prisma.resackJob.findFirst({ where: { storeId, locationId: paper.locationId, status: { not: "CANCELLED" }, startedAt: { gte: recent }, OR: went }, orderBy: { startedAt: "desc" }, select: { id: true, docNumber: true, inputProductId: true, startedAt: true } });
+    if (job) out.push({ code: "RECENT", text: `The same number of ${nameOf(job.inputProductId)} was already resacked on ${dayOf(job.startedAt)} (${job.docNumber}). Is this another one?`, doc: { n: 1, type: "RESACK", id: job.id, no: job.docNumber } });
+  }
+  if (kind === "ORDER" && form.customerId) {
+    const had = await prisma.order.findFirst({ where: { storeId, source: "PRE_ORDER", storeCustomerId: form.customerId, status: { not: "CANCELLED" }, createdAt: { gte: recent }, items: { some: { OR: rice.map((r) => ({ productId: r.productId, quantity: r.got })) } } }, orderBy: { createdAt: "desc" }, select: { id: true, orderNumber: true, createdAt: true } });
+    if (had) out.push({ code: "RECENT", text: `This customer already has a pre-order with the same rice from ${dayOf(had.createdAt)} (${had.orderNumber}). Is this another one?`, doc: { n: 1, type: "PRE_ORDER", id: had.id, no: had.orderNumber } });
   }
   if (kind === "DAMAGE") {
     const wo = await prisma.stockWriteOff.findFirst({ where: { storeId, locationId: paper.locationId, createdAt: { gte: recent }, AND: [{ OR: [{ note: null }, { NOT: { note: { contains: mine } } }] }, { OR: rice.map((r) => ({ productId: r.productId, quantity: stockQty(products.get(r.productId)!, r.got) })) }] }, select: { id: true, docNumber: true, productId: true, createdAt: true } });
@@ -206,6 +234,11 @@ async function warningsFor(w: Work): Promise<PaperWarning[]> {
         : await prisma.creditEntry.findFirst({ where: { storeId, storeCustomerId: form.customerId ?? "", type: "payment", amountMinor: -amountMinor, createdAt: { gte: recent } }, select: { id: true, createdAt: true } });
     if (hit) out.push({ code: "SAME_AMOUNT", text: `${peso(amountMinor)} was already recorded for this on ${dayOf(hit.createdAt)}. Is this another one?` });
   }
+  // The same paper photographed again later, when nothing above saw it. A sales slip has its own number, which is never saved twice.
+  if (kind !== "SLIP" && !out.some((x) => x.code === "RECENT" || x.code.startsWith("SAME_"))) {
+    const twin = await samePaper(w, recent);
+    if (twin) out.push(twin);
+  }
   return out;
 }
 
@@ -214,8 +247,12 @@ async function warningsFor(w: Work): Promise<PaperWarning[]> {
 type Step = { n: number; run: () => Promise<PaperResult<Omit<DocRef, "n">>> };
 const say = (r: { ok: false; error: { type: string } & Partial<{ message: string; errors: string[] }> }) => r.error.message ?? r.error.errors?.[0] ?? "It could not be saved.";
 const as = <T>(r: { ok: true; value: T } | { ok: false; error: import("@sam-store/contracts").ApiError }, ref: (v: T) => Omit<DocRef, "n">): PaperResult<Omit<DocRef, "n">> => (r.ok ? { ok: true, value: ref(r.value) } : r);
-const noteOf = (w: Work, n: number) => `${w.form.note ? `${w.form.note} ` : ""}From paper${w.form.paperNo ? ` ${w.form.paperNo}` : ""} (${paperRef(w.paper.id)}-${n})`.slice(0, 200);
 const tag = (w: Work, n: number) => `(${paperRef(w.paper.id)}-${n})`;
+/** The person's note, then the paper's number, its day when that is not today, and the mark. Only the person's words are ever cut: a second try finds its record by the mark. */
+const noteOf = (w: Work, n: number) => {
+  const { note, paperNo, date } = w.form, end = `From paper${paperNo ? ` ${paperNo}` : ""}${date && date !== manilaDate(new Date()) ? `, ${day(date)}` : ""} ${tag(w, n)}`;
+  return `${note.slice(0, 199 - end.length)} ${end}`.trim();
+};
 
 function deliverySteps(w: Work): Step[] {
   const { storeId, actor, form, paper, products } = w;
@@ -370,6 +407,8 @@ function amountSteps(w: Work): Step[] {
     if (kind === "EXPENSE") {
       const had = w.retry ? await prisma.expense.findFirst({ where: { storeId, note: here }, select: { id: true, locationId: true } }) : null;
       const today = !form.date || form.date === manilaDate(new Date());
+      // A closed day was counted without this expense, so its drawer never changes afterwards.
+      if (!had && !today && form.cash === "drawer" && (await dayIsClosed(storeId, paper.locationId, form.date))) return conflict(`${day(form.date)} is already closed at this store, so its drawer stays as it was counted. Go back and choose No for the drawer. The expense is still recorded on that day.`);
       return as(had ? { ok: true as const, value: had } : await expenses.create(storeId, actor, {
         category: form.category, amountMinor: form.amountMinor ?? 0, note, locationId: paper.locationId, paidFromDrawer: form.cash === "drawer", ...(today ? {} : { spentAt: w.at.toISOString() }),
       }), (v) => ({ type: "EXPENSE", id: v.id, no: `Expense ${peso(form.amountMinor ?? 0)}` }));
@@ -493,8 +532,8 @@ async function prepare(storeId: string, actor: Actor, id: string, input: unknown
   if (no) return forbidden(no);
   if (p.status === "KEPT_ONLY" || p.status === "CANCELLED") return conflict("This paper is no longer waiting.");
   if (p.status === "READING") return conflict("The app is still reading this paper.");
-  const holder = heldBy(p, actor.userId);
-  if (holder) return conflict(`${(await namesOf([holder])).get(holder) ?? "Someone"} is checking this paper.`);
+  const held = await heldRefusal(p, actor);
+  if (held) return held;
   const place = await prisma.warehouse.findFirst({ where: { id: p.locationId, storeId, isActive: true }, select: { photoPaper: true } });
   if (!place) return invalid("This store is closed.");
   const practice = photoMode(place.photoPaper) === "practice";
@@ -524,10 +563,12 @@ async function claim(id: string, form: PaperForm, now = new Date()): Promise<boo
   return c.count === 1;
 }
 
-export async function savePaper(storeId: string, actor: Actor, id: string, input: { form?: unknown; signatures?: SignatureInput[]; accept?: unknown }): Promise<PaperResult<SaveAnswer>> {
+export async function savePaper(storeId: string, actor: Actor, id: string, input: { form?: unknown; signatures?: SignatureInput[]; accept?: unknown; /** What the person said the paper is, and its store. */ kind?: unknown; locationId?: unknown }): Promise<PaperResult<SaveAnswer>> {
   const now = await paperFor(storeId, actor, id);
   if (!now.ok) return now;
   if (now.value.status === "SAVED") return { ok: true, value: answerOf(now.value) }; // tapped twice, or the first answer was lost
+  // Changed on another tablet meanwhile: what is saved is only ever what this person said "Yes" to.
+  if ((input.kind !== undefined && input.kind !== now.value.kind) || (input.locationId !== undefined && input.locationId !== now.value.locationId)) return conflict("What this paper is, or its store, was changed on another tablet. Go back to Papers and open it again.");
   const ready = await prepare(storeId, actor, id, input.form, input.signatures ?? []);
   if (!ready.ok) return ready;
   const { work: w, settled, practice } = ready.value;

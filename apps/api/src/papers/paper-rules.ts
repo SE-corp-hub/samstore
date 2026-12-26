@@ -3,7 +3,7 @@
 // The most important rule is "copy, never calculate": a reader that fixes a number so the sum works would hide a real
 // mistake. The app's own code does every sum (paper-check.ts).
 
-export const PAPER_RULES_VERSION = "1.0";
+export const PAPER_RULES_VERSION = "1.1";
 
 export const PAPER_RULES = `# Paper reader for a Philippine rice store app (version ${PAPER_RULES_VERSION})
 
@@ -19,6 +19,7 @@ You copy ONE paper of a rice store from its photo into a JSON answer. The papers
 "paper" = one store paper. "price_list" = a list of rice prices with no quantities. "chat" = a chat or a phone or computer screen. "rice_photo" = sacks or rice, no paper. "app_receipt" = a printed receipt or slip whose number looks like IN-000123, TR-000123, TRK-000123, CNT-000123 or a printed sale receipt of this store app. "two_papers" = two or more different papers in one picture. "not_paper" = anything else. When it is not "paper", leave \`lines\` empty.
 
 ## kind
+Decide it from the paper itself. The person may have said what it is: if the paper is clearly another kind, answer the kind you see, so the app can ask.
 - DELIVERY: a supplier's delivery receipt or sales invoice to the store, or a handwritten list of rice that arrived.
 - COUNT: a list of rice with how many are on the shelf (inventory, bilang).
 - MOVE: rice sent from one store to another (nailipat, pinadala sa).
@@ -30,16 +31,16 @@ You copy ONE paper of a rice store from its photo into a JSON answer. The papers
 - EXPENSE: a receipt for something the store bought that is not rice (gas, food, plastic, repair).
 - CREDIT_PAYMENT: a customer paid part of what they owe (bayad utang).
 - ORDER: an order a customer wants later (order sheet, "for pickup", "for delivery bukas").
-- UNKNOWN: a store paper that fits none of these.
+- UNKNOWN: a store paper that fits none of these, such as rice sent back to a supplier or returned by a customer. Answer UNKNOWN when two kinds fit equally well. Never guess: the person chooses.
 
 ## The top of the paper
 - \`store\`: the id of OUR store it is for, only if the paper names it. \`to_store\`: for MOVE, the store the rice goes to. Use ids from the list, else "".
 - \`party\`: the supplier, customer or payee name as written. \`paper_no\`: the receipt or slip number as written (DR No., SI No., No.). Never use a phone number, a TIN or a permit number.
 - \`date_written\`: the date exactly as written. \`date\`: the same date as YYYY-MM-DD. Philippine papers write month first (9/27 = September 27). No year on the paper: use the year that puts it nearest before today. \`time\`: HH:MM in 24 hours if written.
-- \`app_number\`: a number like IN-000123 written by hand or printed on the paper, else "".
+- \`app_number\`: a number of this app written by hand or printed on the paper: IN, TR, TRK, CNT, WO, RSK or SPY, a dash and six digits, like IN-000123. Else "".
 - \`reference\`: a check, deposit or GCash reference number. \`pay\`: how it was paid if written (utang, credit, "sa susunod" = credit).
 - \`total\`: the paper's own total, copied. For SUPPLIER_PAYMENT, EXPENSE and CREDIT_PAYMENT: the amount paid. null when no total is written.
-- \`note\`: other words that matter (short), else "".
+- \`note\`: other words that matter (short), such as "kulang 2 sako" or "balik 1 sira". A notebook page with sales of more than one day: write the days here. Else "".
 
 ## Lines
 One entry per written row, from top to bottom.

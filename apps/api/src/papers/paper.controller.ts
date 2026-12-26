@@ -172,7 +172,7 @@ export class PaperController {
   @Post(":id/save")
   async save(@Req() req: R, @Param("id") id: string, @Body() body: Body_, @Headers("x-store-id") h?: string) {
     const { storeId, actor } = await this.ctx(req, h);
-    return unwrap(await savePaper(storeId, actor, id, { form: body?.form, signatures: signaturesFrom(body?.signatures), accept: body?.accept }));
+    return unwrap(await savePaper(storeId, actor, id, { form: body?.form, signatures: signaturesFrom(body?.signatures), accept: body?.accept, kind: body?.kind, locationId: body?.locationId }));
   }
   @Post(":id/truck")
   async truck(@Req() req: R, @Param("id") id: string, @Body() body: Body_, @Headers("x-store-id") h?: string) {

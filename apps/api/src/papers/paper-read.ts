@@ -142,7 +142,7 @@ const pages = (n: number) => (n === 1 ? "One picture." : `${n} pictures, the pag
 export const readWhole = (r: ClaudeReader, list: PaperList, images: Buffer[], about: { today: string; store: string; kind: string | null }, env?: NodeJS.ProcessEnv): Promise<Read<PaperAnswer>> =>
   askClaude(r, {
     system: [PAPER_RULES, `## Our list\n${JSON.stringify(list)}`],
-    words: `${pages(images.length)} Today is ${about.today}. The photo was taken at ${about.store}.${about.kind ? ` The person says it is: ${about.kind}.` : ""} Copy the paper.`,
+    words: `${pages(images.length)} Today is ${about.today}. The photo was taken at ${about.store}.${about.kind ? ` The person says it is: ${about.kind}. Look for yourself.` : ""} Copy the paper.`,
     images, schema: PAPER_SCHEMA, from: paperAnswerFrom, env,
   });
 

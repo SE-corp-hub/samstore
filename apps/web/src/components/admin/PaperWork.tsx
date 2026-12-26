@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { askConfirm } from "../../lib/ask";
 import { cachedGet } from "../../lib/offlineCache";
 import {
-  DOC_TAB, GOT_WORD, dayWords, dotted, hasNoNumber, headNeeds, isAmount, isSale, linesNeed, needsSignature, newLine, NoAnswer, paperCall, PAY_WORD, PaperError, progressOf, saleTotal, totalWords, wordsOf,
+  DOC_TAB, GOT_WORD, dayWords, dotted, hasNoNumber, headNeeds, isAmount, isSale, KIND_ICON, linesNeed, needsSignature, newLine, NoAnswer, paperCall, PAY_WORD, PaperError, progressOf, saleTotal, saveDoes, totalNote, totalWords, wordsOf,
   type KeptLine, type LineView, type PaperDetail, type PaperForm, type PaperKind, type PaperSetup, type PaperWarning, type SaleForm, type SaveAnswer,
 } from "../../lib/paper";
 import { cutRow, openPage } from "../../lib/paper-image";
@@ -22,6 +22,7 @@ import SignaturePad from "./SignaturePad";
 
 interface Props { id: string; setup: PaperSetup; /** The day printed on our own sheet, when the photo had its code. */ sheetDate: string | null; waiting: number; onBack: () => void; onNext: () => void; onNavigate: (tab: string) => void }
 type Step = "what" | "lines" | "sign";
+const walkIn: SaleForm = { n: 0, written: "", customerId: null, newName: "", method: "cash", reference: "", skip: false };
 
 export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack, onNext, onNavigate }: Props) {
   const [detail, setDetail] = useState<PaperDetail | null>(null);
@@ -46,12 +47,13 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
   const [failed, setFailed] = useState<string | null>(null);
 
   const touched = useRef(false), formNow = useRef<PaperForm | null>(null), live = useRef(true), mine = useRef(false), saved = useRef(false);
-  const top = useRef<HTMLDivElement>(null);
+  const top = useRef<HTMLDivElement>(null), sharp = useRef<{ id: string; pages: Map<number, string> }>({ id: "", pages: new Map() });
   formNow.current = form;
 
   const take = useCallback((d: PaperDetail) => {
     setDetail(d); setHolder(d.checkingBy);
-    const f = d.form;
+    // Lines typed by hand as another kind of paper: a sales paper needs a sale to hold them.
+    const f = isSale(d.kind) && d.form.lines.length && !d.form.sales.length ? { ...d.form, sales: [walkIn] } : d.form;
     // Our own sheet has its day printed in the code, so nobody types it.
     setForm(sheetDate && !f.date ? { ...f, date: sheetDate } : f);
   }, [sheetDate]);
@@ -70,7 +72,7 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
     void load().then((d) => {
       if (!d || !live.current) return;
       if (d.status === "WAITING" || d.status === "READING") void hold();
-      setStep(d.kind !== "UNKNOWN" && !headNeeds(d.kind, sheetDate && !d.form.date ? { ...d.form, date: sheetDate } : d.form, { owner: first.owner }).length && (d.check?.lines.length ?? 0) > 0 && d.kind !== "DELIVERY" ? "lines" : "what");
+      setStep("what"); // always first: the person says the app has the right kind of paper and the right store
     });
     const beat = setInterval(() => { if (!saved.current) void hold(); }, 60_000);
     return () => {
@@ -109,17 +111,21 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
     if (!pageList) { setPhotosOpen(false); return; }
     let on = true;
     const pages = pageList.split(",").map(Number);
-    setPhotos(pages.map(() => null)); setPhotosOpen(true);
+    // Another kind or store cuts its own rows again, from the sharp photos that are already here.
+    if (sharp.current.id !== id) sharp.current = { id, pages: new Map() };
+    const have = sharp.current.pages;
+    setPhotos(pages.map((p) => have.get(p) ?? null)); setPhotosOpen(true);
     const get = (p: number, big: boolean) => paperCall<{ dataUrl: string }>(`/${id}/photo/${p}${big ? "?big=1" : ""}`, { waitMs: 60_000 }).then((r) => { if (on) setPhotos((x) => x.map((v, i) => (pages[i] === p ? r.dataUrl : v))); return r.dataUrl; }).catch(() => null);
     void (async () => {
-      await Promise.all(pages.map((p) => get(p, false)));
+      await Promise.all(pages.filter((p) => !have.has(p)).map((p) => get(p, false)));
       if (on) setPhotosOpen(false);
       if (!working || !on) return;
       const asks = (detail.check?.lines ?? []).filter((l) => l.state === "yellow");
       const want = new Set(detail.zoom), cut: { i: number; image: string }[] = [];
       for (const [n, p] of pages.entries()) {
         if (!on) return;
-        const big = await get(p, true);
+        const big = have.get(p) ?? await get(p, true);
+        if (big) have.set(p, big);
         const rows = asks.filter((l) => l.page === n + 1 && l.bottom > l.top);
         if (!big || !rows.length || !on) continue;
         const img = await openPage(big).catch(() => null);
@@ -141,7 +147,7 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
       if (on) setLooking([]);
     })();
     return () => { on = false; };
-  }, [id, pageList, working]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, pageList, working, detail?.kind, at]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Kept on the server a moment after the last change.
   useEffect(() => {
@@ -206,6 +212,9 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
   // The wrong store would put the rice in the wrong place, so this stays in sight on every step.
   const otherStore = detail.written?.store && detail.written.store !== detail.locationName ? detail.written.store : null;
   const otherId = otherStore && !detail.docs.length ? setup.stores.find((s) => s.name === otherStore && s.mine && s.mode !== "off")?.id ?? null : null;
+  const toHere = kind === "MOVE" && !!detail.written?.toHere;
+  const noted = detail.written?.note && !["DAMAGE", "SUPPLIER_PAYMENT", "EXPENSE"].includes(kind) ? detail.written.note : null; // those have a box for it
+  const sums = totalNote(kind, detail.check, form, setup.products);
   const cost = detail.check?.lines.some((l) => typeof l.amountMinor === "number") ?? false;
 
   // The two totals turn most lines green at once, so they are asked before any line.
@@ -236,8 +245,10 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
     if (!lineNeeds.length) go("sign");
   };
   const reKind = async (body: { kind?: PaperKind; locationId?: string }) => {
+    if (form.lines.some((l) => l.ok || l.skip) && !(await askConfirm("Change it? The app checks the lines again, and what you checked on them starts over.", { ok: "Yes, change it", cancel: "No, go back" }))) return;
     setBusy(true); setErrors([]);
     try {
+      if (touched.current) await paperCall(`/${id}/draft`, { method: "PUT", body: { form, leave: false } }); // what was typed by hand goes along
       await paperCall(`/${id}/kind`, { method: "POST", body: { kind: body.kind ?? (kind === "UNKNOWN" ? undefined : kind), locationId: body.locationId ?? detail.locationId } });
       touched.current = false; setStrips({}); await load();
     } catch (e) { setErrors([wordsOf(e)]); } finally { setBusy(false); }
@@ -246,7 +257,7 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
     const yes = [...accept, ...also];
     setBusy(true); setErrors([]);
     try {
-      const r = await paperCall<SaveAnswer>(`/${id}/save`, { method: "POST", waitMs: 100_000, body: { form, accept: yes, signatures: signature ? [{ signerKind: "STAFF", imagePng: signature }] : [] } });
+      const r = await paperCall<SaveAnswer>(`/${id}/save`, { method: "POST", waitMs: 100_000, body: { form, kind, locationId: detail.locationId, accept: yes, signatures: signature ? [{ signerKind: "STAFF", imagePng: signature }] : [] } });
       if (r.saved) { saved.current = true; setDone(r); setWarnings(null); top.current?.scrollIntoView({ block: "start" }); } else { setAccept(yes); setWarnings(r.warnings); }
     } catch (e) {
       setWarnings(null);
@@ -270,7 +281,7 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
   };
   const addLine = (sale = 0) => {
     const n = form.lines.length;
-    change({ lines: [...form.lines, newLine(kind, sale)], ...(selling && !form.sales.length ? { sales: [{ n: 0, written: "", customerId: null, newName: "", method: "cash", reference: "", skip: false }] } : {}) });
+    change({ lines: [...form.lines, newLine(kind, sale)], ...(selling && !form.sales.length ? { sales: [walkIn] } : {}) });
     setFocusAt(n); setOpenAt(n);
     setTimeout(() => document.getElementById(`line-${n}`)?.scrollIntoView({ block: "start" }), 60);
   };
@@ -300,16 +311,19 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
       {holder && <div className="pp-say is-info" role="status"><i className="bi bi-person-fill" aria-hidden="true"></i><div><strong>{holder} is checking this paper.</strong><div>You can look. It opens for you when they are done.</div></div></div>}
       {status === "SAVING" && <div className="pp-say is-ask" role="status"><i className="bi bi-exclamation-triangle-fill" aria-hidden="true"></i><div><strong>The last save was cut off.</strong><div>Tap Save again. What is already saved is not saved twice.</div></div></div>}
       {detail.docs.length > 0 && <div className="pp-say is-info"><i className="bi bi-info-circle-fill" aria-hidden="true"></i><div>Already saved from this paper: {detail.docs.map((d) => d.no).join(", ")}.</div></div>}
-      {otherStore && (
-        <div className="pp-say is-ask" role="status"><i className="bi bi-exclamation-triangle-fill" aria-hidden="true"></i><div className="flex-grow-1"><strong>The paper says {otherStore}, but this is for {detail.locationName}.</strong><div>{isAmount(kind) || isSale(kind) ? "It is saved at" : "The rice goes to"} the store chosen here.</div>
+      {(otherStore || toHere) && (
+        <div className="pp-say is-ask" role="status"><i className="bi bi-exclamation-triangle-fill" aria-hidden="true"></i><div className="flex-grow-1">{toHere
+          ? <><strong>The paper says this rice came to {detail.locationName}.</strong><div>The store that sent the rice saves this paper. The stock of both stores changes then.{otherId ? "" : " Give the paper to that store."}</div></>
+          : <><strong>The paper says {otherStore}, but this is for {detail.locationName}.</strong><div>{kind === "DELIVERY" ? "The rice goes to" : ["COUNT", "MOVE", "RESACK", "DAMAGE"].includes(kind) ? "The stock changes at" : "It is saved at"} the store chosen here.</div></>}
           {!readOnly && otherId && <button type="button" className="btn btn-outline-dark mt-2" disabled={busy} onClick={() => void reKind({ locationId: otherId })}>Change to {otherStore}</button>}</div></div>
       )}
+      {step !== "sign" && noted && <div className="pp-say is-info"><i className="bi bi-chat-left-text-fill" aria-hidden="true"></i><div>Also written on the paper: “{noted}”</div></div>}
       {step !== "sign" && detail.notes.map((n) => <div key={n} className="pp-say is-info"><i className="bi bi-info-circle-fill" aria-hidden="true"></i><div>{n}</div></div>)}
 
       <div className={`pp-side ${step === "sign" ? "is-sign" : ""}`}>
         <PaperPhoto pages={photos} focus={step === "lines" ? focus : null} loading={photosOpen} />
         <fieldset className="pp-main" disabled={readOnly || busy}>
-          {step === "what" && <PaperWhat detail={detail} setup={setup} form={form} busy={busy} onChange={change} onKind={(k) => void reKind({ kind: k })} onStore={(locationId) => void reKind({ locationId })} />}
+          {step === "what" && <PaperWhat detail={detail} setup={setup} form={form} busy={busy} onChange={change} onKind={(k) => void reKind({ kind: k })} onStore={(locationId) => void reKind({ locationId })} onKeep={() => void keepOnly()} />}
 
           {step === "lines" && (
             <>
@@ -322,13 +336,14 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
                 if (!rows.length) return null;
                 return (
                   <section key={s.n} className={`pp-sale ${s.skip ? "is-skip" : ""}`}>
-                    <SaleHead sale={s} setup={setup} kind={kind as PaperKind} totalMinor={saleTotal(form, s.n)} onChange={(p) => changeSale(s.n, p)} />
+                    <SaleHead sale={s} setup={setup} kind={kind as PaperKind} totalMinor={saleTotal(form, s.n, setup.products)} onChange={(p) => changeSale(s.n, p)} />
                     {!s.skip && <ul className="pp-lines">{rows.map(card)}</ul>}
                   </section>
                 );
               }) : <ul className="pp-lines">{prog.views.map(card)}</ul>}
               <button type="button" className="btn btn-outline-dark btn-lg w-100" onClick={() => addLine(form.sales[form.sales.length - 1]?.n ?? 0)}><i className="bi bi-plus-lg me-2" aria-hidden="true"></i>Add a line the app missed</button>
               {selling && form.sales.some((s) => !s.skip && s.method === "cash") && <CashChoice value={form.cash} onPick={(cash) => change({ cash })} />}
+              {sums && !prog.open && detail.check?.sumsMatch !== false && <div className="pp-say is-ask mt-2"><i className="bi bi-exclamation-triangle-fill" aria-hidden="true"></i><div>{sums}</div></div>}
               {kind === "DELIVERY" && setup.ownerOrManager && <button type="button" className="btn btn-outline-dark btn-lg w-100 mt-2" onClick={() => void toTruck()}><i className="bi bi-truck me-2" aria-hidden="true"></i>This delivery goes to more than one store</button>}
             </>
           )}
@@ -344,15 +359,13 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
                     <span className="pp-soft">{dotted([amount ? "" : form.supplierName || form.customerName, form.paperNo ? `No. ${form.paperNo}` : "", form.date ? dayWords(form.date) : ""])}</span></div>
                 </div>
                 {amount ? <p className="pp-recap-amt">{peso(form.amountMinor ?? 0)}{form.supplierName || form.customerName ? `, ${form.supplierName || form.customerName}` : ""}</p>
-                  : selling ? <ul>{form.sales.filter((s) => !s.skip && counted.some((v) => v.kept.sale === s.n)).map((s) => <li key={s.n}><span>{setup.customers.find((c) => c.id === s.customerId)?.name ?? (s.newName || s.written || "Walk-in")}{s.method ? `, ${PAY_WORD[s.method]}` : ""}</span><b>{peso(saleTotal(form, s.n))}</b></li>)}</ul>
+                  : selling ? <ul>{form.sales.filter((s) => !s.skip && counted.some((v) => v.kept.sale === s.n)).map((s) => <li key={s.n}><span>{setup.customers.find((c) => c.id === s.customerId)?.name ?? (s.newName || s.written || "Walk-in")}{s.method ? `, ${PAY_WORD[s.method]}` : ""}</span><b>{peso(saleTotal(form, s.n, setup.products))}</b></li>)}</ul>
                     : <ul>{counted.map((v) => <li key={v.at}><span>{setup.products.find((p) => p.id === v.kept.productId)?.name ?? "Rice"}{kind === "RESACK" ? (v.kept.side === "in" ? " (went in)" : " (came out)") : ""}</span><b>{(v.kept.got ?? 0).toLocaleString("en-PH")}{loose(v.kept.productId ?? "") ? " kg" : ""}{v.kept.got !== v.kept.paper ? <small> (paper {v.kept.paper})</small> : null}</b></li>)}</ul>}
-                {!amount && kind !== "RESACK" && <p className="pp-recap-total"><span>Total{!selling && <small>{counted.length === 1 ? "1 rice" : `${counted.length} kinds of rice`}</small>}</span><b>{selling ? peso(form.sales.filter((s) => !s.skip).reduce((t, s) => t + saleTotal(form, s.n), 0)) : packs || "0"}</b></p>}
+                {!amount && kind !== "RESACK" && <p className="pp-recap-total"><span>Total{!selling && <small>{counted.length === 1 ? "1 rice" : `${counted.length} kinds of rice`}</small>}</span><b>{selling ? peso(form.sales.filter((s) => !s.skip).reduce((t, s) => t + saleTotal(form, s.n, setup.products), 0)) : packs || "0"}</b></p>}
               </div>
               <div>
-              {(kind === "DELIVERY" || kind === "COUNT") && (
-                <div className="pp-say is-info"><i className="bi bi-info-circle-fill" aria-hidden="true"></i><div>{kind === "COUNT" ? "The numbers go to the Count screen. You finish the count there, and only then does the stock change."
-                  : form.purchaseOrderId ? "The stock goes up, and what you owe follows the supplier order." : form.makeOrder ? "The stock goes up, and a supplier order is made, so what you owe is recorded." : "The stock goes up. What you owe stays the same."}</div></div>
-              )}
+              <div className="pp-say is-info"><i className="bi bi-info-circle-fill" aria-hidden="true"></i><div>{saveDoes(kind, form, { store: detail.locationName, to: toName })}</div></div>
+              {sums && <div className="pp-say is-ask"><i className="bi bi-exclamation-triangle-fill" aria-hidden="true"></i><div>{sums}</div></div>}
               {needsSignature(kind) && (
                 <div className="pp-sign">
                   <div className="form-label"><i className="bi bi-pen me-2" aria-hidden="true"></i>{kind === "RESACK" ? `${setup.porters.find((p) => p.id === form.kargadorId)?.name ?? "The porter"} signs here` : "Sign here with your finger"}</div>
@@ -379,14 +392,14 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
         </fieldset>
       </div>
 
-      {!readOnly && !warnings && (
+      {!readOnly && !warnings && kind !== "UNKNOWN" && (
         <div className="count-bar sticky-above-bar pp-bar">
           <div className="progress-text" aria-live="polite">
-            {step === "what" ? (heads.length ? <span className="pp-left"><i className="bi bi-pencil-square me-1" aria-hidden="true"></i>{heads.length === 1 ? "1 thing to fill in" : `${heads.length} things to fill in`}</span> : <span className="pp-ok pp-wide"><i className="bi bi-check-circle-fill me-1" aria-hidden="true"></i>Nothing is missing</span>) : step === "lines" && !amount ? (
+            {step === "what" ? (heads.length ? <span className="pp-left"><i className="bi bi-pencil-square me-1" aria-hidden="true"></i>{heads.length === 1 ? "1 thing to fill in" : `${heads.length} things to fill in`}</span> : <span><i className={`bi ${KIND_ICON[kind] ?? "bi-file-text"} me-2`} aria-hidden="true"></i>{detail.kindLabel}, {detail.locationName}</span>) : step === "lines" && !amount ? (
               <>
                 {prog.open ? <span className="pp-left"><i className="bi bi-pencil-square me-1" aria-hidden="true"></i>{prog.open === 1 ? "1 line needs you" : `${prog.open} lines need you`}</span> : prog.views.length ? <span className="pp-ok"><i className="bi bi-check-circle-fill me-1" aria-hidden="true"></i>All lines checked</span> : <span>No lines yet</span>}
                 {prog.views.length > 0 && <span className="progress" role="progressbar" aria-label="Lines checked" aria-valuemin={0} aria-valuemax={prog.views.length} aria-valuenow={checked}><span className="progress-bar" style={{ width: `${(checked / prog.views.length) * 100}%` }}></span></span>}
-                <span className="pp-proven">{prog.views.length > 0 ? `${checked} of ${prog.views.length} lines` : ""}{cost && typeof prog.totalMinor === "number" ? <span className="pp-wide"> · {peso(prog.provenMinor)} of {peso(prog.totalMinor)}</span> : null}</span>
+                <span className="pp-proven">{prog.views.length > 0 ? `${checked} of ${prog.views.length} ${prog.views.length === 1 ? "line" : "lines"}` : ""}{cost && typeof prog.totalMinor === "number" ? <span className="pp-wide"> · {peso(prog.provenMinor)} of {peso(prog.totalMinor)}</span> : null}</span>
               </>
             ) : step === "sign" ? (needsSignature(kind) && !signature ? "Sign in the box, then save." : "Ready to save.") : null}
             {tried && needList.length > 0 && <ul className="pp-need" role="alert">{needList.map((n) => <li key={n}>{n}</li>)}</ul>}
@@ -394,14 +407,14 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
           {nowAt > 0 && <button type="button" className="btn btn-outline-dark btn-lg" disabled={busy} onClick={() => go(steps[nowAt - 1]!.id)}>Back</button>}
           {step === "sign"
             ? <button type="button" className="btn btn-success btn-lg" disabled={busy || (needsSignature(kind) && !signature)} onClick={() => void save()}>{busy ? "Saving…" : kind === "COUNT" ? "Save the count" : "Save"}</button>
-            : <button type="button" className={`btn btn-lg ${step === "lines" && prog.open ? "btn-outline-primary" : "btn-success"}`} disabled={busy} onClick={next}>{step === "what" && !amount ? "Next: check the lines" : step === "lines" && prog.open ? askTotals ? "Type the totals" : <>Next line<span className="pp-wide"> to check</span><i className="bi bi-arrow-down ms-2" aria-hidden="true"></i></> : needsSignature(kind) ? "Next: sign" : "Next: save"}</button>}
+            : <button type="button" className={`btn btn-lg ${step === "lines" && prog.open ? "btn-outline-primary" : "btn-success"}`} disabled={busy} onClick={next}>{step === "what" ? amount ? "Yes, next: sign" : "Yes, check the lines" : step === "lines" && prog.open ? askTotals ? "Type the totals" : <>Next line<span className="pp-wide"> to check</span><i className="bi bi-arrow-down ms-2" aria-hidden="true"></i></> : needsSignature(kind) ? "Next: sign" : "Next: save"}</button>}
         </div>
       )}
       {!readOnly && (
         <div className="pp-end">
           <button type="button" className="btn btn-outline-dark" disabled={busy} onClick={onBack}>Finish later</button>
           {step === "what" && !detail.docs.length && <button type="button" className="btn btn-outline-danger" disabled={busy} onClick={() => void throwAway()}>Throw away</button>}
-          {!detail.docs.length && kind === "DELIVERY" && step === "what" && <button type="button" className="btn btn-outline-dark" disabled={busy} onClick={() => void keepOnly()}>Keep the paper only</button>}
+          {!detail.docs.length && (kind === "DELIVERY" || toHere) && step === "what" && <button type="button" className="btn btn-outline-dark" disabled={busy} onClick={() => void keepOnly()}>Keep the paper only</button>}
           <span className="pp-soft">{detail.takenBy} took this photo. {GOT_WORD[kind as PaperKind] ? "The app keeps your work as you go." : ""}</span>
         </div>
       )}

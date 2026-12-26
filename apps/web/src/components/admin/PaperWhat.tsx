@@ -4,12 +4,12 @@
 // The app fills in what it read; the person only corrects.
 
 import { useState } from "react";
-import { AMOUNT_KINDS, DAMAGE_WORD, dayWords, isSale, KIND_ICON, PAY_WORD, todayManila, whenWords, type CashPlace, type PaperDetail, type PaperForm, type PaperKind, type PaperSetup, type SalePay } from "../../lib/paper";
+import { AMOUNT_KINDS, DAMAGE_WORD, dayWords, foundWords, isSale, kindDoes, KIND_ICON, PAY_WORD, todayManila, whenWords, type CashPlace, type PaperDetail, type PaperForm, type PaperKind, type PaperSetup, type SalePay } from "../../lib/paper";
 import { PesoBox } from "./PaperLines";
 
 export const EXPENSE_WORD: Record<string, string> = { food: "Food", supplies: "Supplies", transport: "Transport", wages: "Wages", utilities: "Electricity, water", rent: "Rent", other: "Other" };
 
-interface Props { detail: PaperDetail; setup: PaperSetup; form: PaperForm; busy: boolean; onChange: (p: Partial<PaperForm>) => void; onKind: (k: PaperKind) => void; onStore: (id: string) => void }
+interface Props { detail: PaperDetail; setup: PaperSetup; form: PaperForm; busy: boolean; onChange: (p: Partial<PaperForm>) => void; onKind: (k: PaperKind) => void; onStore: (id: string) => void; onKeep: () => void }
 
 function Choice<T extends string>({ label, value, options, onPick, id }: { label: string; value: T | null; options: { id: T; label: string; note?: string }[]; onPick: (v: T) => void; id: string }) {
   return (
@@ -22,15 +22,15 @@ function Choice<T extends string>({ label, value, options, onPick, id }: { label
   );
 }
 
-function When({ form, onChange, time, label, need }: { form: PaperForm; onChange: Props["onChange"]; time: boolean; label: string; need?: boolean }) {
+function When({ form, onChange, time, label, need, needTime }: { form: PaperForm; onChange: Props["onChange"]; time: boolean; label: string; need?: boolean; needTime?: boolean }) {
   return (
     <>
       <label className="pp-num-field">{label}
         <input type="date" className={`form-control form-control-lg ${need && !form.date ? "pp-ask" : ""}`} value={form.date} max={todayManila()} onChange={(e) => onChange({ date: e.target.value })} />
       </label>
       {time && (
-        <label className="pp-num-field">Time{need ? "" : " (if written)"}
-          <input type="time" className={`form-control form-control-lg ${need && !form.time ? "pp-ask" : ""}`} value={form.time} onChange={(e) => onChange({ time: e.target.value })} />
+        <label className="pp-num-field">Time{needTime ? "" : " (if written)"}
+          <input type="time" className={`form-control form-control-lg ${needTime && !form.time ? "pp-ask" : ""}`} value={form.time} onChange={(e) => onChange({ time: e.target.value })} />
         </label>
       )}
     </>
@@ -61,11 +61,13 @@ export function CashChoice({ value, onPick, id = "pp-cash" }: { value: CashPlace
   ]} />;
 }
 
-export default function PaperWhat({ detail, setup, form, busy, onChange, onKind, onStore }: Props) {
+export default function PaperWhat({ detail, setup, form, busy, onChange, onKind, onStore, onKeep }: Props) {
   const kind = detail.kind, known = setup.kinds.find((k) => k.id === kind);
-  const [change, setChange] = useState(!known);
+  const [change, setChange] = useState(!known), looks = detail.looksLike;
+  const [picked, setPicked] = useState(false); // the person said what it is, so the app does not ask about it again
+  const pick = (x: PaperKind) => { setPicked(true); setChange(false); onKind(x); };
   const stores = setup.stores.filter((s) => s.mine && s.mode !== "off");
-  const party = detail.written?.party ?? "";
+  const party = detail.written?.party ?? "", found = foundWords(kind, detail.check, form);
   const orders = setup.orders.filter((o) => !form.supplierId || !o.supplierId || o.supplierId === form.supplierId);
   const k = (...x: PaperKind[]) => (x as string[]).includes(kind);
   const order = (id: string | null, make: boolean) => {
@@ -75,24 +77,43 @@ export default function PaperWhat({ detail, setup, form, busy, onChange, onKind,
 
   return (
     <div className="pp-what">
-      <h2>{known && !change ? "Same as the paper?" : "What is this paper?"}</h2>
+      <div className="pp-what-head">
+      <h2>{known && !change ? "Is this right?" : "What is this paper?"}</h2>
+      {!known && looks && !looks.who && (
+        <div className="pp-say is-ask mb-0" role="status"><i className="bi bi-question-circle-fill" aria-hidden="true"></i><div><strong>It looks like: {looks.label}.</strong><div>{kindDoes(looks.kind, detail.locationName)}</div>
+          <button type="button" className="btn btn-outline-dark mt-2" disabled={busy} onClick={() => pick(looks.kind)}>Yes, it is</button></div></div>
+      )}
+      {!known && detail.written && (!looks || looks.who) && (
+        <div className="pp-say is-ask mb-0" role="status"><i className="bi bi-question-circle-fill" aria-hidden="true"></i><div>{looks ? <><strong>It looks like: {looks.label}.</strong><div>Only {looks.who} can save that. Tap Finish later, and they open it in Papers.</div></> : <><strong>The app is not sure what this paper is.</strong><div>Choose it here. Then the app checks its lines.</div></>}</div></div>
+      )}
+      {known && !change && looks && !picked && (
+        <div className="pp-say is-ask mb-0" role="status"><i className="bi bi-question-circle-fill" aria-hidden="true"></i><div><strong>The app reads another kind: {looks.label}.</strong>
+          <div>{looks.who ? `Only ${looks.who} can save that. If the app is right, tap Finish later, and they open it in Papers.` : "Look at the photo. If the app is right, change it."}</div>
+          {!looks.who && <button type="button" className="btn btn-outline-dark mt-2" disabled={busy} onClick={() => pick(looks.kind)}>Change to {looks.label}</button>}</div></div>
+      )}
       {known && !change ? (
         <div className="pp-kind-now">
           <i className={`bi ${KIND_ICON[kind] ?? "bi-file-text"}`} aria-hidden="true"></i>
-          <div><strong>{known.label}</strong><div>{detail.locationName}</div></div>
-          <button type="button" className="btn btn-outline-dark" onClick={() => setChange(true)}>Change</button>
+          <div><strong>{known.label}</strong><div>{kindDoes(known.id, detail.locationName)}</div>{found && <div className="pp-soft">On the paper: {found}</div>}</div>
+          {!detail.docs.length && detail.status === "WAITING" && <button type="button" className="btn btn-outline-dark" onClick={() => setChange(true)}>No, change it</button>}
         </div>
       ) : (
         <fieldset disabled={busy}>
           {stores.length > 1 && <Choice id="pp-store" label="Store" value={detail.locationId} options={stores.map((s) => ({ id: s.id, label: s.name }))} onPick={onStore} />}
-          <div className="pp-kinds" role="group" aria-label="Kind of paper">
-            {setup.kinds.map((x) => <button key={x.id} type="button" className={`btn btn-lg ${x.id === kind ? "btn-dark" : "btn-outline-dark"}`} aria-pressed={x.id === kind} onClick={() => { onKind(x.id); setChange(false); }}><i className={`bi ${KIND_ICON[x.id]}`} aria-hidden="true"></i>{x.label}</button>)}
+          <div className="form-label" id="pp-kinds">Kind of paper</div>
+          <div className="pp-kinds" role="group" aria-labelledby="pp-kinds">
+            {setup.kinds.map((x) => <button key={x.id} type="button" className={`btn btn-lg ${x.id === kind ? "btn-dark" : "btn-outline-dark"}`} aria-pressed={x.id === kind} onClick={() => pick(x.id)}><i className={`bi ${KIND_ICON[x.id]}`} aria-hidden="true"></i>{x.label}</button>)}
           </div>
-          {known && <button type="button" className="btn btn-outline-dark mt-2" onClick={() => setChange(false)}>Close</button>}
+          <div className="pp-kind-end">
+            {!detail.docs.length && <button type="button" className="btn btn-outline-dark" onClick={onKeep}><i className="bi bi-archive me-2" aria-hidden="true"></i>None of these, keep the paper only</button>}
+            {known && <button type="button" className="btn btn-outline-dark" onClick={() => setChange(false)}>Close</button>}
+          </div>
         </fieldset>
       )}
 
-      {known && (
+      </div>
+
+      {known && !change && (
         <div className="pp-fields">
           {k("DELIVERY") && (
             <>
@@ -116,7 +137,7 @@ export default function PaperWhat({ detail, setup, form, busy, onChange, onKind,
               )}
             </>
           )}
-          {k("COUNT") && <><div className="pp-row"><When form={form} onChange={onChange} time need label="Date of the count" /></div><p className="pp-soft mb-0">The time matters: rice sold after the count is not called missing.</p></>}
+          {k("COUNT") && <><div className="pp-row"><When form={form} onChange={onChange} time need needTime label="Date of the count" /></div><p className="pp-soft mb-0">The time matters: rice sold after the count is not called missing.</p></>}
           {k("MOVE") && <><Choice id="pp-to" label="Where did the rice go?" value={form.toLocationId} options={setup.stores.filter((s) => s.id !== detail.locationId).map((s) => ({ id: s.id, label: s.name }))} onPick={(toLocationId) => onChange({ toLocationId })} /><div className="pp-row"><When form={form} onChange={onChange} time={false} label="Date on the paper" /></div></>}
           {k("RESACK") && (setup.porters.length ? <Choice id="pp-porter" label="Which porter did the resack?" value={form.kargadorId} options={setup.porters.map((p) => ({ id: p.id, label: p.name }))} onPick={(kargadorId) => onChange({ kargadorId })} /> : <p className="mb-0">No porter is set up for this store. The owner adds one in Porters.</p>)}
           {k("DAMAGE") && (

@@ -9,6 +9,7 @@ import { clearStoreActivity } from "../admin/clear-store-activity.js";
 import { BentaService, type BentaInput } from "../selling/benta.service.js";
 import { CountService } from "../counts/count.service.js";
 import { PurchaseOrderService } from "../purchase-orders/purchase-order.service.js";
+import { ResackService } from "../resack/resack.service.js";
 import { TruckService } from "../selling/truck.service.js";
 import { TransferFlowService } from "../transfers/transfer-flow.service.js";
 import { manilaDate } from "../domain/reports.js";
@@ -73,7 +74,7 @@ function readers(s: Says) {
 }
 const L = (text: string, quantity: number | null, over: Partial<PaperLineAnswer> = {}): PaperLineAnswer => ({ page: 1, text, what: "rice", product: "", options: [], quantity, quantity_text: "", unit: "sack", size: "", price: null, amount: null, crossed: false, side: "none", customer: "", pay: "none", top: 10, bottom: 14, ...over });
 const priced = (text: string, q: number, price: number, over: Partial<PaperLineAnswer> = {}) => L(text, q, { price, amount: q * price, ...over });
-const paper = (kind: PaperKind, lines: PaperLineAnswer[], over: Partial<PaperAnswer> = {}): PaperAnswer => ({ page: "paper", kind, store: "", to_store: "", party: "", paper_no: "", date_written: "", date: today, time: "", app_number: "", reference: "", pay: "none", why: "none", note: "", total: lines.every((l) => l.amount !== null) && lines.length ? lines.reduce((s, l) => s + l.amount!, 0) : null, lines, ...over });
+const paper = (kind: PaperAnswer["kind"], lines: PaperLineAnswer[], over: Partial<PaperAnswer> = {}): PaperAnswer => ({ page: "paper", kind, store: "", to_store: "", party: "", paper_no: "", date_written: "", date: today, time: "", app_number: "", reference: "", pay: "none", why: "none", note: "", total: lines.every((l) => l.amount !== null) && lines.length ? lines.reduce((s, l) => s + l.amount!, 0) : null, lines, ...over });
 /** The second reader agrees with the first unless told otherwise. */
 const same = (a: PaperAnswer): SecondAnswer => ({ total: a.total, lines: a.lines.map((l) => ({ page: 1, text: l.text, quantity: l.quantity, quantity_text: l.quantity_text, crossed: l.crossed, is_rice: l.what === "rice" })) });
 const reads = (a: PaperAnswer, second: SecondAnswer | null = same(a)) => readers({ main: a, second });
@@ -108,7 +109,7 @@ async function fixture(mode: "off" | "practice" | "on" = "on", pair: string | nu
   return { storeId, s1, s2, mango, alsa, blue, owner, manager, staff, stock, other, mill, cust, onHand, shelf };
 }
 type Fx = Awaited<ReturnType<typeof fixture>>;
-type Detail = { check: { lines: { state: string; productId: string | null; paper: number | null; why: string[]; priceMinor?: number | null }[] } | null; form: PaperForm; status: string; kind: string; notes: string[]; zoom: number[]; asks: { id: string; state: string; text: string }[]; photo: boolean; canUndo: boolean; checkingBy: string | null; docs: { type: string; id: string; no: string }[] };
+type Detail = { check: { lines: { state: string; productId: string | null; paper: number | null; why: string[]; priceMinor?: number | null }[] } | null; form: PaperForm; status: string; kind: string; notes: string[]; zoom: number[]; asks: { id: string; state: string; text: string }[]; looksLike: { kind: string; label: string; who: string | null } | null; written: { note: string; toHere: boolean } | null; photo: boolean; canUndo: boolean; checkingBy: string | null; docs: { type: string; id: string; no: string }[] };
 const detail = async (fx: Fx, who: Actor, id: string) => ok(await paperDetail(fx.storeId, who, id)) as unknown as Detail;
 /** Take a photo, read it, and give back the paper and its form. */
 async function take(fx: Fx, who: Actor, kind?: PaperKind, at = fx.s1) {
@@ -237,6 +238,97 @@ test("refused papers: a price list, a chat, rice, our own receipt, two papers", 
     assert.ok(r.refused && r.refused.length > 20, page);
     assert.equal((await prisma.paperScan.findUniqueOrThrow({ where: { id: p.id } })).status, "CANCELLED");
   }
+});
+
+test("what the paper is: never a guess, chosen by the person, then checked without asking the readers again", async () => {
+  const fx = await fixture();
+  reads(paper("UNKNOWN", [priced("Mango 25kg", 10, 1000)], { party: "Mill", paper_no: "77" }));
+  const t = await take(fx, fx.owner);
+  assert.deepEqual([t.d.kind, t.d.check, t.d.form.lines.length, t.d.status], ["UNKNOWN", null, 0, "WAITING"], "not filled in as a delivery");
+  assert.match(msg(await save(fx, fx.owner, t.id, t.form)), /Choose what this paper is/);
+  const before = asked;
+  ok(await setKind(fx.storeId, fx.owner, t.id, { kind: "DELIVERY" }));
+  const d = await detail(fx, fx.owner, t.id);
+  assert.deepEqual([d.kind, d.check!.lines.map((l) => l.state), d.form.supplierId], ["DELIVERY", ["green"], fx.mill.id]);
+  assert.equal(asked, before, "the readers are asked once");
+  saved(await save(fx, fx.owner, t.id, settled(d.form)));
+  assert.equal(await fx.onHand(fx.mango), 10);
+  // A kind this login cannot save is not turned into a delivery either: it waits for someone who can.
+  reads(paper("SUPPLIER_PAYMENT", [], { party: "Mill", total: 5000 }));
+  const pay = await take(fx, fx.staff);
+  assert.deepEqual([pay.d.kind, pay.d.looksLike], ["UNKNOWN", { kind: "SUPPLIER_PAYMENT", label: "Payment to a supplier", who: "the owner" }]);
+  assert.match(msg(await setKind(fx.storeId, fx.owner, pay.id, { kind: "SUPPLIER_PAYMENT" })), /Ben is checking this paper/, "not changed under the one who has it open");
+  ok(await keepDraft(fx.storeId, fx.staff, pay.id, pay.form, true));
+  assert.equal((await detail(fx, fx.owner, pay.id)).looksLike!.who, null, "the owner may save it");
+  ok(await setKind(fx.storeId, fx.owner, pay.id, { kind: "SUPPLIER_PAYMENT" }));
+  assert.equal((await detail(fx, fx.owner, pay.id)).form.amountMinor, 500_000);
+});
+
+test("the wrong kind is seen: the paper looks like another one, was changed on another tablet, or is half saved", async () => {
+  const fx = await fixture();
+  await fx.shelf(fx.mango, 10); await fx.shelf(fx.alsa, 1);
+  // Opened from Stock in, but the picture is a sales slip.
+  reads(paper("SLIP", [priced("Mango 25kg", 2, 1100)], { paper_no: "9", note: "kulang 1 sako" }));
+  const t = await take(fx, fx.owner, "DELIVERY");
+  assert.deepEqual([t.d.kind, t.d.looksLike, t.d.written!.note], ["DELIVERY", { kind: "SLIP", label: "Sales slip", who: null }, "kulang 1 sako"]);
+  ok(await setKind(fx.storeId, fx.owner, t.id, { kind: "SLIP" }));
+  const d = await detail(fx, fx.owner, t.id);
+  assert.equal(d.looksLike, null);
+  const send = (kind: string, locationId: string) => savePaper(fx.storeId, fx.owner, t.id, { form: { ...d.form, cash: "drawer" }, signatures: sig, kind, locationId });
+  assert.match(msg(await send("DELIVERY", fx.s1.id)), /changed on another tablet/);
+  assert.match(msg(await send("SLIP", fx.s2.id)), /changed on another tablet/);
+  saved(await send("SLIP", fx.s1.id));
+  assert.equal(await fx.onHand(fx.mango), 8, "a sale takes rice out; as a delivery it would have added it");
+  // Half saved as damaged rice: the rest cannot become something else.
+  await prisma.stockLevel.updateMany({ where: { storeId: fx.storeId, productId: fx.alsa.id }, data: { quantityReserved: 1 } });
+  reads(paper("DAMAGE", [L("Mango 25kg", 1), L("Alsa 25kg", 1)], { why: "BASA" }));
+  const half = await take(fx, fx.owner);
+  assert.equal((await save(fx, fx.owner, half.id, { ...half.form, typedPacks: 2, typedLines: 2 })).ok, false);
+  assert.match(msg(await setKind(fx.storeId, fx.owner, half.id, { kind: "MOVE" })), /Part of this paper is already saved/);
+  assert.match(msg(await setKind(fx.storeId, fx.owner, half.id, { locationId: fx.s2.id })), /Part of this paper is already saved/);
+});
+
+test("the same paper photographed again days later, a resack or a pre-order made by hand, and rice that came in, not out", async () => {
+  const fx = await fixture();
+  await fx.shelf(fx.mango, 20);
+  const old = daysAgo(6);
+  const back = (id: string, n: number) => prisma.paperScan.update({ where: { id }, data: { savedAt: new Date(Date.now() - n * 86_400_000) } });
+  // Walk-ins have no customer to compare, so only the paper itself can tell.
+  reads(paper("NOTEBOOK", [priced("Mango 25kg", 2, 1100, { pay: "cash" })], { date: old }));
+  const a = await take(fx, fx.owner), form = { ...a.form, cash: "counted" as const };
+  const first = saved(await save(fx, fx.owner, a.id, form));
+  await back(a.id, 5);
+  const b = await take(fx, fx.owner);
+  assert.deepEqual(warned(await save(fx, fx.owner, b.id, form)).map((w) => [w.code, w.doc?.no]), [["SAME_PAPER", first.no]]);
+  saved(await save(fx, fx.owner, b.id, { ...form, date: daysAgo(5) })); // another day is another page
+  assert.equal(await fx.onHand(fx.mango), 16);
+
+  const porter = await prisma.kargador.create({ data: { storeId: fx.storeId, name: "Totoy", homeLocationId: fx.s1.id } });
+  const five = await prisma.product.create({ data: { storeId: fx.storeId, sku: `${run}-r5-${storeIds.length}`, name: "Mango 5kg", priceMinor: 24_000, costMinor: 21_000, stockBaseUnit: "g", stockBaseQuantity: 5000 } });
+  const hand = ok(await new ResackService().resack(fx.storeId, fx.owner, { locationId: fx.s1.id, inputProductId: fx.mango.id, inputQty: 2, outputs: [{ productId: five.id, quantity: 10 }], kargadorId: porter.id, signatures: [{ signerKind: "KARGADOR", kargadorId: porter.id, imagePng: PNG }] }));
+  reads(paper("RESACK", [L("Mango 25kg", 2, { side: "in" }), L("Mango 5kg", 10, { side: "out", unit: "pack" })]));
+  const rs = await take(fx, fx.owner);
+  assert.deepEqual(warned(await save(fx, fx.owner, rs.id, { ...rs.form, typedPacks: 12, typedLines: 2, kargadorId: porter.id })).map((w) => [w.code, w.doc?.no]), [["RECENT", hand.docNumber]]);
+  // The app asks people to write this number on the paper, so it knows it when it sees it.
+  reads({ ...paper("RESACK", [L("Mango 25kg", 2, { side: "in" })]), app_number: hand.docNumber });
+  const known = ok(await newPaper(fx.storeId, fx.owner, { ...photo(), locationId: fx.s1.id }));
+  assert.equal(ok(await readPaper(fx.storeId, fx.owner, known.id)).doc?.type, "RESACK");
+
+  await fx.cust("Kuya Jun");
+  reads(paper("ORDER", [L("Mango 25kg", 2)], { party: "Kuya Jun" }));
+  const o1 = await take(fx, fx.owner), typed = { ...o1.form, typedPacks: 2, typedLines: 1 };
+  saved(await save(fx, fx.owner, o1.id, typed));
+  const o2 = await take(fx, fx.owner);
+  assert.deepEqual(warned(await save(fx, fx.owner, o2.id, typed)).map((w) => w.code), ["RECENT"]);
+
+  // The slip of a move, photographed at the store that got the rice (the reader knows the stores by name: Bahay Tindahan is S1, Bogs and Lucy S2).
+  reads(paper("MOVE", [L("Mango 25kg", 3)], { to_store: "S2" }));
+  const here = await take(fx, fx.owner);
+  assert.deepEqual([here.d.written!.toHere, here.form.toLocationId], [true, null]);
+  assert.deepEqual(warned(await save(fx, fx.owner, here.id, { ...here.form, typedPacks: 3, typedLines: 1, toLocationId: fx.s2.id })).map((w) => w.code), ["DIRECTION"]);
+  ok(await setKind(fx.storeId, fx.owner, here.id, { locationId: fx.s2.id }));
+  const sender = await detail(fx, fx.owner, here.id);
+  assert.deepEqual([sender.written!.toHere, sender.form.toLocationId], [false, fx.s1.id], "at the store that sent it, where it went is filled in");
 });
 
 test("staff: stock at the app's cost, the owner is asked about the cost and what is owed", async () => {
@@ -572,9 +664,19 @@ test("one amount: both readers must agree; a supplier payment is the owner's, an
 
   reads(paper("EXPENSE", [], { total: 250 }));
   const ex = await take(fx, fx.staff);
+  assert.match(msg(await save(fx, fx.staff, ex.id, { ...ex.form, category: "transport" })), /paid from the drawer/, "no answer is not a No");
   saved(await save(fx, fx.staff, ex.id, { ...ex.form, category: "transport", cash: "drawer" }));
   const e = await prisma.expense.findFirstOrThrow({ where: { storeId: fx.storeId } });
   assert.deepEqual([e.amountMinor, e.paidFromDrawer, e.locationId], [25_000, true, fx.s1.id]);
+  // An old receipt: the drawer of a closed day was counted, so it never changes afterwards.
+  const day = daysAgo(3);
+  await prisma.dailyClose.create({ data: { storeId: fx.storeId, locationId: fx.s1.id, businessDate: day, totals: {}, cashExpectedMinor: 0, cashCountedMinor: 0, cashVarianceMinor: 0, closedById: fx.owner.userId } });
+  reads(paper("EXPENSE", [], { total: 80, date: day }));
+  const late = await take(fx, fx.owner), bill = { ...late.form, category: "food" };
+  assert.match(msg(await save(fx, fx.owner, late.id, { ...bill, cash: "drawer" })), /already closed at this store/);
+  saved(await save(fx, fx.owner, late.id, { ...bill, cash: "owner" }));
+  const kept = await prisma.expense.findFirstOrThrow({ where: { storeId: fx.storeId, amountMinor: 8_000 } });
+  assert.deepEqual([kept.paidFromDrawer, manilaDate(kept.spentAt)], [false, day]);
 
   const nena = await fx.cust("Aling Nena");
   await prisma.storeCustomer.update({ where: { id: nena.id }, data: { creditBalanceMinor: 300_000 } });

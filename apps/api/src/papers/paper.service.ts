@@ -211,15 +211,16 @@ export async function paperFor(storeId: string, actor: Actor, id: string): Promi
 
 /** A number this app gave ("IN-000123"): the paper is already in it. */
 export async function docByNumber(storeId: string, no: string): Promise<DocRef | null> {
-  const m = /^(IN|TR|CNT|WO|RS|PO|TRK?)-\d{4,}$/.exec(no.trim().toUpperCase());
+  const m = /^(IN|TRK|TR|CNT|WO|RSK|SPY)-\d{4,}$/.exec(no.trim().toUpperCase());
   if (!m) return null;
-  const at = { storeId, docNumber: m[0] };
-  const [a, b, c, d] = await Promise.all([
-    prisma.stockIn.findFirst({ where: at, select: { id: true } }), prisma.stockTransfer.findFirst({ where: at, select: { id: true } }),
-    prisma.stockCount.findFirst({ where: at, select: { id: true } }), prisma.stockWriteOff.findFirst({ where: at, select: { id: true } }),
-  ]);
-  const hit = a ? ["STOCK_IN", a.id] : b ? ["TRANSFER", b.id] : c ? ["COUNT", c.id] : d ? ["WRITE_OFF", d.id] : null;
-  return hit ? { n: 1, type: hit[0]!, id: hit[1]!, no: m[0] } : null;
+  const at = { where: { storeId, docNumber: m[0] }, select: { id: true } };
+  // Every number the app asks people to write on a paper after saving it.
+  const find: Record<string, [string, () => Promise<{ id: string } | null>]> = {
+    IN: ["STOCK_IN", () => prisma.stockIn.findFirst(at)], TR: ["TRANSFER", () => prisma.stockTransfer.findFirst(at)], TRK: ["TRUCK", () => prisma.truckDelivery.findFirst(at)], CNT: ["COUNT", () => prisma.stockCount.findFirst(at)],
+    WO: ["WRITE_OFF", () => prisma.stockWriteOff.findFirst(at)], RSK: ["RESACK", () => prisma.resackJob.findFirst(at)], SPY: ["SUPPLIER_PAYMENT", () => prisma.supplierPayment.findFirst(at)],
+  };
+  const [type, look] = find[m[1]!]!, hit = await look();
+  return hit ? { n: 1, type, id: hit.id, no: m[0] } : null;
 }
 
 /** Were the walk-ins of that day at that store already recorded by Close the store? */
@@ -296,7 +297,9 @@ export async function readPaper(storeId: string, actor: Actor, id: string): Prom
   if (doc) return refuse(`This paper has ${doc.no} written on it, so it is already saved.`, doc);
 
   const allowed = kindsFor(actor.role);
-  const kind: PaperKind = isPaperKind(p.kind) ? p.kind : a.kind !== "UNKNOWN" && allowed.includes(a.kind) ? a.kind : "DELIVERY";
+  const kind = isPaperKind(p.kind) ? p.kind : a.kind !== "UNKNOWN" && allowed.includes(a.kind) ? a.kind : null;
+  // Never a guess: a paper the app cannot name waits for the person to say what it is, and its lines are checked then.
+  if (!kind) return done({ read, kept: { ...EMPTY_FORM } as unknown as Prisma.InputJsonValue, paperNo: a.paper_no || null, paperDate: a.date || null, partyName: a.party || null, notes: second.answer ? [] : [NOTES.second, second.error ?? ""].filter(Boolean) });
   const again = await checkAgain(storeId, p.locationId, kind, reading);
   return done({
     read, kind, check: again.check as unknown as Prisma.InputJsonValue, kept: again.form as unknown as Prisma.InputJsonValue,
@@ -331,6 +334,10 @@ export async function setKind(storeId: string, actor: Actor, id: string, input: 
   if (!got.ok) return got;
   const p = got.value;
   if (p.status !== "WAITING") return conflict("This paper is already saved.");
+  const held = await heldRefusal(p, actor);
+  if (held) return held;
+  // Half of it is saved as what it was: the rest would be saved as something else, and rice would be counted twice or not at all.
+  if ((p.docs as unknown as DocRef[]).length) return conflict("Part of this paper is already saved, so what it is and its store stay the same. Finish it.");
   const kind = isPaperKind(input.kind) ? input.kind : isPaperKind(p.kind) ? p.kind : null;
   if (!kind) return invalid("Choose what this paper is.");
   const no = kindRefusal(actor.role, kind);
@@ -375,8 +382,8 @@ export async function paperDetail(storeId: string, actor: Actor, id: string) {
     prisma.paperPhoto.findMany({ where: { paperId: id }, orderBy: { page: "asc" }, select: { page: true } }),
     prisma.warehouse.findUnique({ where: { id: p.locationId }, select: { name: true, code: true, photoPaper: true } }),
   ]);
-  const r = p.read as unknown as KeptReading | null;
-  const says = r?.first.answer ? r.stores[r.first.answer.store] : undefined; // the store written on the paper
+  const r = p.read as unknown as KeptReading | null, a = r?.first.answer ?? null;
+  const says = a ? r!.stores[a.store] : undefined; // the store written on the paper
   const saysName = !says ? null : says === p.locationId ? place?.name ?? null : (await prisma.warehouse.findFirst({ where: { id: says, storeId }, select: { name: true } }))?.name ?? null;
   const check = p.check as unknown as PaperCheck | null;
   const holder = p.status === "WAITING" ? heldBy(p, actor.userId) : null;
@@ -385,7 +392,9 @@ export async function paperDetail(storeId: string, actor: Actor, id: string) {
     practice: photoMode(place?.photoPaper) === "practice", pages: photos.map((x) => x.page), photo: photos.length > 0 && seesPhoto(actor, p),
     check, form: p.kept ? formFrom(p.kept) : { ...EMPTY_FORM }, notes: p.notes as string[],
     /** What the paper says about itself, to show beside the form. */
-    written: r?.first.answer ? { store: saysName, date: r.first.answer.date_written, party: r.first.answer.party } : null,
+    written: a ? { store: saysName, date: a.date_written, party: a.party, note: a.note, toHere: r!.stores[a.to_store] === p.locationId } : null,
+    /** The reader sees another kind than the one chosen (or none is chosen yet). `who`: this login may not save that kind, and these may. */
+    looksLike: a && isPaperKind(a.kind) && a.kind !== p.kind ? { kind: a.kind, label: KIND_LABEL[a.kind], who: !kindRefusal(actor.role, a.kind) ? null : a.kind === "SUPPLIER_PAYMENT" ? "the owner" : "the owner or a manager" } : null,
     zoom: p.status === "WAITING" && r && !r.zoomed.length && check ? linesToZoom(check) : [],
     docs: p.docs as unknown as DocRef[], asks: isOwnerLogin(actor.role) ? (p.asks as unknown as PaperAsk[]) : [], different: p.different,
     documentNo: p.documentNo, takenBy: names.get(p.takenById) ?? "Someone", createdAt: p.createdAt.toISOString(),
@@ -406,6 +415,12 @@ export async function paperPhoto(storeId: string, actor: Actor, id: string, page
   const x = await prisma.paperPhoto.findFirst({ where: { storeId, paperId: id, page }, select: { small: true, ...(big ? { big: true } : {}) } }) as { small: Uint8Array; big?: Uint8Array | null } | null;
   if (!x) return missing("This photo is no longer kept. The lines and the numbers are.");
   return { ok: true, value: { dataUrl: dataUrl(x.big ?? x.small) } };
+}
+
+/** Another login is checking it now: nobody changes the paper under them. */
+export async function heldRefusal(p: PaperScan, actor: Actor) {
+  const holder = heldBy(p, actor.userId);
+  return holder ? conflict(`${(await namesOf([holder])).get(holder) ?? "Someone"} is checking this paper.`) : null;
 }
 
 /** Open a waiting paper to check it, and say so again every minute while it is open. */
@@ -433,8 +448,8 @@ export async function keepDraft(storeId: string, actor: Actor, id: string, input
   if (!got.ok) return got;
   const p = got.value;
   if (p.status !== "WAITING") return conflict("This paper is already saved.");
-  const holder = heldBy(p, actor.userId);
-  if (holder) return conflict(`${(await namesOf([holder])).get(holder) ?? "Someone"} is checking this paper.`);
+  const held = await heldRefusal(p, actor);
+  if (held) return held;
   await prisma.paperScan.updateMany({ where: { id, status: "WAITING" }, data: { kept: trustForm(formFrom(input), p, actor.role) as unknown as Prisma.InputJsonValue, ...(leave ? { checkingById: null, checkingAt: null } : { checkingById: actor.userId, checkingAt: new Date() }) } });
   return { ok: true, value: { id } };
 }
@@ -446,6 +461,8 @@ export async function cancelPaper(storeId: string, actor: Actor, id: string): Pr
   const p = got.value;
   if (p.takenById !== actor.userId && !isOwnerOrManager(actor.role)) return forbidden("Only the person who took this photo, the owner or a manager can throw it away.");
   if ((p.docs as unknown as DocRef[]).length) return conflict("Part of this paper is already saved, so it cannot be thrown away. Finish it.");
+  const held = await heldRefusal(p, actor);
+  if (held) return held;
   const done = await prisma.paperScan.updateMany({ where: { id, status: { in: ["READING", "WAITING"] } }, data: { status: "CANCELLED", photoHash: null, checkingById: null } });
   if (!done.count) return conflict("This paper is already saved.");
   await prisma.paperPhoto.deleteMany({ where: { paperId: id } });
@@ -457,6 +474,8 @@ export async function keepOnly(storeId: string, actor: Actor, id: string): Promi
   const got = await paperFor(storeId, actor, id);
   if (!got.ok) return got;
   if ((got.value.docs as unknown as DocRef[]).length) return conflict("Part of this paper is already saved. Finish it.");
+  const held = await heldRefusal(got.value, actor);
+  if (held) return held;
   const done = await prisma.paperScan.updateMany({ where: { id, status: "WAITING" }, data: { status: "KEPT_ONLY", savedById: actor.userId, savedAt: new Date(), checkingById: null } });
   if (!done.count) return conflict("This paper is already saved.");
   await prisma.paperPhoto.updateMany({ where: { paperId: id }, data: { big: null } });
@@ -485,7 +504,7 @@ export async function paperListOf(storeId: string, actor: Actor, q: { tab?: stri
   return {
     tab, more: rows.length === 40,
     papers: rows.map((r) => ({
-      id: r.id, kind: r.kind, label: isPaperKind(r.kind) ? KIND_LABEL[r.kind] : "Paper", status: r.status, locationId: r.locationId, store: r.location.name, code: r.location.code,
+      id: r.id, kind: r.kind, label: isPaperKind(r.kind) ? KIND_LABEL[r.kind] : r.status === "WAITING" ? "Choose what it is" : "Paper", status: r.status, locationId: r.locationId, store: r.location.name, code: r.location.code,
       // A small picture of page 1, so a paper is found by its looks. The same people see it as see the photo.
       tiny: r.photos[0]?.tiny && seesPhoto(actor, r) ? dataUrl(r.photos[0].tiny) : null,
       party: r.partyName, paperNo: r.paperNo, paperDate: r.paperDate, documentNo: r.documentNo, docs: (r.docs as unknown as DocRef[]).length,

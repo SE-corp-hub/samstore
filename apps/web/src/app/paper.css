@@ -113,11 +113,15 @@ html[data-text-size] .pp :is(.form-control, .form-select):focus { border-color: 
 @media (min-width: 900px) { .pp-sign-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.1rem; align-items: start; } }
 
 /* Step 1 */
-.pp-what, .pp-fields { display: flex; flex-direction: column; gap: 1rem; }
+/* On a phone the question comes before the photo, so nobody taps Yes without reading what the paper is. */
+@media (max-width: 575.98px) { .pp-side:has(.pp-kind-now) :is(.pp-main, .pp-what) { display: contents; } .pp-what-head:has(.pp-kind-now) { order: -1; } }
+.pp-what, .pp-what-head, .pp-fields { display: flex; flex-direction: column; gap: 1rem; }
 .pp-field { margin-top: .25rem; }
 .pp-kind-now { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; background: var(--pp-blue-bg); border: 2px solid #9fc3e6; border-radius: .9rem; padding: .7rem .9rem; }
-.pp-kind-now > .bi { font-size: 1.9rem; color: var(--pp-blue); } .pp-kind-now > div { flex: 1 1 10rem; min-width: 0; }
+.pp-kind-now > .bi { font-size: 2.2rem; line-height: 1; color: var(--pp-blue); } .pp-kind-now strong { display: block; font-size: 1.4rem; line-height: 1.25; } .pp-kind-now > div { flex: 1 1 10rem; min-width: 0; }
 .pp-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr)); gap: .5rem; }
+.pp-what fieldset > .form-label { margin-top: 1rem; }
+.pp-kind-end { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
 .pp-kinds .btn { display: flex; align-items: center; gap: .6rem; text-align: left; } .pp-kinds .bi { font-size: 1.3rem; }
 .pp-picks { display: flex; flex-wrap: wrap; gap: .5rem; }
 .pp-picks .btn small { display: block; font-size: 1rem; font-weight: 400; } .pp-picks.has-notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr)); }

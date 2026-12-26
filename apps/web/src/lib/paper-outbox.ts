@@ -73,9 +73,14 @@ export async function sendPhotos(): Promise<number> {
         const [first, ...more] = p.pages;
         if (first) {
           const made = await paperCall<{ id: string }>("", { method: "POST", body: { ...first, locationId: p.locationId, kind: p.kind ?? undefined }, waitMs: 90_000 });
-          for (const page of more) await paperCall(`/${made.id}/pages`, { method: "POST", body: page, waitMs: 90_000 }).catch((e) => { if (e instanceof NoAnswer) throw e; });
+          const read = [made.id];
+          for (const page of more) await paperCall(`/${made.id}/pages`, { method: "POST", body: page, waitMs: 90_000 }).catch(async (e) => {
+            if (e instanceof NoAnswer) throw e;
+            // Someone opened the paper before this page came: the page is not lost, it waits as a paper of its own.
+            read.push((await paperCall<{ id: string }>("", { method: "POST", body: { ...page, locationId: p.locationId, kind: p.kind ?? undefined }, waitMs: 90_000 })).id);
+          });
           // Read now, not waited for: the paper is on the server and shows under Waiting either way.
-          void paperCall(`/${made.id}/read`, { method: "POST", waitMs: 120_000 }).then(changed).catch(() => undefined);
+          for (const id of read) void paperCall(`/${id}/read`, { method: "POST", waitMs: 120_000 }).then(changed).catch(() => undefined);
         }
         await dropPhoto(p.key);
         sent++;

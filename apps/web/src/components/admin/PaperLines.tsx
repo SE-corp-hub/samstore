@@ -234,7 +234,7 @@ export function PaperSums({ check, prog, money, onTotals, form }: { check: Paper
         <details className="pp-more" open={others.length > 0}>
           <summary>Not rice, or not counted ({others.length + crossed.length + blank.length})</summary>
           <ul className="list-unstyled mb-0">
-            {others.map((l) => <li key={l.i}>{l.text || "Other amount"}{money && typeof l.amountMinor === "number" ? `: ${peso(l.amountMinor)}` : ""} <span className="pp-soft">Other amount. It never changes the stock.</span></li>)}
+            {others.map((l) => <li key={l.i}>{l.text || "Other amount"}{money && typeof l.amountMinor === "number" ? `: ${peso(l.amountMinor)}` : ""} <span className="pp-soft">{!isSale(check.kind) ? "Other amount. It never changes the stock." : l.what === "money" ? "Not saved from this paper. Record it on its own screen." : "It is not part of the sale."}</span></li>)}
             {crossed.map((l) => <li key={l.i} className="pp-crossed"><s>{l.text}</s> <span className="pp-soft">Crossed out on the paper.</span></li>)}
             {blank.map((l) => <li key={l.i}>{l.text} <span className="pp-soft">No number written. Not zero, so it is left alone.</span></li>)}
           </ul>
