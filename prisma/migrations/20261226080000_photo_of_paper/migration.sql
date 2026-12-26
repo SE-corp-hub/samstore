@@ -62,6 +62,7 @@ CREATE TABLE "PaperPhoto" (
     "hash" TEXT NOT NULL,
     "big" BYTEA,
     "small" BYTEA NOT NULL,
+    "tiny" BYTEA,
     "readAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 

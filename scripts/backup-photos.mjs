@@ -38,7 +38,7 @@ function main() {
   }
   if (Number(count.stdout.trim()) === 0) { console.log("No new photos of paper."); return 0; }
   // The big photo is only there until a paper is saved; the copy keeps the small one, as the app does.
-  const copy = run(`\\copy (select "id","storeId","paperId","testId","page","hash",null::bytea,"small","readAt","createdAt" from public."PaperPhoto" where ${where} order by "createdAt") to '${file.replace(/\\/g, "/").replace(/'/g, "''")}' with (format binary)`);
+  const copy = run(`\\copy (select "id","storeId","paperId","testId","page","hash",null::bytea,"small","tiny","readAt","createdAt" from public."PaperPhoto" where ${where} order by "createdAt") to '${file.replace(/\\/g, "/").replace(/'/g, "''")}' with (format binary)`);
   if (copy.status !== 0) {
     if (existsSync(file)) unlinkSync(file); // a half-written file must never look like a good copy
     console.error(`PHOTOS NOT COPIED: ${redact(copy.stderr, url).trim()}`);

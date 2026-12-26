@@ -8,7 +8,7 @@ import { NoAnswer, paperCall, type PaperKind } from "./paper";
 
 export interface WaitingPhoto {
   key: number; storeId: string; userId: string; locationId: string; kind: PaperKind | null; at: number;
-  pages: { image: string; small: string; hash?: string }[];
+  pages: { image: string; small: string; tiny?: string; hash?: string }[];
 }
 export const OUTBOX_EVENT = "samstore:paper-outbox";
 const DB = "sam-papers", TABLE = "waiting";

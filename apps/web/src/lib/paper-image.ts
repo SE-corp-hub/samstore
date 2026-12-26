@@ -83,6 +83,8 @@ export interface ReadyPhoto {
   image: string;
   /** Grey, 1,200 px: the copy that is kept 6 months. */
   small: string;
+  /** Grey, 144 px: the little picture in the list of papers. */
+  tiny: string;
   /** Of the file as the camera made it: the same picture chosen twice is the same paper. */
   hash: string | undefined;
   look: PhotoLook;
@@ -90,7 +92,7 @@ export interface ReadyPhoto {
   mark: SheetMark | null;
 }
 
-const MAX_IMAGE = 2_600_000, MAX_SMALL = 380_000; // bytes; the server takes a little more
+const MAX_IMAGE = 2_600_000, MAX_SMALL = 380_000, MAX_TINY = 11_000; // bytes; the server takes a little more
 const weight = (dataUrl: string) => (dataUrl.length - dataUrl.indexOf(",") - 1) * 0.75;
 
 function open(src: string): Promise<HTMLImageElement> {
@@ -164,7 +166,7 @@ export async function preparePhoto(file: Blob): Promise<ReadyPhoto> {
     const [hash, mark] = await Promise.all([hashOf(file), markOf(small)]);
     const seen = Math.max(img.width, img.height) < MIN_SIDE ? { problem: "small" as const, side: null, sharp: 0, light: 0 } : lookAt(grey(look), look.width, look.height);
     grey(small);
-    return { image: fit(big, MAX_IMAGE, 0.86), small: fit(small, MAX_SMALL, 0.72), hash, look: seen, mark };
+    return { image: fit(big, MAX_IMAGE, 0.86), small: fit(small, MAX_SMALL, 0.72), tiny: fit(drawn(small, 144), MAX_TINY, 0.7), hash, look: seen, mark };
   } finally { URL.revokeObjectURL(url); }
 }
 

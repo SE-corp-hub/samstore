@@ -40,14 +40,14 @@ export default function PaperSaved({ detail: d, setup, photos, opening, onBack, 
           <div className="pp-picks mt-2"><button type="button" className="btn btn-success btn-lg" disabled={busy} onClick={() => void run(`/${d.id}/asks/${a.id}`, { yes: true }, "Done.")}>Yes</button><button type="button" className="btn btn-outline-dark btn-lg" disabled={busy} onClick={() => void run(`/${d.id}/asks/${a.id}`, { yes: false }, "Left as it is.")}>No</button></div></div></div>
       ))}
       {error && <div className="alert alert-danger" role="alert">{error}</div>}
-      <div className="pp-side">
-        <PaperPhoto pages={photos.length ? photos : [null]} focus={null} loading={opening} note={d.kindLabel} />
+      <div className="pp-saved-head">
+        <h2 className="mb-0">{d.documentNo ?? d.kindLabel}</h2>
+        <span className={`pp-tag ${d.undoneAt ? "is-no" : d.status === "SAVED" ? "is-ok" : ""}`}>{d.undoneAt ? "Undone" : d.status === "SAVED" ? "Saved" : d.status === "KEPT_ONLY" ? "Paper kept, no stock changed" : "Thrown away"}</span>
+      </div>
+      <p className="mb-2">{d.kindLabel}, {d.locationName}{d.undoneBy ? `. Undone by ${d.undoneBy}, ${whenWords(d.undoneAt)}` : ""}</p>
+      <div className="pp-side is-saved">
+        <PaperPhoto pages={photos.length ? photos : [null]} focus={null} loading={opening} />
         <div className="pp-main">
-          <div className="pp-saved-head">
-            <h2 className="h4 mb-0">{d.documentNo ?? d.kindLabel}</h2>
-            <span className={`pp-tag ${d.undoneAt ? "is-no" : d.status === "SAVED" ? "is-ok" : ""}`}>{d.undoneAt ? "Undone" : d.status === "SAVED" ? "Saved" : d.status === "KEPT_ONLY" ? "Paper kept, no stock changed" : "Thrown away"}</span>
-          </div>
-          <p className="mb-2">{d.kindLabel}, {d.locationName}{d.undoneBy ? `. Undone by ${d.undoneBy}, ${whenWords(d.undoneAt)}` : ""}</p>
           {!d.photo && d.pages.length > 0 && <p className="pp-soft">Saved photos show prices, so they open for the owner and the managers only.</p>}
           <dl className="pp-facts">{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
           {f.lines.length > 0 && (

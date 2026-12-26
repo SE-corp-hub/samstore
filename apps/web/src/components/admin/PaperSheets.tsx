@@ -27,7 +27,7 @@ export default function PaperSheets({ setup, onStore, onBack }: { setup: PaperSe
   return (
     <div className="pp-work">
       <button type="button" className="btn btn-link px-0" onClick={onBack}><i className="bi bi-chevron-left me-1" aria-hidden="true"></i>Papers</button>
-      <h1 className="h4">Print sheets</h1>
+      <h2>Print sheets</h2>
       <p>These sheets have this app&rsquo;s own rice names and one box for each digit, so the app reads them best. The code in the corner says the store and the day.</p>
       <div className="pp-card pp-fields">
         {orders && <div className="pp-field" role="group" aria-label="Sheet"><div className="pp-picks">{([["COUNT", "Count sheet"], ["ORDER", "Order sheet"]] as const).map(([k, l]) => <button key={k} type="button" className={`btn btn-lg ${sheet === k ? "btn-dark" : "btn-outline-dark"}`} aria-pressed={sheet === k} onClick={() => setSheet(k)}>{l}</button>)}</div></div>}

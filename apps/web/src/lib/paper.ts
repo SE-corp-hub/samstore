@@ -40,7 +40,7 @@ export interface PaperDetail {
   checkingBy: string | null; canUndo: boolean;
 }
 export interface PaperRow {
-  id: string; kind: string; label: string; status: PaperDetail["status"]; locationId: string; store: string; code: string | null; party: string | null; paperNo: string | null; paperDate: string | null;
+  id: string; kind: string; label: string; status: PaperDetail["status"]; tiny: string | null; locationId: string; store: string; code: string | null; party: string | null; paperNo: string | null; paperDate: string | null;
   documentNo: string | null; docs: number; asks: number; undone: boolean; lines: number; short: number | null; takenBy: string; savedBy: string | null; checkingBy: string | null; createdAt: string; savedAt: string | null;
 }
 export interface PaperWarning { code: string; text: string; doc?: DocRef }
@@ -82,7 +82,7 @@ export const WHY_WORDS: Record<Why, string> = {
   ONE_READER: "Only one reader saw this number. Type the number you see.",
   LINE_SUM: "Number times price is not the amount on this line. Type the number you see.",
   TOTAL_SUM: "The lines do not add up to the paper's total. Check this line.",
-  COUNT: "The paper has no prices or no total to check it with. Type its totals at the top, or check this line.",
+  COUNT: "No total on the paper proves this number. Look at the photo.",
   NAME: "This name is not in the app. Choose the rice.",
   NAME_OTHER: "The two readers read two different names. Choose the rice.",
   SIZE: "25kg or 5kg is not written. Choose which one.",
@@ -154,7 +154,29 @@ export function rowFits(l: CheckLine | null, k: KeptLine): boolean | null {
 
 export const dayWords = (ymd: string | null): string => (ymd ? new Date(`${ymd}T12:00:00+08:00`).toLocaleDateString("en-PH", { timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric" }) : "");
 export const whenWords = (iso: string | null): string => (iso ? new Date(iso).toLocaleString("en-PH", { timeZone: "Asia/Manila", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
+
+/** Facts on one line with a dot between them. No line starts with a dot, and a number or a date is not cut in two. */
+export const dotted = (parts: string[]): string => parts.filter(Boolean).map((p) => (p.length < 16 ? p.replace(/ /g, "\u00a0") : p)).join("\u00a0· ");
+
+/** The heading over a day's papers in the list. */
+export function dayHead(iso: string, now = new Date()): string {
+  const day = todayManila(new Date(iso));
+  if (day === todayManila(now)) return "Photos from today";
+  if (day === todayManila(new Date(now.getTime() - 86_400_000))) return "Photos from yesterday";
+  return `Photos from ${dayWords(day)}`;
+}
 export const todayManila = (now = new Date()): string => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+
+const n3 = (v: number) => v.toLocaleString("en-PH", { maximumFractionDigits: 3 });
+/** What one of this rice is called: kilos for loose rice, packs for the small ones, else sacks. */
+export const unitOf = (p: Pick<PaperProduct, "kg" | "loose"> | undefined, n = 2): string => (p?.loose ? "kg" : `${p?.kg && p.kg <= 10 ? "pack" : "sack"}${n === 1 ? "" : "s"}`);
+/** "110 sacks, 15 packs and 12.5 kg": the whole paper in one line, to compare with the pile. */
+export function totalWords(lines: Pick<KeptLine, "productId" | "got">[], products: PaperProduct[]): string {
+  const by = new Map<string, number>(), rice = new Map(products.map((p) => [p.id, p]));
+  for (const l of lines) { const u = unitOf(rice.get(l.productId ?? "")); by.set(u, (by.get(u) ?? 0) + (l.got ?? 0)); }
+  const parts = ["sacks", "packs", "kg"].filter((u) => by.has(u)).map((u) => `${n3(by.get(u)!)}\u00a0${by.get(u) === 1 && u !== "kg" ? u.slice(0, -1) : u}`);
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0] ?? "";
+}
 
 // ───────────────────────── what the paper itself still needs ─────────────────────────
 

@@ -216,7 +216,7 @@ export const NAV_GROUPS: NavGroup[] = [
     tone: "stock",
     icon: "bi-boxes",
     items: [
-      { id: "papers", label: "Photo of paper", icon: "bi-camera", hint: "A receipt, count sheet or notebook page becomes an entry" },
+      { id: "papers", label: "Photo of paper", icon: "bi-camera", hint: "Turn a paper into an entry" },
       { id: "resack", label: "Resack", icon: "bi-arrow-repeat", hint: "Open a sack into smaller bags" },
       { id: "moves", label: "Move stock", icon: "bi-arrow-left-right", hint: "Send rice from one store to another" },
       { id: "returns", label: "Customer returns", icon: "bi-arrow-return-left", hint: "Rice a customer brought back" },

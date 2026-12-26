@@ -127,7 +127,7 @@ export class PaperController {
   @Post()
   async create(@Req() req: R, @Body() body: Body_, @Headers("x-store-id") h?: string) {
     const { storeId, actor } = await this.ctx(req, h);
-    return unwrap(await newPaper(storeId, actor, { image: body?.image, small: body?.small, hash: body?.hash, locationId: str(body?.locationId), kind: body?.kind }));
+    return unwrap(await newPaper(storeId, actor, { image: body?.image, small: body?.small, tiny: body?.tiny, hash: body?.hash, locationId: str(body?.locationId), kind: body?.kind }));
   }
   @Post(":id/pages")
   async page(@Req() req: R, @Param("id") id: string, @Body() body: Body_, @Headers("x-store-id") h?: string) {

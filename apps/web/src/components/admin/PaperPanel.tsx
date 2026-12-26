@@ -2,11 +2,11 @@
 
 // Photo of paper: take a photo, and Papers (Waiting, Saved, Different from the paper).
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { askConfirm } from "../../lib/ask";
 import { getAdminUserId } from "../../lib/admin";
 import { cachedGet, useOffline } from "../../lib/offlineCache";
-import { dayWords, hasNoNumber, KIND_ICON, paperCall, whenWords, wordsOf, type DocRef, type PaperKind, type PaperRow, type PaperSetup } from "../../lib/paper";
+import { dayHead, dayWords, dotted, hasNoNumber, KIND_ICON, paperCall, whenWords, wordsOf, type DocRef, type PaperKind, type PaperRow, type PaperSetup } from "../../lib/paper";
 import { PAPER_GO, takeStart, type PaperStart } from "../../lib/paper-go";
 import { dropPhoto, OUTBOX_EVENT, sendPhotos, waitingPhotos, type WaitingPhoto } from "../../lib/paper-outbox";
 import { toast } from "../../lib/toast";
@@ -108,7 +108,7 @@ export default function PaperPanel({ onNavigate }: { onNavigate?: (tab: string) 
   );
   if (view.at === "take" && mineOn.length) return (
     <section className="pp">
-      <h1 className="h4 mb-2"><i className="bi bi-camera me-2" aria-hidden="true"></i>Photo of paper</h1>
+      <h1 className="visually-hidden">Photo of paper</h1>
       <PaperTake setup={setup} locationId={locationId} kind={view.kind} first={view.file} onStore={(id) => void loadSetup(id)}
         onReady={(id, sheetDate) => { setWaiting((n) => n + 1); show({ at: "paper", id, sheetDate }); }}
         onKept={() => { toast("No internet. The photo is kept on this tablet and is sent when the internet is back."); setTab("waiting"); toList(); }}
@@ -120,18 +120,18 @@ export default function PaperPanel({ onNavigate }: { onNavigate?: (tab: string) 
   const me = getAdminUserId();
   return (
     <section className="pp">
-      <h1 className="h4 mb-2"><i className="bi bi-camera me-2" aria-hidden="true"></i>Photo of paper</h1>
+      <h1 className="visually-hidden">Photo of paper</h1>
       {mineOn.length === 0 ? (
         <div className="pp-say is-info"><i className="bi bi-info-circle-fill" aria-hidden="true"></i><div><strong>Photo of paper is off{mineStores.length === 1 ? ` at ${mineStores[0]!.name}` : ""}.</strong>
           <div>{setup.owner ? "Turn it on for a store in Settings, Photo of paper." : "The owner turns it on in Settings."}</div>{setup.owner && <button type="button" className="btn btn-success btn-lg mt-2" onClick={() => onNavigate?.("settings")}>Open Settings</button>}</div></div>
       ) : (
         <div className="pp-top">
           <div className="pp-top-main">
-            <PickPhoto camera className="btn btn-success btn-lg pp-big" onFile={pick}><i className="bi bi-camera-fill me-2" aria-hidden="true"></i>Take a photo</PickPhoto>
-            <PickPhoto camera={false} className="btn btn-outline-dark btn-lg" onFile={pick}><i className="bi bi-image me-2" aria-hidden="true"></i>Choose a picture</PickPhoto>
-            <button type="button" className="btn btn-outline-dark btn-lg" onClick={() => show({ at: "sheets" })}><i className="bi bi-printer me-2" aria-hidden="true"></i>Print sheets</button>
+            <PickPhoto camera className="btn btn-success pp-hero" onFile={pick}><i className="bi bi-camera-fill" aria-hidden="true"></i><span><strong>Take a photo</strong><small>Receipt, count sheet, sales slip or notebook page</small></span></PickPhoto>
+            <PickPhoto camera={false} className="btn btn-outline-dark pp-way" onFile={pick}><i className="bi bi-image" aria-hidden="true"></i>Choose a picture</PickPhoto>
+            <button type="button" className="btn btn-outline-dark pp-way" onClick={() => show({ at: "sheets" })}><i className="bi bi-printer" aria-hidden="true"></i>Print sheets</button>
           </div>
-          <p className="pp-soft mb-0">Delivery receipts, count sheets, sales slips, notebook pages and more. Nothing changes until you check it and save.</p>
+          <p className="pp-soft mb-0"><i className="bi bi-shield-check me-2" aria-hidden="true"></i>Nothing changes in the stock until you check the paper and save it.</p>
         </div>
       )}
       {refused && (
@@ -142,7 +142,6 @@ export default function PaperPanel({ onNavigate }: { onNavigate?: (tab: string) 
           <h2 className="h5 mb-1"><i className="bi bi-wifi-off me-2" aria-hidden="true"></i>{outbox.length === 1 ? "1 photo on this tablet, waiting for the internet" : `${outbox.length} photos on this tablet, waiting for the internet`}</h2>
           <ul>{outbox.map((p) => (
             <li key={p.key}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={p.pages[0]?.small} alt="" />
               <span>{setup.stores.find((s) => s.id === p.locationId)?.name ?? "Store"}, {whenWords(new Date(p.at).toISOString())}{p.pages.length > 1 ? `, ${p.pages.length} pages` : ""}{p.userId !== me ? <small>Sent when the person who took it logs in on this tablet.</small> : null}</span>
               <button type="button" className="btn btn-outline-danger" onClick={() => void (async () => { if (await askConfirm("Delete this photo from the tablet? It was not sent yet.", { ok: "Delete it", cancel: "Keep it", danger: true })) await dropPhoto(p.key); })()}>Delete</button>
@@ -153,27 +152,35 @@ export default function PaperPanel({ onNavigate }: { onNavigate?: (tab: string) 
       )}
 
       <div className="pp-tabs" role="group" aria-label="Papers">
-        {([["waiting", "Waiting"], ["saved", "Saved"], ["different", "Different from the paper"]] as const).map(([k, label]) => <button key={k} type="button" className={`btn btn-lg ${tab === k ? "btn-dark" : "btn-outline-dark"}`} aria-pressed={tab === k} onClick={() => setTab(k)}>{label}{k === "waiting" && waiting > 0 ? ` (${waiting})` : ""}</button>)}
+        {([["waiting", "Waiting", ""], ["saved", "Saved", ""], ["different", "Different", " from the paper"]] as const).map(([k, label, rest]) => <button key={k} type="button" className="btn" aria-pressed={tab === k} onClick={() => setTab(k)}><span>{label}<span className="pp-wide">{rest}</span></span>{k === "waiting" && waiting > 0 && <b className="pp-count">{waiting}</b>}</button>)}
       </div>
       {mineStores.length > 1 && (
-        <label className="pp-filter">Store
-          <select className="form-select form-select-lg" value={storeFilter} onChange={(e) => setStoreFilter(e.target.value)}><option value="">All stores</option>{mineStores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
-        </label>
+        <div className="pp-filter" role="group" aria-label="Store">
+          {[{ id: "", name: "All stores" }, ...mineStores].map((s) => <button key={s.id} type="button" className={`btn ${storeFilter === s.id ? "btn-dark" : "btn-outline-dark"}`} aria-pressed={storeFilter === s.id} onClick={() => setStoreFilter(s.id)}>{s.name}</button>)}
+        </div>
       )}
       {listError && <div className="alert alert-warning d-flex flex-wrap align-items-center gap-2" role="alert"><span className="flex-grow-1">{listError}</span><button type="button" className="btn btn-outline-dark" onClick={() => void loadList(tab, storeFilter)}>Try again</button></div>}
-      {rows === null ? <p role="status">Loading papers…</p> : rows.length === 0 ? (!listError && (
-        <p className="pp-empty">{tab === "waiting" ? "No papers are waiting." : tab === "saved" ? "No papers are saved yet." : "No saved paper is different from what was written on it."}</p>
+      {rows === null ? (
+        <div role="status"><span className="visually-hidden">Loading papers…</span><ul className="pp-list" aria-hidden="true">{[0, 1, 2].map((n) => <li key={n} className="pp-ghost"></li>)}</ul></div>
+      ) : rows.length === 0 ? (!listError && (
+        <div className="pp-empty"><i className={`bi ${tab === "waiting" ? "bi-check2-circle" : "bi-folder2-open"}`} aria-hidden="true"></i>
+          <strong>{tab === "waiting" ? "No papers are waiting." : tab === "saved" ? "No papers are saved yet." : "No saved paper is different from what was written on it."}</strong>
+          {tab === "waiting" && mineOn.length > 0 && <span className="pp-soft">Take a photo when a delivery comes, or of the notebook at the end of the day.</span>}
+        </div>
       )) : (
         <ul className="pp-list">
-          {rows.map((r) => {
-            const old = tab === "waiting" ? ago(r.createdAt) : "";
+          {rows.map((r, n) => {
+            const old = tab === "waiting" ? ago(r.createdAt) : "", head = dayHead(r.createdAt), icon = KIND_ICON[r.kind] ?? "bi-file-text";
+            const no = r.documentNo && !hasNoNumber(r.documentNo) ? r.documentNo : "", amount = r.documentNo && !no ? r.documentNo.replace(/^\D*(?=₱)/, "") : "";
             return (
-              <li key={r.id}>
+              <Fragment key={r.id}>
+              {(n === 0 || dayHead(rows[n - 1]!.createdAt) !== head) && <li className="pp-day"><h2>{head}</h2></li>}
+              <li>
                 <button type="button" onClick={() => show({ at: "paper", id: r.id, sheetDate: null })}>
-                  <i className={`bi ${KIND_ICON[r.kind] ?? "bi-file-text"}`} aria-hidden="true"></i>
+                  <span className="pp-thumb" aria-hidden="true">{r.tiny ? <><img src={r.tiny} alt="" /><i className={`bi ${icon}`}></i></> : <i className={`bi ${icon} is-alone`}></i>}</span>
                   <span className="pp-list-main">
-                    <strong>{r.documentNo && !hasNoNumber(r.documentNo) ? `${r.documentNo}, ` : ""}{r.label}{r.party ? `, ${r.party}` : ""}{r.documentNo && hasNoNumber(r.documentNo) ? `, ${r.documentNo.replace(/^\D*(?=₱)/, "")}` : ""}</strong>
-                    <span>{r.store}{r.paperNo ? `. No. ${r.paperNo}` : ""}{r.paperDate ? `. ${dayWords(r.paperDate)}` : ""}</span>
+                    <strong>{[no, r.party || r.label, amount].filter(Boolean).join(", ")}</strong>
+                    <span>{dotted([r.party ? r.label : "", r.store, r.paperNo ? `No. ${r.paperNo}` : "", r.paperDate ? dayWords(r.paperDate) : ""])}</span>
                     <small>{tab === "waiting" ? `Photo by ${r.takenBy}, ${whenWords(r.createdAt)}` : `${r.status === "KEPT_ONLY" ? "Kept" : "Saved"} by ${r.savedBy ?? r.takenBy}, ${whenWords(r.savedAt)}`}</small>
                   </span>
                   <span className="pp-list-tags">
@@ -188,6 +195,7 @@ export default function PaperPanel({ onNavigate }: { onNavigate?: (tab: string) 
                   <i className="bi bi-chevron-right pp-list-go" aria-hidden="true"></i>
                 </button>
               </li>
+              </Fragment>
             );
           })}
         </ul>

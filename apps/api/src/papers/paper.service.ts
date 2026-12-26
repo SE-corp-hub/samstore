@@ -15,7 +15,7 @@ import { checkPaper, linesToZoom, withZoom, type PaperCheck } from "./paper-chec
 import type { PaperAnswer, SecondAnswer } from "./paper-answer.js";
 import { EMPTY_FORM, formFrom, startForm, type PaperForm } from "./paper-form.js";
 import {
-  CUSTOMER_KINDS, isOwnerLogin, isOwnerOrManager, isPaperKind, KIND_LABEL, kindRefusal, kindsFor, MAX_BIG_BYTES, MAX_PAGES, MAX_SMALL_BYTES, PHOTO_KEEP_DAYS, photoDailyLimit, photoMode,
+  CUSTOMER_KINDS, isOwnerLogin, isOwnerOrManager, isPaperKind, KIND_LABEL, kindRefusal, kindsFor, MAX_BIG_BYTES, MAX_PAGES, MAX_SMALL_BYTES, MAX_TINY_BYTES, PHOTO_KEEP_DAYS, photoDailyLimit, photoMode,
   REFUSED_PAGE, type PaperKind, type PhotoMode,
 } from "./paper-kinds.js";
 import { bare, kilosIn, matchPerson, type PaperPerson, type PaperProduct } from "./paper-names.js";
@@ -111,8 +111,8 @@ export async function readToday(storeId: string, now = new Date()): Promise<numb
 
 // ───────────────────────── a new photo ─────────────────────────
 
-export interface PhotoIn { image?: unknown; small?: unknown; hash?: unknown }
-export interface Photo { big: Buffer; small: Buffer; hash: string }
+export interface PhotoIn { image?: unknown; small?: unknown; tiny?: unknown; hash?: unknown }
+export interface Photo { big: Buffer; small: Buffer; tiny: Buffer | null; hash: string }
 
 const jpeg = (v: unknown, max: number): Buffer | null => {
   const m = typeof v === "string" ? /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(v) : null;
@@ -127,10 +127,11 @@ export function photoFrom(p: PhotoIn): Photo | null {
   if (!big || !small) return null;
   // The hash of the photo as the camera made it, worked out on the tablet: the same picture chosen twice is the same paper.
   const hash = typeof p.hash === "string" && /^[a-f0-9]{64}$/.test(p.hash) ? p.hash : createHash("sha256").update(big).digest("hex");
-  return { big, small, hash };
+  return { big, small, tiny: jpeg(p.tiny, MAX_TINY_BYTES), hash };
 }
 /** The big photo as Prisma wants bytes. */
 export const bytes = (b: Buffer): Uint8Array<ArrayBuffer> => new Uint8Array(b);
+const dataUrl = (b: Uint8Array): string => `data:image/jpeg;base64,${Buffer.from(b).toString("base64")}`;
 
 /** Where may this login use Photo of paper? */
 async function placeFor(storeId: string, actor: Actor, locationId: string | undefined) {
@@ -161,7 +162,7 @@ export async function newPaper(storeId: string, actor: Actor, input: PhotoIn & {
     const p = await prisma.paperScan.create({
       data: {
         storeId, locationId: place.value.id, kind: kind ?? "UNKNOWN", photoHash: photo.hash, takenById: actor.userId, checkingById: actor.userId, checkingAt: new Date(),
-        photos: { create: { storeId, page: 1, hash: photo.hash, big: bytes(photo.big), small: bytes(photo.small) } },
+        photos: { create: { storeId, page: 1, hash: photo.hash, big: bytes(photo.big), small: bytes(photo.small), tiny: photo.tiny && bytes(photo.tiny) } },
       },
       select: { id: true, status: true },
     });
@@ -404,7 +405,7 @@ export async function paperPhoto(storeId: string, actor: Actor, id: string, page
   if (!seesPhoto(actor, got.value)) return forbidden("Saved photos show prices, so they open for the owner and the managers only.");
   const x = await prisma.paperPhoto.findFirst({ where: { storeId, paperId: id, page }, select: { small: true, ...(big ? { big: true } : {}) } }) as { small: Uint8Array; big?: Uint8Array | null } | null;
   if (!x) return missing("This photo is no longer kept. The lines and the numbers are.");
-  return { ok: true, value: { dataUrl: `data:image/jpeg;base64,${Buffer.from(x.big ?? x.small).toString("base64")}` } };
+  return { ok: true, value: { dataUrl: dataUrl(x.big ?? x.small) } };
 }
 
 /** Open a waiting paper to check it, and say so again every minute while it is open. */
@@ -477,7 +478,7 @@ export async function paperListOf(storeId: string, actor: Actor, q: { tab?: stri
       ...(before ? { createdAt: { lt: before } } : {}),
     },
     orderBy: { createdAt: "desc" }, take: 40,
-    select: { id: true, kind: true, status: true, locationId: true, location: { select: { name: true, code: true } }, partyName: true, paperNo: true, paperDate: true, documentNo: true, docs: true, asks: true, different: true, takenById: true, savedById: true, savedAt: true, undoneAt: true, checkingById: true, checkingAt: true, createdAt: true, kept: true, check: true },
+    select: { id: true, kind: true, status: true, locationId: true, location: { select: { name: true, code: true } }, partyName: true, paperNo: true, paperDate: true, documentNo: true, docs: true, asks: true, different: true, takenById: true, savedById: true, savedAt: true, undoneAt: true, checkingById: true, checkingAt: true, createdAt: true, kept: true, check: true, photos: { where: { page: 1 }, take: 1, select: { tiny: true } } },
   });
   const names = await namesOf(rows.flatMap((r) => [r.takenById, r.savedById, r.checkingById]));
   const owner = isOwnerLogin(actor.role);
@@ -485,6 +486,8 @@ export async function paperListOf(storeId: string, actor: Actor, q: { tab?: stri
     tab, more: rows.length === 40,
     papers: rows.map((r) => ({
       id: r.id, kind: r.kind, label: isPaperKind(r.kind) ? KIND_LABEL[r.kind] : "Paper", status: r.status, locationId: r.locationId, store: r.location.name, code: r.location.code,
+      // A small picture of page 1, so a paper is found by its looks. The same people see it as see the photo.
+      tiny: r.photos[0]?.tiny && seesPhoto(actor, r) ? dataUrl(r.photos[0].tiny) : null,
       party: r.partyName, paperNo: r.paperNo, paperDate: r.paperDate, documentNo: r.documentNo, docs: (r.docs as unknown as DocRef[]).length,
       asks: owner ? (r.asks as unknown as PaperAsk[]).filter((a) => a.state === "open").length : 0, undone: !!r.undoneAt,
       lines: ((r.kept as unknown as PaperForm | null)?.lines ?? []).filter((l) => !l.skip).length,

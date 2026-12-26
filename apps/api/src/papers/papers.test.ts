@@ -78,7 +78,7 @@ const paper = (kind: PaperKind, lines: PaperLineAnswer[], over: Partial<PaperAns
 const same = (a: PaperAnswer): SecondAnswer => ({ total: a.total, lines: a.lines.map((l) => ({ page: 1, text: l.text, quantity: l.quantity, quantity_text: l.quantity_text, crossed: l.crossed, is_rice: l.what === "rice" })) });
 const reads = (a: PaperAnswer, second: SecondAnswer | null = same(a)) => readers({ main: a, second });
 
-const photo = () => { const b = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(400)]); const u = `data:image/jpeg;base64,${b.toString("base64")}`; return { image: u, small: u, hash: randomBytes(32).toString("hex") }; };
+const photo = () => { const b = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(400)]); const u = `data:image/jpeg;base64,${b.toString("base64")}`; return { image: u, small: u, tiny: u, hash: randomBytes(32).toString("hex") }; };
 const msg = (r: unknown) => JSON.stringify((r as { error?: unknown }).error ?? r);
 const ok = <T,>(r: { ok: true; value: T } | { ok: false; error: unknown }): T => { assert.ok(r.ok, msg(r)); return r.value; };
 const saved = (r: { ok: true; value: SaveAnswer } | { ok: false; error: unknown }) => { const v = ok(r); assert.ok(v.saved, JSON.stringify(v)); return v; };
@@ -611,6 +611,8 @@ test("every login at every store: only its own store, the Inventory manager only
     assert.equal(setup.kinds.some((k) => k.id === "SUPPLIER_PAYMENT"), false);
   }
   const t = await take(fx, fx.stock);
+  const listed = async (who: Actor, tab: string) => (await paperListOf(fx.storeId, who, { tab })).papers.find((x) => x.id === t.id)!.tiny?.slice(0, 23) ?? null;
+  assert.equal(await listed(fx.stock, "waiting"), "data:image/jpeg;base64,", "the small picture in the list, while entering");
   assert.equal(JSON.stringify(t.d).includes("Minor"), false, "no pesos for the Inventory manager");
   assert.equal((await setKind(fx.storeId, fx.stock, t.id, { kind: "NOTEBOOK" })).ok, false);
   for (const f of [paperDetail(fx.storeId, fx.other, t.id), paperPhoto(fx.storeId, fx.other, t.id, 1, false), readPaper(fx.storeId, fx.other, t.id), savePaper(fx.storeId, fx.other, t.id, { form: t.form, signatures: sig }), cancelPaper(fx.storeId, fx.other, t.id), openPaper(fx.storeId, fx.other, t.id)]) assert.equal((await f).ok, false, "another store's manager gets nothing");
@@ -618,6 +620,7 @@ test("every login at every store: only its own store, the Inventory manager only
   assert.equal((await paperPhoto(fx.storeId, fx.stock, t.id, 1, true)).ok, true, "seen while entering");
   saved(await save(fx, fx.stock, t.id, t.form));
   assert.equal((await paperPhoto(fx.storeId, fx.stock, t.id, 1, false)).ok, false, "saved photos show prices");
+  assert.deepEqual([await listed(fx.stock, "saved"), await listed(fx.staff, "saved"), !!(await listed(fx.manager, "saved"))], [null, null, true], "and so does the small picture in the list");
   assert.equal((await paperPhoto(fx.storeId, fx.staff, t.id, 1, false)).ok, false);
   assert.equal((await paperPhoto(fx.storeId, fx.manager, t.id, 1, false)).ok, true);
   const p = await prisma.paperScan.findUniqueOrThrow({ where: { id: t.id } });

@@ -15,7 +15,7 @@ function Choice<T extends string>({ label, value, options, onPick, id }: { label
   return (
     <div className="pp-field" role="group" aria-labelledby={id}>
       <div className="form-label" id={id}>{label}</div>
-      <div className="pp-picks">
+      <div className={`pp-picks ${options.some((o) => o.note) ? "has-notes" : ""}`}>
         {options.map((o) => <button key={o.id} type="button" className={`btn btn-lg ${value === o.id ? "btn-dark" : "btn-outline-dark"}`} aria-pressed={value === o.id} onClick={() => onPick(o.id)}>{o.label}{o.note && <small>{o.note}</small>}</button>)}
       </div>
     </div>
@@ -24,16 +24,16 @@ function Choice<T extends string>({ label, value, options, onPick, id }: { label
 
 function When({ form, onChange, time, label, need }: { form: PaperForm; onChange: Props["onChange"]; time: boolean; label: string; need?: boolean }) {
   return (
-    <div className="pp-two">
+    <>
       <label className="pp-num-field">{label}
         <input type="date" className={`form-control form-control-lg ${need && !form.date ? "pp-ask" : ""}`} value={form.date} max={todayManila()} onChange={(e) => onChange({ date: e.target.value })} />
       </label>
       {time && (
-        <label className="pp-num-field">Time{need ? "" : " (if it is written)"}
+        <label className="pp-num-field">Time{need ? "" : " (if written)"}
           <input type="time" className={`form-control form-control-lg ${need && !form.time ? "pp-ask" : ""}`} value={form.time} onChange={(e) => onChange({ time: e.target.value })} />
         </label>
       )}
-    </div>
+    </>
   );
 }
 
@@ -75,7 +75,7 @@ export default function PaperWhat({ detail, setup, form, busy, onChange, onKind,
 
   return (
     <div className="pp-what">
-      <h2 className="h4 mb-2">What is this paper?</h2>
+      <h2>{known && !change ? "Same as the paper?" : "What is this paper?"}</h2>
       {known && !change ? (
         <div className="pp-kind-now">
           <i className={`bi ${KIND_ICON[kind] ?? "bi-file-text"}`} aria-hidden="true"></i>
@@ -97,8 +97,10 @@ export default function PaperWhat({ detail, setup, form, busy, onChange, onKind,
           {k("DELIVERY") && (
             <>
               <Who key={`s-${form.supplierId}`} id="pp-supplier" label="Supplier" list={setup.suppliers} value={form.supplierId} name={form.supplierName} written={party} typed onPick={(supplierId, supplierName) => onChange({ supplierId, supplierName, ...(form.purchaseOrderId && setup.orders.find((o) => o.id === form.purchaseOrderId)?.supplierId !== supplierId ? { purchaseOrderId: null } : {}) })} />
-              <label className="pp-num-field">Receipt number<input className="form-control form-control-lg" maxLength={40} autoComplete="off" value={form.paperNo} onChange={(e) => onChange({ paperNo: e.target.value })} /></label>
-              <When form={form} onChange={onChange} time label="Date on the receipt" />
+              <div className="pp-row">
+                <label className="pp-num-field">Receipt number<input className="form-control form-control-lg" maxLength={40} autoComplete="off" value={form.paperNo} onChange={(e) => onChange({ paperNo: e.target.value })} /></label>
+                <When form={form} onChange={onChange} time label="Date on the receipt" />
+              </div>
               {(orders.length > 0 || setup.owner) && (
                 <div className="pp-field" role="group" aria-labelledby="pp-po">
                   <div className="form-label" id="pp-po">Supplier order</div>
@@ -114,8 +116,8 @@ export default function PaperWhat({ detail, setup, form, busy, onChange, onKind,
               )}
             </>
           )}
-          {k("COUNT") && <><When form={form} onChange={onChange} time need label="Date of the count" /><p className="pp-soft mb-0">The time matters: rice sold after the count is not called missing.</p></>}
-          {k("MOVE") && <><Choice id="pp-to" label="Where did the rice go?" value={form.toLocationId} options={setup.stores.filter((s) => s.id !== detail.locationId).map((s) => ({ id: s.id, label: s.name }))} onPick={(toLocationId) => onChange({ toLocationId })} /><When form={form} onChange={onChange} time={false} label="Date on the paper" /></>}
+          {k("COUNT") && <><div className="pp-row"><When form={form} onChange={onChange} time need label="Date of the count" /></div><p className="pp-soft mb-0">The time matters: rice sold after the count is not called missing.</p></>}
+          {k("MOVE") && <><Choice id="pp-to" label="Where did the rice go?" value={form.toLocationId} options={setup.stores.filter((s) => s.id !== detail.locationId).map((s) => ({ id: s.id, label: s.name }))} onPick={(toLocationId) => onChange({ toLocationId })} /><div className="pp-row"><When form={form} onChange={onChange} time={false} label="Date on the paper" /></div></>}
           {k("RESACK") && (setup.porters.length ? <Choice id="pp-porter" label="Which porter did the resack?" value={form.kargadorId} options={setup.porters.map((p) => ({ id: p.id, label: p.name }))} onPick={(kargadorId) => onChange({ kargadorId })} /> : <p className="mb-0">No porter is set up for this store. The owner adds one in Porters.</p>)}
           {k("DAMAGE") && (
             <>
@@ -124,25 +126,27 @@ export default function PaperWhat({ detail, setup, form, busy, onChange, onKind,
             </>
           )}
           {isSale(kind) && (
-            <>
+            <div className="pp-row">
               {k("SLIP") && <label className="pp-num-field">Number on the slip<input className={`form-control form-control-lg ${form.paperNo ? "" : "pp-ask"}`} maxLength={16} autoComplete="off" value={form.paperNo} onChange={(e) => onChange({ paperNo: e.target.value })} /></label>}
               <When form={form} onChange={onChange} time={k("SLIP")} need label="Date on the paper" />
-            </>
+            </div>
           )}
           {AMOUNT_KINDS.includes(kind) && (
             <>
               {k("SUPPLIER_PAYMENT") && <Who id="pp-supplier" label="Supplier you paid" list={setup.suppliers} value={form.supplierId} name={form.supplierName} written={party} typed={false} onPick={(supplierId, supplierName) => onChange({ supplierId, supplierName })} />}
               {k("CREDIT_PAYMENT") && <Who id="pp-customer" label="Customer who paid" list={setup.customers} value={form.customerId} name={form.customerName} written={party} typed={false} onPick={(customerId, customerName) => onChange({ customerId, customerName })} />}
-              <PesoBox id="pp-amount" label="Amount on the paper (₱)" value={form.amountMinor} onChange={(amountMinor) => onChange({ amountMinor })} />
+              <div className="pp-row">
+                <PesoBox id="pp-amount" label="Amount on the paper (₱)" value={form.amountMinor} onChange={(amountMinor) => onChange({ amountMinor })} />
+                <When form={form} onChange={onChange} time={false} label="Date on the paper" />
+              </div>
               {k("EXPENSE") && <Choice id="pp-category" label="What was it for?" value={form.category || null} options={Object.entries(EXPENSE_WORD).map(([id, label]) => ({ id, label }))} onPick={(category) => onChange({ category })} />}
               {k("EXPENSE") && <Choice id="pp-exp-cash" label="Was it paid from the drawer?" value={form.cash === "drawer" ? "yes" : form.cash ? "no" : null} options={[{ id: "yes", label: "Yes, from the drawer" }, { id: "no", label: "No" }]} onPick={(v) => onChange({ cash: v === "yes" ? "drawer" : "owner" })} />}
               {k("CREDIT_PAYMENT") && <Choice id="pp-method" label="How did they pay?" value={form.method} options={(["cash", "gcash"] as SalePay[]).map((m) => ({ id: m, label: PAY_WORD[m] }))} onPick={(method) => onChange({ method })} />}
               {k("CREDIT_PAYMENT") && form.method === "gcash" && <label className="pp-num-field">Reference number<input className="form-control form-control-lg" maxLength={40} value={form.reference} onChange={(e) => onChange({ reference: e.target.value })} /></label>}
-              <When form={form} onChange={onChange} time={false} label="Date on the paper" />
               {!k("CREDIT_PAYMENT") && <label className="pp-num-field">Note (if needed)<input className="form-control form-control-lg" maxLength={120} value={form.note} onChange={(e) => onChange({ note: e.target.value })} /></label>}
             </>
           )}
-          {k("ORDER") && <><Who id="pp-customer" label="Customer" list={setup.customers} value={form.customerId} name={form.customerName} written={party} typed onPick={(customerId, customerName) => onChange({ customerId, customerName })} /><When form={form} onChange={onChange} time={false} label="Date on the paper" /></>}
+          {k("ORDER") && <><Who id="pp-customer" label="Customer" list={setup.customers} value={form.customerId} name={form.customerName} written={party} typed onPick={(customerId, customerName) => onChange({ customerId, customerName })} /><div className="pp-row"><When form={form} onChange={onChange} time={false} label="Date on the paper" /></div></>}
           {form.date && <p className="pp-soft mb-0">Date: {dayWords(form.date)}{detail.written?.date && !k("COUNT") ? `. Written on the paper: “${detail.written.date}”` : ""}</p>}
         </div>
       )}

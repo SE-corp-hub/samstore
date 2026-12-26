@@ -77,3 +77,4 @@ export const PHOTO_KEEP_DAYS = 183;
 /** The size of a photo sent by the tablet: about 2,000 px, and the grey copy that is kept. */
 export const MAX_BIG_BYTES = 3_200_000;
 export const MAX_SMALL_BYTES = 400_000;
+export const MAX_TINY_BYTES = 12_000;

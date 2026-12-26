@@ -61,9 +61,9 @@ export default function PaperTest({ pair, busy: outside, onUse }: { pair: string
       <h3 id="pt-title" className="h5">Paper test</h3>
       <p>Take photos of {t.goal.papers} papers from your stores, {t.goal.traps} of them hard ones. Fix each one once. The app then shows which two readers are safe to use, and what they cost. Nothing here changes your stock.</p>
       <dl className="pp-goals">
-        <div><dt>Papers fixed</dt><dd>{s.fixed} of {t.goal.papers}</dd></div>
-        <div><dt>Hard papers</dt><dd>{s.traps.length} of {t.goal.traps}</dd></div>
-        <div><dt>Timed both ways</dt><dd>{s.timed} of {t.goal.timed}</dd></div>
+        {([["Papers fixed", s.fixed, t.goal.papers], ["Hard papers", s.traps.length, t.goal.traps], ["Timed both ways", s.timed, t.goal.timed]] as const).map(([name, n, of]) => (
+          <div key={name}><dt>{name}</dt><dd>{n} of {of}</dd><div className="progress" aria-hidden="true"><div className="progress-bar" style={{ width: `${Math.min(100, (n / of) * 100)}%` }}></div></div></div>
+        ))}
       </dl>
       {s.faster !== null && <p>{s.faster ? "The photo is faster" : "The photo is not faster"}: {Math.round(s.photoSeconds / s.timed)} seconds a paper by photo, {Math.round(s.typingSeconds / s.timed)} by typing.</p>}
       {left.length > 0 && <p>Hard papers still needed: {left.map((x) => x.label.toLowerCase()).join(", ")}.</p>}
@@ -85,8 +85,8 @@ export default function PaperTest({ pair, busy: outside, onUse }: { pair: string
       {s.fixed > 0 && (
         <div className="table-responsive"><table className="table pp-table pp-pairs"><thead><tr><th scope="col">Readers</th><th scope="col">Wrong green lines</th><th scope="col">Right by itself</th><th scope="col">Each paper</th><th scope="col">Result</th></tr></thead>
           <tbody>{s.pairs.map((p) => (
-            <tr key={p.pair}><td>{p.label}{p.pair === pair && <span className="pp-tag is-ok ms-2">In use</span>}{!p.passes && <small className="d-block">{p.why.join(". ")}.</small>}</td><td>{p.wrongGreen}</td><td>{p.rightPercent}%</td><td>about {peso(Math.round(p.pesosEach * 100))}</td>
-              <td>{p.passes ? p.pair === pair ? "Passed" : <button type="button" className={`btn ${p.pair === s.best ? "btn-success" : "btn-outline-dark"}`} disabled={outside} onClick={() => onUse(p.pair)}>Use {p.pair === s.best ? "this pair (cheapest)" : "this pair"}</button> : "Not yet"}</td></tr>
+            <tr key={p.pair}><td>{p.label}{p.pair === pair && <span className="pp-tag is-ok ms-2">In use</span>}{!p.passes && <small className="d-block">{p.why.join(". ")}.</small>}</td><td data-label="Wrong green lines">{p.wrongGreen}</td><td data-label="Right by itself">{p.rightPercent}%</td><td data-label="Each paper">about {peso(Math.round(p.pesosEach * 100))}</td>
+              <td data-label="Result">{p.passes ? p.pair === pair ? "Passed" : <button type="button" className={`btn ${p.pair === s.best ? "btn-success" : "btn-outline-dark"}`} disabled={outside} onClick={() => onUse(p.pair)}>Use {p.pair === s.best ? "this pair (cheapest)" : "this pair"}</button> : "Not yet"}</td></tr>
           ))}</tbody></table></div>
       )}
     </section>

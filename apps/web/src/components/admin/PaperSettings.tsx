@@ -36,7 +36,7 @@ export default function PaperSettings() {
     setBusy(true);
     try { setS(await paperCall<PhotoSettings>("/settings", { method: "PATCH", body: { stores: { [id]: mode } } })); toast("Saved"); } catch (e) { toast(wordsOf(e), "danger"); } finally { setBusy(false); }
   };
-  const usePair = async (pair: string | null) => {
+  const choosePair = async (pair: string | null) => {
     if (pair === null && !(await askConfirm("Stop reading photos? Photos are still kept, and the form is filled in by hand beside them.", { ok: "Stop reading", cancel: "No" }))) return;
     setBusy(true);
     try { setS(await paperCall<PhotoSettings>("/settings", { method: "PATCH", body: { pair } })); toast(pair ? "These two now read the photos" : "Photos are only kept now"); } catch (e) { toast(wordsOf(e), "danger"); } finally { setBusy(false); }
@@ -54,9 +54,10 @@ export default function PaperSettings() {
       <section className="pp-card" aria-labelledby="ps-stores">
         <h3 id="ps-stores" className="h5">Which stores use it</h3>
         <p>Start with Practice at one store. After {s.practiceGoal} papers in a row with no wrong green line, turn it On.</p>
+        <p className="pp-soft d-sm-none">Practice: every line needs a tap. On: right lines are already green.</p>
         {s.stores.map((x) => (
           <div key={x.id} className="pp-mode">
-            <div className="pp-mode-name"><strong>{x.name}</strong>{x.mode !== "off" && <span className="pp-soft">{Math.min(x.streak, s.practiceGoal)} of {s.practiceGoal} papers with no wrong green line</span>}</div>
+            <div className="pp-mode-name"><strong>{x.name}</strong>{x.mode !== "off" && <><span className="pp-soft">{Math.min(x.streak, s.practiceGoal)} of {s.practiceGoal} papers with no wrong green line</span><span className="progress" aria-hidden="true"><span className="progress-bar" style={{ width: `${Math.min(100, (x.streak / s.practiceGoal) * 100)}%` }}></span></span></>}</div>
             <div className="pp-picks" role="group" aria-label={x.name}>{MODES.map((m) => <button key={m.id} type="button" className={`btn btn-lg ${x.mode === m.id ? "btn-dark" : "btn-outline-dark"}`} aria-pressed={x.mode === m.id} disabled={busy} onClick={() => void setMode(x.id, m.id)}>{m.label}<small>{m.sub}</small></button>)}</div>
           </div>
         ))}
@@ -69,14 +70,14 @@ export default function PaperSettings() {
         {missing.length > 0 && <div className="pp-say is-ask"><i className="bi bi-exclamation-triangle-fill" aria-hidden="true"></i><div><strong>{missing.join(" and ")} {missing.length === 1 ? "is" : "are"} not set on the server.</strong><div>Add {missing.length === 1 ? "it" : "them"} in Render, on the API service, under Environment.</div></div></div>}
         <p className="mb-1">Read today: {s.limit.used} of {s.limit.of} photos. After that, photos are kept and filled in by hand.</p>
         <p className="mb-0">Photos kept: {s.photosKept.toLocaleString("en-PH")}. Each one is kept 6 months.</p>
-        {s.pair && <button type="button" className="btn btn-outline-danger mt-3" disabled={busy} onClick={() => void usePair(null)}>Stop reading photos</button>}
+        {s.pair && <button type="button" className="btn btn-outline-danger mt-3" disabled={busy} onClick={() => void choosePair(null)}>Stop reading photos</button>}
       </section>
 
       <section className="pp-card" aria-labelledby="ps-names">
         <h3 id="ps-names" className="h5">How the rice names are written</h3>
         {names.length === 0 ? <p className="mb-0">Every written name from your Excel is answered. New names from papers wait for your yes in Voice ordering, New words.</p> : (
           <>
-            <p>These come from your own Excel. A Yes lets the app know the rice by that name on papers, and by voice.</p>
+            <p>These come from your own Excel. A Yes lets the app know the rice by that name on papers, and by voice. <strong>{names.length} left to answer.</strong></p>
             <ul className="pp-names">{names.map((w) => (
               <li key={`${w.word}-${w.productId}`}><span>“{w.word}” is <strong>{w.product}</strong></span>
                 <span className="pp-picks"><button type="button" className="btn btn-outline-success" disabled={busy} onClick={() => void answer(w, true)}>Yes</button><button type="button" className="btn btn-outline-dark" disabled={busy} onClick={() => void answer(w, false)}>No</button></span></li>
@@ -85,7 +86,7 @@ export default function PaperSettings() {
         )}
       </section>
 
-      <PaperTest pair={s.pair} busy={busy} onUse={(p) => void usePair(p)} />
+      <PaperTest pair={s.pair} busy={busy} onUse={(p) => void choosePair(p)} />
     </div>
   );
 }

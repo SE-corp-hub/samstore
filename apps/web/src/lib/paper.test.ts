@@ -1,7 +1,7 @@
 // Photo of paper: what is still open on the screen. The server settles by the same rules (apps/api/src/papers/paper-check.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { headNeeds, linesNeed, newLine, noCredit, progressOf, rowFits, saleTotal, type CheckLine, type KeptLine, type PaperCheck, type PaperForm } from "./paper";
+import { dayHead, dotted, headNeeds, linesNeed, newLine, noCredit, progressOf, rowFits, saleTotal, totalWords, unitOf, type CheckLine, type KeptLine, type PaperCheck, type PaperForm } from "./paper";
 
 const line = (i: number, more: Partial<CheckLine> = {}): CheckLine => ({ i, page: 1, text: `Rice ${i}`, state: "green", what: "rice", side: "none", productId: `p${i}`, options: [], paper: 10, askNumber: false, shown: null, factor: 1, priceMinor: 100_00, amountMinor: 1000_00, priceRead: true, why: [], customer: "", pay: "none", top: 0, bottom: 10, ...more });
 const kept = (i: number | null, more: Partial<KeptLine> = {}): KeptLine => ({ ...newLine("DELIVERY"), i, productId: `p${i}`, paper: 10, got: 10, priceMinor: 100_00, ...more });
@@ -79,4 +79,17 @@ test("what the lines need: a resack goes in and comes out, a cash sale says wher
   assert.equal(noCredit({ ...buy, newName: "Aling Rosa" }), true, "a new customer has no limit yet");
   assert.deepEqual([true, false].map((c) => noCredit({ ...buy, customerId: "c1" }, [{ id: "c1", name: "Aling Rosa", credit: c }])), [false, true]);
   assert.deepEqual(linesNeed("DELIVERY", form([]), p(form([]))), ["There are no lines yet. Add the rice on the paper."]);
+});
+
+test("the words on the screen: the day over the list, the unit of a rice, the whole paper in one line", () => {
+  const now = new Date("2026-12-26T16:30:00Z"); // 12:30 AM on Dec 27 in Manila
+  assert.deepEqual(["2026-12-26T16:10:00Z", "2026-12-26T15:50:00Z", "2026-12-24T03:00:00Z"].map((x) => dayHead(x, now)), ["Photos from today", "Photos from yesterday", "Photos from Dec 24, 2026"]);
+  const rice = (id: string, kg: number | null, loose = false) => ({ id, name: id, kg, loose }) as Parameters<typeof totalWords>[1][number];
+  const all = [rice("sack", 25), rice("pack", 5), rice("loose", null, true), rice("plain", null)];
+  assert.deepEqual([unitOf(all[0]), unitOf(all[0], 1), unitOf(all[1]), unitOf(all[2], 1), unitOf(undefined)], ["sacks", "sack", "packs", "kg", "sacks"]);
+  const said = (...l: [string, number][]) => totalWords(l.map(([productId, got]) => ({ productId, got })), all).replaceAll("\u00a0", " ");
+  assert.equal(said(["sack", 100], ["loose", 12.5], ["pack", 15], ["plain", 10]), "110 sacks, 15 packs and 12.5 kg");
+  assert.equal(said(["sack", 1]), "1 sack");
+  assert.equal(said(), "");
+  assert.equal(dotted(["Golden Grain Trading", "", "No. 004512", "Dec 24, 2026"]), "Golden Grain Trading\u00a0· No.\u00a0004512\u00a0· Dec\u00a024,\u00a02026");
 });
