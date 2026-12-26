@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   getAdminToken, getAdminStoreId, setAdminStoreId, getAdminRole, clearAdminSession,
-  NAV_GROUPS, MENU_HIDDEN, REPORT_SECTIONS, isReportSection, allowedTabs, hasNoStoreYet, setHomeLocation, adminHeaders, defaultTabFor, isOwnerRole, handleUnauthorized, STORES_CHANGED_EVENT, navItemFor, navGroupFor, toneFor, getHomeLocation, isStoreLogin, isStoreHead,
+  NAV_GROUPS, MENU_HIDDEN, REPORT_SECTIONS, isReportSection, allowedTabs, hasNoStoreYet, setHomeLocation, setPapersOn, adminHeaders, defaultTabFor, isOwnerRole, handleUnauthorized, STORES_CHANGED_EVENT, navItemFor, navGroupFor, toneFor, getHomeLocation, isStoreLogin, isStoreHead,
 } from "../../../lib/admin";
 import dynamic from "next/dynamic";
 import { API_URL } from "../../../config";
@@ -17,7 +17,8 @@ import { queuedSteps } from "../../../lib/offlineQueue";
 /** Screens that work with no internet; every other screen still opens, but read-only (its buttons are off). */
 // Settings opens offline too: Printer is kept on this tablet, the other groups lock their own buttons.
 // Orders opens offline from the saved copy; its changing buttons lock themselves.
-const OFFLINE_READY = new Set(["home", "pos", "preorders", "settings", "orders"]);
+// Photo of paper takes photos offline and keeps them on the tablet; its other buttons need the server and say so.
+const OFFLINE_READY = new Set(["home", "pos", "preorders", "settings", "orders", "papers"]);
 
 const STORES_PATH = "/admin/stores/mine";
 import { resumePendingReceipt } from "../../../lib/slip-print";
@@ -29,6 +30,8 @@ import MyPin from "../../../components/admin/MyPin";
 import VoiceAnywhere from "../../../components/admin/VoiceAnywhere";
 import { PLACE_NAME, PLACE_TAB, VOICE_GO, type VoicePlace } from "../../../lib/voice-hand";
 import { toast } from "../../../lib/toast";
+import { PAPER_GO } from "../../../lib/paper-go";
+import { startPaperOutbox } from "../../../lib/paper-outbox";
 import PrinterSettingsCard from "../../../components/admin/PrinterSettingsCard";
 import TextSizePicker from "../../../components/admin/TextSizePicker";
 import LockScreen from "../../../components/admin/LockScreen";
@@ -39,7 +42,7 @@ import { OPEN_ORDER_EVENT, OPEN_ORDER_KEY } from "../../../lib/order-pulse";
 import { anyLockFor, isScreenClosed, isScreenLocked, lockAgain, storeLockOf, whoLocks, useFeatureLock } from "../../../lib/feature-lock";
 
 /** Rice Ops M10: the store screens get the large, high-contrast look (globals.css .rice-ui). */
-const RICE_TABS = new Set(["zreads", "pos", "preorders", "orders", "utang", "utangrice", "agentorders", "agent", "approvals", "moves", "returns", "resack", "pasok", "truck", "purchaseorders", "bilangin", "storereport", "profit", "payable", "ulat", "drafts", "kargadors", "settings", "expenses", "cash", "storeprices", "storelock", "mystore", "whatican", "storelink", "promos",
+const RICE_TABS = new Set(["zreads", "pos", "preorders", "orders", "utang", "utangrice", "agentorders", "agent", "approvals", "moves", "returns", "resack", "pasok", "truck", "purchaseorders", "bilangin", "storereport", "profit", "payable", "ulat", "drafts", "kargadors", "settings", "expenses", "cash", "storeprices", "storelock", "mystore", "whatican", "storelink", "promos", "papers",
   // 2026-11-12, step 4 of the app review: the last old-look screens get the same large, easy-read look.
   "products", "inventory", "warehouses", "customers", "overview", "reports"]);
 // The landing panel stays eager (it is the first paint); every other panel loads when
@@ -106,6 +109,7 @@ const ReturnsPanel = panel(() => import("../../../components/admin/ReturnsPanel"
 const ResackPanel = panel(() => import("../../../components/admin/ResackPanel"));
 // POS = the full sale screen (the separate Walk-in quick-sale screen was removed 2026-11-07).
 const PosPanel = panel(() => import("../../../components/admin/BentaPanel"));
+const PaperPanel = panel(() => import("../../../components/admin/PaperPanel"));
 const PasokPanel = panel(() => import("../../../components/admin/PasokPanel"));
 const TruckPanel = panel(() => import("../../../components/admin/TruckPanel"));
 const UtangRicePanel = panel(() => import("../../../components/admin/UtangRicePanel"));
@@ -165,6 +169,7 @@ export default function AdminDashboard() {
   const [role, setRole] = useState("");
   // Step 6 (the wall): the login's home store decides which screens the menu offers.
   const [homeSeen, setHomeSeen] = useState<string | null>(null);
+  const [, setPapersSeen] = useState(false); // draws the menu again when the answer comes
   useEffect(() => {
     if (!authed || !activeStore) return;
     let off = false;
@@ -172,6 +177,8 @@ export default function AdminDashboard() {
       .then((r) => (r.ok ? r.json() : null))
       .then((me) => { if (!off && me) { setHomeLocation(me.homeLocationId ?? null, !!me.isHead); setHomeSeen(`${me.homeLocationId ?? ""}:${me.isHead ? 1 : 0}`); } })
       .catch(() => { /* offline: the saved answer stays */ });
+    // Photo of paper: is it on at this login's store? The menu and Home show it only then.
+    void cachedGet<{ on: boolean }>("/admin/papers/waiting").then((p) => { if (!off && p) { setPapersOn(p.on); setPapersSeen(p.on); } }).catch(() => undefined);
     // Step 9: keep the stores' own receipt names and targets on the tablet, for receipts printed offline.
     void cachedGet(PLACES_PATH).catch(() => null);
     return () => { off = true; };
@@ -191,6 +198,7 @@ export default function AdminDashboard() {
       const url = new URL(window.location.href);
       if (url.searchParams.get("tab") === id) return;
       url.searchParams.set("tab", id);
+      url.searchParams.delete("paper"); // the open paper belongs to its own screen
       window.history[replace ? "replaceState" : "pushState"](window.history.state, "", url);
     } catch { /* an odd browser: the screen still opens */ }
   }, []);
@@ -208,6 +216,13 @@ export default function AdminDashboard() {
     window.addEventListener(VOICE_GO, go);
     return () => window.removeEventListener(VOICE_GO, go);
   }, [role, setTab]);
+  // A photo taken on Home, Stock in, Count or Move stock opens Photo of paper with it.
+  useEffect(() => {
+    const go = () => { if (tabRef.current !== "papers") { userNavigated.current = true; setTab("papers"); } setMobileNav(false); };
+    window.addEventListener(PAPER_GO, go);
+    return () => window.removeEventListener(PAPER_GO, go);
+  }, [setTab]);
+  useEffect(() => { if (authed) startPaperOutbox((n) => toast(n === 1 ? "1 photo of paper was sent. It waits in Photo of paper." : `${n} photos of paper were sent. They wait in Photo of paper.`)); }, [authed]);
   const [mobileNav, setMobileNav] = useState(false);
   // The Menu drawer stays on screen for a moment after it is closed, so it can slide away (motion.css).
   const [drawerShown, setDrawerShown] = useState(false);
@@ -562,6 +577,7 @@ export default function AdminDashboard() {
       case "moves": return <MovePanel />;
       case "returns": return <ReturnsPanel />;
       case "resack": return <ResackPanel />;
+      case "papers": return <PaperPanel onNavigate={setTab} />;
       case "pasok": return <PasokPanel role={role} />;
       case "truck": return <TruckPanel role={role} onNavigate={setTab} />;
       case "agent": return <AgentPanel />;

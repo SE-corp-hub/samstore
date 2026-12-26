@@ -6,6 +6,7 @@
 // FILLS the screen's own form: the screen's own button (with its signature or check) still saves.
 // Pure: no React, no fetch, so it is tested on its own.
 
+import { packMarkup } from "./below-cost";
 import { riceWord, sureOfPrice, type Choice, type CardRow, type PosAction, type PosAnswer, type VLoc, type VoiceCard, type CardState, type VoiceOp, type VoicePlan } from "./voice-card";
 
 /** "inventory" = the Inventory screen and the Inventory manager's Home: stock questions only, nothing to save. */
@@ -445,7 +446,7 @@ export function formCard(ans: PosAnswer, ctx: FormContext): VoiceCard {
 export function markupFor(it: { name: string; loose: boolean }): number | null {
   if (it.loose) return null;
   const kg = Number(/\b(\d+(?:\.\d+)?)\s*(?:kg|kilos?)\b/i.exec(it.name)?.[1] ?? 0);
-  return kg === 25 ? 5000 : kg === 5 ? 1000 : null;
+  return packMarkup(kg);
 }
 
 /** A new cost said in the same sentence (for the profit on the price row). */

@@ -28,12 +28,15 @@ import { printSlip } from "../../lib/slip-print";
 import { getPrinterSettings } from "../../lib/printer-settings";
 import { peso, kg } from "../../lib/number-format";
 import { countDraft } from "../../lib/voice-draft";
+import PaperButton from "./PaperButton";
+import PaperWaitingCard from "./PaperWaitingCard";
 import { useVoiceForm } from "./VoiceForm";
 import { usePosKeys } from "../../lib/pos-keys";
 import { manyWords } from "../../lib/voice-yes";
 import { peekHand, takeHand, VOICE_GO } from "../../lib/voice-hand";
 import VoiceAnywhere from "./VoiceAnywhere";
 import VoiceCamera from "./VoiceCamera";
+import { takePaperCount } from "../../lib/paper-go";
 
 interface Loc { id: string; name: string; code: string | null; isActive: boolean }
 export interface CountRow { id: string; docNumber: string; kind: string; status: string; location: string; locationId: string; lines: number; startedAt: string; kulangValueMinor: number; sobraValueMinor: number; mine?: boolean; closing?: boolean }
@@ -85,8 +88,8 @@ export default function BilanginPanel({ role, onNavigate }: { role?: string; onN
       const active = ((locs?.warehouses ?? []) as Loc[]).filter((l) => l.isActive);
       setLocations(active);
       setHomeLocationId(me?.homeLocationId ?? null);
-      setLocationId(me?.homeLocationId ?? "");
-      setChosen(!!me?.homeLocationId);
+      setLocationId((x) => x || (me?.homeLocationId ?? "")); // a paper may have opened its count already
+      setChosen((x) => x || !!me?.homeLocationId);
       setProducts(((ps?.products ?? []) as Product[]).filter((p) => p.isActive !== false));
     })().catch(() => setError("Could not load"));
   }, []);
@@ -147,6 +150,14 @@ export default function BilanginPanel({ role, onNavigate }: { role?: string; onN
     setTab("counts");
     void loadCounts().then((rows) => closeStore(rows));
   }, [pendingClose, locations, locationId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // "Finish the count" on a paper: straight to that count.
+  useEffect(() => {
+    if (!locations.length) return;
+    const c = takePaperCount();
+    if (!c || !locations.some((l) => l.id === c.locationId)) return;
+    setLocationId(c.locationId); setChosen(true); setTab("counts");
+    void openCount(c.id);
+  }, [locations]); // eslint-disable-line react-hooks/exhaustive-deps
   // Said on another screen (2026-12-25): "isang sako Planters, nabasa" opens Write-off, a count opens Counts.
   useEffect(() => {
     const go = () => {
@@ -210,7 +221,7 @@ export default function BilanginPanel({ role, onNavigate }: { role?: string; onN
         </CountHome>
       )}
 
-      {chosen && tab === "counts" && open && <CountSheet count={open} owner={owner} onClose={async () => { setOpen(null); await loadCounts(); }} onReload={() => void openCount(open.id)} />}
+      {chosen && tab === "counts" && open && <CountSheet onNavigate={onNavigate} count={open} owner={owner} onClose={async () => { setOpen(null); await loadCounts(); }} onReload={() => void openCount(open.id)} />}
       {chosen && tab === "report" && <VoiceAnywhere at="count" command={(c) => (c.name === "last_report" ? "The newest count is the first on this list." : false)} />}
       {chosen && tab === "report" && <CountReportList locations={locations} locationId={locationId} owner={owner && !homeLocationId} />}
       {chosen && tab === "stores" && owner && <CountOverview />}
@@ -222,7 +233,7 @@ export default function BilanginPanel({ role, onNavigate }: { role?: string; onN
   );
 }
 
-export function CountSheet({ count, owner, onClose, onReload }: { count: CountDetail; owner: boolean; onClose: () => void; onReload: () => void }) {
+export function CountSheet({ count, owner, onClose, onReload, onNavigate }: { count: CountDetail; owner: boolean; onClose: () => void; onReload: () => void; onNavigate?: (tab: string) => void }) {
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(count.lines.filter((l) => l.countedQty !== null).map((l) => [l.productId, l.loose ? String((l.countedQty ?? 0) / 1000) : String(l.countedQty)])));
   const [checking, setChecking] = useState(false); // the check step: differences, count again, reasons, signature
   const [busy, setBusy] = useState(false);
@@ -374,6 +385,7 @@ export function CountSheet({ count, owner, onClose, onReload }: { count: CountDe
     <div className={editable ? "count-sheet" : undefined} style={editable ? undefined : { maxWidth: 760 }}>
       <button type="button" className="btn btn-link px-0 mb-2" onClick={onClose}>← Counts</button>
       {count.closing && editable && <CloseSteps step="Count" />}
+      {count.closing && editable && onNavigate && <PaperWaitingCard onNavigate={onNavigate} locationId={count.locationId} note="Check them before you count, or the count will not match." />}
       <h2 className="h5">{count.closing ? `Close the store · ${count.location}` : `${count.docNumber} · ${count.location}`}</h2>
       {editable && (
         <>
@@ -385,6 +397,7 @@ export function CountSheet({ count, owner, onClose, onReload }: { count: CountDe
               <label className="form-check-label" htmlFor="ct-left">Only not counted yet</label>
             </div>
             {voice.speak("inline")}
+            <PaperButton kind="COUNT" locationId={count.locationId} label="Photo of count sheet" />
             <button type="button" className="btn btn-outline-primary ms-auto" onClick={printSheet}><i className="bi bi-printer me-1" aria-hidden="true"></i>Print count sheet</button>
           </div>
           {voice.overlays}
@@ -532,7 +545,7 @@ function WriteOffForm({ locationId, placeName, products }: { locationId: string;
   return (
     <div className="card" style={{ maxWidth: 520 }}>
       <div className="card-body">
-        {voice.can && <div className="d-flex justify-content-end mb-2">{voice.speak("inline")}</div>}
+        <div className="d-flex flex-wrap justify-content-end gap-2 mb-2"><PaperButton kind="DAMAGE" locationId={locationId || null} />{voice.can && voice.speak("inline")}</div>
         {voice.overlays}
         {voice.floating}
         {voice.kept}

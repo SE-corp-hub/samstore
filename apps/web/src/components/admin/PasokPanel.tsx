@@ -13,6 +13,8 @@ import { checkNewCosts } from "./BelowCostDialog";
 import { useOffline } from "../../lib/offlineCache";
 import { sendStep } from "../../lib/offlineQueue";
 import SignaturePad from "./SignaturePad";
+import PaperButton from "./PaperButton";
+import { askConfirm } from "../../lib/ask";
 import StoreBar from "./StoreBar";
 import { printSlip, type Slip } from "../../lib/slip-print";
 import { getPrinterSettings } from "../../lib/printer-settings";
@@ -24,7 +26,7 @@ import { manyWords } from "../../lib/voice-yes";
 
 interface Loc { id: string; name: string; code: string | null; isActive: boolean }
 interface Product { id: string; name: string; stockBaseUnit: string | null; stockBaseQuantity: number | null; isActive?: boolean; reviewStatus?: string; priceMinor?: number }
-interface StockInDoc { id: string; docNumber: string; supplierName: string | null; createdAt: string; lines: { name: string; loose: boolean; quantity: number; unitCostMinor: number | null }[] }
+interface StockInDoc { id: string; docNumber: string; supplierName: string | null; createdAt: string; paperNo?: string | null; undoneAt?: string | null; canUndo?: boolean; lines: { name: string; loose: boolean; quantity: number; unitCostMinor: number | null }[] }
 interface Row { productId: string; amount: string; cost: string }
 /** An open supplier order for this store: what was ordered, and what has not arrived yet. No costs (counter staff never see them). */
 interface PoOrder { id: string; docNumber: string; supplierName: string; expectedAt: string | null; overdue: boolean; lines: { id: string; productId: string; name: string; loose: boolean; quantity: number; receivedQty: number }[] }
@@ -157,6 +159,18 @@ export default function PasokPanel({ role }: { role?: string; onNavigate?: (tab:
     if (doc && getPrinterSettings().autoPrint) printSlip(slipOf(doc));
   };
 
+  // 2026-12-26: a delivery saved by mistake can be taken back the same day, while its rice is still there (the server checks).
+  const undo = async (d: StockInDoc) => {
+    if (!(await askConfirm(`Undo ${d.docNumber}? ${d.lines.map((l) => `${l.loose ? kg(l.quantity) : l.quantity} ${l.name}`).join(", ")} is taken off the stock at ${here?.name ?? "this store"}.`, { ok: "Yes, undo it", cancel: "No", danger: true }))) return;
+    setBusy(true); setError(null);
+    const r = await fetch(`${API_URL}/admin/stock-in/${encodeURIComponent(d.id)}/undo`, { method: "POST", headers: { ...adminHeaders(), "Content-Type": "application/json" }, body: "{}" }).catch(() => null);
+    const b = (r ? await r.json().catch(() => null) : null) as ApiBody | null;
+    setBusy(false);
+    if (!r?.ok) { setError(r ? errText(b, "It was not undone") : "No internet. Try again when it is back."); window.scrollTo({ top: 0 }); return; }
+    toast(`${d.docNumber} undone`);
+    void loadDocs(locationId); void loadOrders(locationId);
+  };
+
   const addCreated = async (c?: { productId: string; name: string; costMinor: number }) => {
     setAdding(false);
     await load();
@@ -235,7 +249,7 @@ export default function PasokPanel({ role }: { role?: string; onNavigate?: (tab:
     <div style={{ fontSize: 18 }}>
       <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
         <h1 className="h4 mb-0">Stock in</h1>
-        {!adding && voice.speak("inline")}
+        {!adding && <div className="d-flex flex-wrap gap-2"><PaperButton kind="DELIVERY" locationId={locationId || null} label="Photo of receipt" />{voice.speak("inline")}</div>}
       </div>
       {voice.overlays}
       {voice.floating}
@@ -329,10 +343,13 @@ export default function PasokPanel({ role }: { role?: string; onNavigate?: (tab:
           {docs.map((d) => (
             <div key={d.id} className="list-group-item d-flex justify-content-between align-items-center gap-2">
               <div style={{ minWidth: 0, overflowWrap: "anywhere" }}>
-                <div className="fw-semibold">{d.docNumber}{d.supplierName ? ` · ${d.supplierName}` : ""}</div>
+                <div className="fw-semibold">{d.undoneAt ? <><s>{d.docNumber}</s> <span className="badge text-bg-secondary">Undone</span></> : d.docNumber}{d.supplierName ? ` · ${d.supplierName}` : ""}{d.paperNo ? ` · paper ${d.paperNo}` : ""}</div>
                 <div className="small text-muted">{d.lines.map((l) => `${l.loose ? kg(l.quantity) : l.quantity} ${l.name}`).join(", ")} · {new Date(d.createdAt).toLocaleString("en-PH")}</div>
               </div>
-              <button type="button" className="btn btn-outline-dark btn-sm text-nowrap flex-shrink-0" onClick={() => printSlip(slipOf(d))}><i className="bi bi-receipt me-1"></i>Receipt</button>
+              <span className="d-flex flex-wrap justify-content-end gap-2 flex-shrink-0">
+                {d.canUndo && !offline && <button type="button" className="btn btn-outline-danger text-nowrap" disabled={busy} onClick={() => void undo(d)}><i className="bi bi-arrow-counterclockwise me-1" aria-hidden="true"></i>Undo</button>}
+                <button type="button" className="btn btn-outline-dark text-nowrap" onClick={() => printSlip(slipOf(d))}><i className="bi bi-receipt me-1" aria-hidden="true"></i>Receipt</button>
+              </span>
             </div>
           ))}
         </div>

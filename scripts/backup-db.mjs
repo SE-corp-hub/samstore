@@ -17,7 +17,7 @@ const here = fileURLToPath(import.meta.url);
 
 const root = resolve(dirname(here), "..");
 
-function loadDotEnv() {
+export function loadDotEnv() {
   if (process.env.DATABASE_URL) return;
   const file = join(root, ".env");
   if (!existsSync(file)) return;
@@ -29,7 +29,7 @@ function loadDotEnv() {
 }
 
 /** Anything that might contain the connection string is masked before printing. */
-function redact(text, url) {
+export function redact(text, url) {
   let out = String(text ?? "");
   if (url) out = out.split(url).join("<DATABASE_URL>");
   return out.replace(/(postgres(?:ql)?:\/\/[^:\s]+:)[^@\s]+@/gi, "$1****@");
@@ -69,7 +69,7 @@ export function dumpableUrl(raw) {
  * default folders, newest version first — so a fresh install works without
  * editing PATH or opening a new terminal.
  */
-function tool(name) {
+export function tool(name) {
   const candidates = [name];
   if (process.platform === "win32") {
     for (const base of [process.env.ProgramFiles, process.env["ProgramFiles(x86)"]].filter(Boolean)) {
@@ -175,7 +175,9 @@ async function main() {
     if (attempt > 1) console.log(`\nThe connection dropped. Trying again (${attempt} of ${MAX_TRIES})…`);
     dump = await runStreaming(
       pgDump.path,
-      ["--format=custom", "--no-owner", "--no-privileges", "--verbose", "--lock-wait-timeout=120s", "--file", file, "--dbname", target.url],
+      // Photos of paper stay out: sent out every night they would use up the database plan's free traffic, and past that the
+      // shop's database stops until the next month. scripts/backup-photos.mjs copies the new ones once a week.
+      ["--format=custom", "--exclude-table-data=public.\"PaperPhoto\"", "--no-owner", "--no-privileges", "--verbose", "--lock-wait-timeout=120s", "--file", file, "--dbname", target.url],
       target.url,
     );
     if (dump.status === 0) break;
