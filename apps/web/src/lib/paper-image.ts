@@ -58,8 +58,8 @@ export function lookAt(px: ArrayLike<number>, w: number, h: number): PhotoLook {
         const v = px[y * w + x]!;
         sum += v; if (v < min) min = v;
       }
-      if (sum / strip > paper) bright++;
       const mark = min < ink && sum / strip > ink; // a thin dark stroke on something light, not the dark table
+      if (mark || sum / strip > paper) bright++;
       if (mark && !inMark) marks++;
       inMark = mark;
     }

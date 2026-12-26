@@ -162,3 +162,17 @@
   .pp-bar .btn { flex: 1 1 8rem; min-width: 0; } .pp-bar .progress-text { flex-basis: 100%; }
   .pp-photo-box { height: 28vh; } .pp-facts dt { flex-basis: 100%; }
 }
+
+/* Settings and the paper test */
+.pp-mode { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; border-top: 1px solid #eee8de; padding: .75rem 0; }
+.pp-mode-name { flex: 1 1 12rem; min-width: 0; display: flex; flex-direction: column; }
+.pp-mode .btn { flex: 1 1 7rem; }
+.pp-mode .pp-picks { flex: 2 1 22rem; }
+.pp-names, .pp-tests { list-style: none; padding: 0; margin: 0; }
+.pp-names li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; border-top: 1px solid #eee8de; padding: .5rem 0; } .pp-names li > span:first-child { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; } .pp-names .btn { min-width: 4.5rem; background: #fff; } .pp-names .btn-outline-success:hover { background: #198754; } .pp-names .btn-outline-dark:hover { background: #212529; }
+.pp-goals { display: flex; flex-wrap: wrap; gap: .6rem; } .pp-goals > div { flex: 1 1 9rem; border: 1px solid var(--pp-line); border-radius: .8rem; padding: .5rem .8rem; } .pp-goals dt { font-weight: 600; font-size: 1rem; color: var(--pp-soft); } .pp-goals dd { margin: 0; font-size: 1.35rem; font-weight: 800; }
+.pp-test-add { display: flex; flex-direction: column; gap: .75rem; margin-bottom: 1rem; }
+.pp-tests { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr)); gap: .5rem; margin-bottom: 1rem; }
+.pp-tests button { width: 100%; min-height: 3.5rem; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .5rem; border: 1px solid var(--pp-line); border-radius: .8rem; background: #fff; padding: .5rem .75rem; text-align: left; color: inherit; font: inherit; }
+.pp-test-line { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem; border-top: 1px solid #eee8de; padding-top: .6rem; } .pp-test-line .pp-num-field:first-child { flex: 3 1 13rem; } .pp-test-line .pp-num-field { flex: 1 1 7rem; } .pp-test-line > .btn { min-width: 3.25rem; min-height: 3.1rem; }
+.pp-pairs small { font-size: 1rem; color: var(--pp-soft); } .pp-pairs td { vertical-align: middle; }

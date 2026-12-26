@@ -14,7 +14,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BACKUP_NAME, backupTime, pickToDelete } from "./backup-keep.mjs";
+import { BACKUP_NAME, backupTime, photoPlan, pickToDelete } from "./backup-keep.mjs";
 
 const here = fileURLToPath(import.meta.url);
 const root = resolve(dirname(here), "..");
@@ -79,6 +79,19 @@ function runBackupOnce() {
     }
   }
   return { code: r.status ?? 1, out, file: ok ? file : null };
+}
+
+/** Once a week: the new photos of paper, which the nightly file leaves out. A problem here never fails the backup itself. */
+function photos(target) {
+  try {
+    if (!photoPlan(readdirSync(dir), new Date()).due) return "";
+    const r = spawnSync(process.execPath, [join(root, "scripts", "backup-photos.mjs")], { encoding: "utf8", cwd: root });
+    const file = (r.stdout ?? "").match(/^PHOTOS OK: (.+)$/m)?.[1]?.trim();
+    if (r.status !== 0) return "photos of paper: NOT copied this time";
+    if (!file) return "";
+    if (target) copyFileSync(file, join(target, file.split(/[\\/]/).pop()));
+    return `photos of paper: ${sizeMb(file)} MB copied`;
+  } catch { return "photos of paper: NOT copied this time"; }
 }
 
 function sleep(ms) {
@@ -146,9 +159,10 @@ function main() {
       warn("The backup was made, but the SECOND COPY failed (Google Drive folder or USB not available). The backup is still on this PC.");
     }
   }
+  const photoNote = photos(target);
   const removedHere = prune(dir);
-  log(`OK ${run.file.split(/[\\/]/).pop()} ${sizeMb(run.file)} MB; ${copyNote}${removedHere ? `; ${removedHere} old removed here` : ""}`);
-  console.log(`Nightly backup done: ${run.file}\n${copyNote}`);
+  log(`OK ${run.file.split(/[\\/]/).pop()} ${sizeMb(run.file)} MB; ${copyNote}${photoNote ? `; ${photoNote}` : ""}${removedHere ? `; ${removedHere} old removed here` : ""}`);
+  console.log(`Nightly backup done: ${run.file}\n${copyNote}${photoNote ? `\n${photoNote}` : ""}`);
   return 0;
 }
 

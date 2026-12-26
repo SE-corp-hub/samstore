@@ -57,7 +57,7 @@ export class DataExportService {
       }),
       prisma.stockMovement.findMany({ where: { storeId, createdAt: range, type: { notIn: RESERVED_ONLY } }, orderBy: { createdAt: "asc" }, select: { createdAt: true, warehouseId: true, productId: true, type: true, delta: true, balanceAfter: true, documentType: true, note: true } }),
       prisma.stockTransfer.findMany({ where: { storeId, createdAt: range }, orderBy: { createdAt: "asc" }, select: { docNumber: true, kind: true, status: true, createdAt: true, releasedAt: true, receivedAt: true, completedAt: true, fromWarehouseId: true, toWarehouseId: true, productId: true, quantity: true, releasedQty: true, receivedQty: true, deliveredQty: true, returnedQty: true, shortQty: true, customerName: true, reason: true } }),
-      prisma.stockIn.findMany({ where: { storeId, createdAt: range }, orderBy: { createdAt: "asc" }, select: { docNumber: true, createdAt: true, locationId: true, supplierName: true, note: true, lines: { select: { productId: true, quantity: true, unitCostMinor: true } } } }),
+      prisma.stockIn.findMany({ where: { storeId, createdAt: range }, orderBy: { createdAt: "asc" }, select: { docNumber: true, createdAt: true, locationId: true, supplierName: true, note: true, paperNo: true, undoneAt: true, lines: { select: { productId: true, quantity: true, unitCostMinor: true } } } }),
       prisma.resackJob.findMany({ where: { storeId, startedAt: range }, orderBy: { startedAt: "asc" }, select: { docNumber: true, status: true, startedAt: true, finishedAt: true, locationId: true, inputProductId: true, inputQty: true, inputGrams: true, inputValueMinor: true, outputGrams: true, lossGrams: true, lossValueMinor: true, varietyChange: true, outputs: { select: { productId: true, quantity: true } }, moreInputs: { select: { productId: true, quantity: true } } } }),
       prisma.storePayableEntry.findMany({ where: { storeId, createdAt: range }, orderBy: { createdAt: "asc" }, select: { docNumber: true, createdAt: true, locationId: true, kind: true, amountMinor: true, productId: true, quantity: true, unitCostMinor: true, sourceLocationId: true, note: true } }),
       prisma.expense.findMany({ where: { storeId, spentAt: range }, orderBy: { spentAt: "asc" }, select: { spentAt: true, category: true, amountMinor: true, note: true, locationId: true, paidFromDrawer: true, voidedAt: true, voidReason: true } }),
@@ -150,10 +150,10 @@ export class DataExportService {
 
     tables.push({
       name: "Stock in",
-      columns: cols([["Date", "datetime"], ["Doc no", "text"], ["Location", "text"], ["Supplier", "text"], ["Product", "text"], ["Quantity", "number"], ["Unit", "text"], ["Unit cost", "money"], ["Total cost", "money"], ["Note", "text"]]),
+      columns: cols([["Date", "datetime"], ["Doc no", "text"], ["Location", "text"], ["Supplier", "text"], ["Product", "text"], ["Quantity", "number"], ["Unit", "text"], ["Unit cost", "money"], ["Total cost", "money"], ["Note", "text"], ["Paper no", "text"], ["Undone", "text"]]),
       rows: stockIns.flatMap((s) => s.lines.map((l): Cell[] => {
         const amount = qty(l.productId, l.quantity);
-        return [s.createdAt, s.docNumber, locName(s.locationId), s.supplierName, pName(l.productId), amount, unitOf(l.productId), pesos(l.unitCostMinor), l.unitCostMinor === null || amount === null ? null : Math.round(l.unitCostMinor * amount) / 100, s.note];
+        return [s.createdAt, s.docNumber, locName(s.locationId), s.supplierName, pName(l.productId), amount, unitOf(l.productId), pesos(l.unitCostMinor), l.unitCostMinor === null || amount === null ? null : Math.round(l.unitCostMinor * amount) / 100, s.note, s.paperNo, s.undoneAt ? "Undone" : ""];
       })),
     });
 

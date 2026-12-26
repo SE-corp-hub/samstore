@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pickToDelete, backupTime } from "./backup-keep.mjs";
+import { photoPlan, pickToDelete, backupTime } from "./backup-keep.mjs";
 
 const day = (y, m, d, hm = "2100") => `samstore-${y}${String(m).padStart(2, "0")}${String(d).padStart(2, "0")}-${hm}.dump`;
 
@@ -42,4 +42,14 @@ test("files that are not backups are never listed", () => {
 test("backupTime reads the stamp", () => {
   assert.equal(backupTime("samstore-20261022-2130.dump"), "2026-10-22 21:30");
   assert.equal(backupTime("other.dump"), null);
+});
+
+test("photos of paper: copied once a week, from where the last copy ended", () => {
+  const now = new Date(2026, 11, 26, 21, 30);
+  assert.deepEqual(photoPlan(["samstore-20261226-2130.dump"], now), { due: true, since: null, old: [] });
+  assert.equal(photoPlan(["photos-20261222-2130.copy"], now).due, false);
+  const plan = photoPlan(["photos-20261212-2131.copy", "photos-20261219-2131.copy", "photos-20260601-2130.copy", "notes.copy"], now);
+  assert.equal(plan.due, true);
+  assert.equal(plan.since.getTime(), new Date(2026, 11, 19, 21, 31).getTime());
+  assert.deepEqual(plan.old, ["photos-20260601-2130.copy"]);
 });

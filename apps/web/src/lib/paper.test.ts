@@ -1,0 +1,79 @@
+// Photo of paper: what is still open on the screen. The server settles by the same rules (apps/api/src/papers/paper-check.ts).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { headNeeds, linesNeed, newLine, progressOf, rowFits, saleTotal, type CheckLine, type KeptLine, type PaperCheck, type PaperForm } from "./paper";
+
+const line = (i: number, more: Partial<CheckLine> = {}): CheckLine => ({ i, page: 1, text: `Rice ${i}`, state: "green", what: "rice", side: "none", productId: `p${i}`, options: [], paper: 10, askNumber: false, shown: null, factor: 1, priceMinor: 100_00, amountMinor: 1000_00, why: [], customer: "", pay: "none", top: 0, bottom: 10, ...more });
+const kept = (i: number | null, more: Partial<KeptLine> = {}): KeptLine => ({ ...newLine("DELIVERY"), i, productId: `p${i}`, paper: 10, got: 10, priceMinor: 100_00, ...more });
+const form = (lines: KeptLine[], more: Partial<PaperForm> = {}): PaperForm => ({
+  supplierId: null, supplierName: "", paperNo: "", date: "", time: "", purchaseOrderId: null, makeOrder: false, toLocationId: null, kargadorId: null, reason: "", note: "", amountMinor: null, method: null, reference: "",
+  category: "", customerId: null, customerName: "", cash: null, typedPacks: null, typedLines: null, lines, sales: [], ...more,
+});
+const check = (lines: CheckLine[], more: Partial<PaperCheck> = {}): PaperCheck => ({ kind: "DELIVERY", lines, totalMinor: 2000_00, linesSumMinor: 2000_00, othersMinor: 0, sumsMatch: true, countNeeded: false, twoReaders: true, ...more });
+const on = { practice: false, loose: () => false };
+
+test("a green line is done, a yellow one waits for a number and a tap", () => {
+  const c = check([line(1), line(2, { state: "yellow", why: ["READERS"], paper: null, askNumber: true })]);
+  const before = progressOf(c, form([kept(1), kept(2, { paper: null, got: null })]), on);
+  assert.deepEqual(before.views.map((v) => v.state), ["done", "open"]);
+  assert.equal(before.views[1]!.need, "Type the number on the paper.");
+  assert.equal(progressOf(c, form([kept(1), kept(2)]), on).open, 1, "typed but not said to be right");
+  const after = progressOf(c, form([kept(1), kept(2, { ok: true })]), on);
+  assert.equal(after.open, 0);
+  assert.equal(after.provenMinor, 2000_00);
+});
+
+test("in practice every line is checked by the person, green too", () => {
+  assert.equal(progressOf(check([line(1)]), form([kept(1)]), { ...on, practice: true }).open, 1);
+  assert.equal(progressOf(check([line(1)]), form([kept(1, { ok: true })]), { ...on, practice: true }).open, 0);
+});
+
+test("a paper with no prices: the typed totals settle its lines, and only when they match", () => {
+  const c = check([line(1, { state: "yellow", why: ["COUNT"] }), line(2, { state: "yellow", why: ["COUNT"], paper: 4 })], { countNeeded: true });
+  const lines = [kept(1), kept(2, { paper: 4, got: 4 })];
+  assert.equal(progressOf(c, form(lines), on).totals, "type");
+  const wrong = progressOf(c, form(lines, { typedPacks: 15, typedLines: 2 }), on);
+  assert.deepEqual([wrong.totals, wrong.open], ["wrong", 2]);
+  const right = progressOf(c, form(lines, { typedPacks: 14, typedLines: 2 }), on);
+  assert.deepEqual([right.totals, right.open], ["right", 0]);
+});
+
+test("half a sack is not a number of sacks; half a kilo of loose rice is", () => {
+  const half = form([kept(1, { paper: 2.5, got: 2.5 })]);
+  assert.equal(progressOf(check([line(1)]), half, on).open, 1);
+  assert.equal(progressOf(check([line(1)]), half, { practice: false, loose: () => true }).open, 0);
+});
+
+test("a line that is left out asks for nothing", () => {
+  const p = progressOf(check([line(1, { state: "yellow", why: ["NAME"], productId: null })]), form([kept(1, { productId: null, skip: true })]), on);
+  assert.deepEqual([p.open, p.lines], [0, 0]);
+});
+
+test("a typed number is checked against the price and the amount of its own row", () => {
+  assert.equal(rowFits(line(1), kept(1)), true);
+  assert.equal(rowFits(line(1), kept(1, { paper: 70 })), false);
+  assert.equal(rowFits(line(1, { amountMinor: null }), kept(1)), null);
+});
+
+test("what the paper itself needs, by kind", () => {
+  const f = form([]), who = { owner: true, today: "2026-12-26" };
+  assert.deepEqual(headNeeds("UNKNOWN", f, who), ["Choose what this paper is."]);
+  assert.deepEqual(headNeeds("DELIVERY", f, who), []);
+  assert.deepEqual(headNeeds("DELIVERY", form([], { date: "2026-12-27" }), who), ["The date is in the future. Correct it."]);
+  assert.deepEqual(headNeeds("COUNT", f, who), ["Choose the date and the time of the count."]);
+  assert.deepEqual(headNeeds("SLIP", form([], { date: "2026-12-26", paperNo: "0123" }), who), []);
+  assert.deepEqual(headNeeds("CREDIT_PAYMENT", form([], { amountMinor: 500_00, customerId: "c1", method: "bank" }), who), ["Choose Cash or GCash."]);
+});
+
+test("what the lines need: a resack goes in and comes out, a cash sale says where the cash is", () => {
+  const p = (f: PaperForm) => progressOf(null, f, on);
+  const oneSide = form([kept(null, { productId: "p1", side: "in" })]);
+  assert.deepEqual(linesNeed("RESACK", oneSide, p(oneSide)), ["Mark every line as Went in or Came out."]);
+  const sale = { n: 1, written: "Aling Rosa", customerId: null, newName: "", method: "cash" as const, reference: "", skip: false };
+  const cash = form([kept(null, { productId: "p1", sale: 1, got: 2, priceMinor: 1200_00 })], { sales: [sale] });
+  assert.deepEqual(linesNeed("NOTEBOOK", cash, p(cash)), ["Choose where the cash of these sales is."]);
+  assert.equal(saleTotal(cash, 1), 2400_00);
+  const credit = { ...cash, sales: [{ ...sale, method: "utang" as const }] };
+  assert.deepEqual(linesNeed("NOTEBOOK", credit, p(credit)), ["Aling Rosa: a credit sale needs a customer."]);
+  assert.deepEqual(linesNeed("DELIVERY", form([]), p(form([]))), ["There are no lines yet. Add the rice on the paper."]);
+});
