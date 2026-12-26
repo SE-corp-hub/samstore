@@ -1,6 +1,6 @@
 {
   "about": "Sample messages of the link between Sam Store and SE Corp Hub. The SAME file is kept in both repositories (Sam Store: docs/hub-link/samples.json, the hub: test/hub-link-samples.json) and read by the tests of both. Change it in both, in the same step, and raise the link number when a field is added to an order.",
-  "link": 10,
+  "link": 11,
   "goods": {
     "store": "sam-store",
     "location": "S3",
@@ -623,6 +623,60 @@
     "refused": {
       "id": 31,
       "error": "This sale was not sent for delivery in Sam Store"
+    }
+  },
+  "pay": {
+    "about": "Money news about an order Sam Store holds (link 11): the hub offers each one in `pays`. Sam Store acts on them in this order, before the taps of the same answer, and answers each in `pays`: { id, ok: true } or { id, error }. No answer = the hub offers it again. fee: the delivery fee staff typed when they confirmed (amountMinor; the order's total follows). gcash: a cash order the customer paid by GCash instead. cash: a GCash order the customer paid in cash at the door, sent just before its Delivered tap. proof: a GCash screenshot came in (the chat, or the delivery person's photo at the door); it only goes on the order's history. received: a person saw the money arrive in GCash (amountMinor is all that came in, ref the last digits of the reference number): the payment is checked, the same as Money received in Payment review.",
+    "fee": {
+      "id": 51,
+      "store": "sam-store",
+      "orderNumber": "SAM-000013",
+      "kind": "fee",
+      "amountMinor": 5000,
+      "by": "lucy",
+      "at": "2026-12-26T02:10:00Z"
+    },
+    "proof": {
+      "id": 52,
+      "store": "sam-store",
+      "orderNumber": "SAM-000013",
+      "kind": "proof",
+      "by": "messenger customer",
+      "at": "2026-12-26T02:14:00Z"
+    },
+    "received": {
+      "id": 53,
+      "store": "sam-store",
+      "orderNumber": "SAM-000013",
+      "kind": "received",
+      "amountMinor": 295000,
+      "ref": "4821",
+      "by": "owner",
+      "at": "2026-12-26T02:20:00Z"
+    },
+    "cash": {
+      "id": 54,
+      "store": "sam-store",
+      "orderNumber": "SAM-000013",
+      "kind": "cash",
+      "by": "jun",
+      "at": "2026-12-26T05:40:00Z"
+    },
+    "gcash": {
+      "id": 55,
+      "store": "sam-store",
+      "orderNumber": "SAM-000013",
+      "kind": "gcash",
+      "by": "owner",
+      "at": "2026-12-26T05:45:00Z"
+    },
+    "done": {
+      "id": 51,
+      "ok": true
+    },
+    "refused": {
+      "id": 53,
+      "error": "This order is cancelled in Sam Store"
     }
   }
 }

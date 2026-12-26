@@ -24,6 +24,8 @@ interface QueueItem {
   externalRef?: string | null;
   customerPhone?: string | null;
   payment: { id: string; proofData: string | null; reference: string | null } | undefined;
+  /** When the customer's GCash screenshot came in the hub's chat (or the delivery person's photo at the door). */
+  proofAt?: string | null;
 }
 
 const METHOD: Record<string, string> = { gcash: "GCash", bank_transfer: "Bank transfer", cod: "Cash on delivery" };
@@ -85,7 +87,7 @@ export default function PaymentReview({ onClose, onChanged }: PaymentReviewProps
             <button type="button" className="btn-close payrev-close" onClick={onClose} aria-label="Close"></button>
           </div>
           <div className="modal-body">
-            <p className="mb-3">These customers said they paid by GCash. Open your GCash, look for the amount, then press <strong>Money received</strong>.</p>
+            <p className="mb-3">These customers said they paid by GCash. Open your GCash, look for the amount, then press <strong>Money received</strong>.{items?.some((i) => i.proofAt) ? " The ones who sent a screenshot are on top." : ""}</p>
             {err && <div className="alert alert-danger py-2" role="alert">{err}</div>}
             {items === null ? (
               <p className="text-muted" role="status">Loading…</p>
@@ -102,6 +104,9 @@ export default function PaymentReview({ onClose, onChanged }: PaymentReviewProps
                         <div className="text-muted">
                           {i.orderNumber}{i.source === "hub" ? ` · ${[i.sourcePage, i.externalRef].filter(Boolean).join(" ") || "Facebook"}` : ""} · {waited(i.createdAt)}
                         </div>
+                        {i.proofAt
+                          ? <div className="text-success fw-bold"><i className="bi bi-image me-1" aria-hidden="true"></i>Screenshot sent {waited(i.proofAt)}: check GCash now</div>
+                          : items.some((x) => x.proofAt) ? <div className="text-muted">Waiting for the customer&apos;s screenshot</div> : null}
                         {given && <div className="payrev-warn"><i className="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>Already {i.deliveryType === "pickup" ? "picked up" : "delivered"}, payment not confirmed yet</div>}
                       </div>
                       <div className="payrev-amount">

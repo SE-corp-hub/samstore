@@ -21,6 +21,7 @@ import { RegisterService } from "../registers/register.service.js";
 import { LoyaltyService } from "../loyalty/loyalty.service.js";
 import { getGateway } from "./gateway.js";
 import type { ApiError } from "@sam-store/contracts";
+import { PROOF_NOTE } from "../integrations/hub-pays.js";
 
 export type PaymentResult<T> = { ok: true; value: T } | { ok: false; error: ApiError };
 
@@ -196,7 +197,20 @@ export class PaymentsService {
         payments: { where: { type: "payment" }, orderBy: { receivedAt: "desc" }, take: 1 },
       },
     });
-    return orders.map((o) => ({
+    // A GCash screenshot the customer sent in the hub's chat (or the delivery person's photo at the door) is noted on
+    // the order's history (integrations/hub-pays.ts): those are the ones to look for in GCash first.
+    const proofs = orders.length
+      ? await prisma.orderStatusHistory.findMany({
+          where: { storeId, orderId: { in: orders.map((o) => o.id) }, reason: { startsWith: PROOF_NOTE } },
+          orderBy: { createdAt: "asc" },
+          select: { orderId: true, createdAt: true },
+        })
+      : [];
+    const proofAt = new Map(proofs.map((p) => [p.orderId, p.createdAt.toISOString()]));
+    // With a screenshot first (the one waiting longest on top), then the rest as before.
+    const at = (id: string) => proofAt.get(id) ?? "";
+    const sorted = [...orders.filter((o) => proofAt.has(o.id)).sort((a, b) => at(a.id).localeCompare(at(b.id))), ...orders.filter((o) => !proofAt.has(o.id))];
+    return sorted.map((o) => ({
       id: o.id,
       orderNumber: o.orderNumber,
       totalMinor: o.totalMinor,
@@ -210,6 +224,7 @@ export class PaymentsService {
       externalRef: o.externalRef,
       customerPhone: o.customerPhone,
       payment: o.payments[0],
+      proofAt: proofAt.get(o.id) ?? null,
     }));
   }
 

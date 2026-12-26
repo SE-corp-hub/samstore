@@ -15,6 +15,7 @@ import { type HubListIn, type HubSpecialsIn, readHubLists, readHubSpecials } fro
 import type { HubTap, HubTapApplier } from "./hub-taps.js";
 import { readTruckMove, type HubTruckApplier, type HubTruckMove } from "./hub-truck.js";
 import { type HubShort, type HubShortAnswer, type HubShortApplier, readShort } from "./hub-shorts.js";
+import { type HubPay, type HubPayApplier, readPay } from "./hub-pays.js";
 import { DROPS_MAX, type HubDrop, type HubDrops, type HubDropTap, NO_DROPS, readDropTap } from "./hub-drops.js";
 import type { HubCheckAnswer, HubCheckAsk } from "./hub-promo-check.js";
 import { type AskHubCode, readHubCode } from "./hub-code.js";
@@ -22,7 +23,7 @@ import { type AskHubCard, type HubRewardNews, readHubCard } from "./hub-suki.js"
 import { type DiscountPart, readDiscountParts } from "../domain/order-discounts.js";
 
 /** What this Sam Store understands of the hub link; sent on every call (see syncWithHub). */
-export const HUB_LINK_VERSION = 10;
+export const HUB_LINK_VERSION = 11;
 
 export const HUB_CHANNELS = ["messenger", "order_form", "comment", "live", "agent", "counter"] as const;
 
@@ -192,6 +193,8 @@ export interface HubExtras {
   codes: (keys: string[], stores: string[]) => Promise<HubRewardNews[]>;
   /** Puts the unpaid part of a delivery on the customer's credit when the hub says the customer owes it (hub-shorts.ts). */
   short: HubShortApplier;
+  /** Money news about an order from the hub: the delivery fee, a GCash screenshot, Money received, cash at the door (hub-pays.ts). */
+  pay: HubPayApplier;
   /** Counter sales that still have to be brought to the customer, for the hub's Deliveries list (hub-drops.ts). */
   drops: HubDrops;
 }
@@ -208,6 +211,7 @@ const NO_EXTRAS: HubExtras = {
   rewards: async () => [],
   codes: async () => [],
   short: async () => ({ error: "This Sam Store cannot take a delivery short yet" }),
+  pay: async () => "This Sam Store cannot take money news from the hub yet",
   drops: NO_DROPS,
 };
 
@@ -362,6 +366,15 @@ export class HubOrderService {
   async short(storeSlug: string, short: HubShort): Promise<HubShortAnswer> {
     const store = await this.stores.findBySlug(storeSlug);
     return store ? this.extras.short(store.id, short) : { error: "Store not found" };
+  }
+
+  /**
+   * Money news from the hub about one of this store's hub orders (the delivery fee, a GCash screenshot, Money
+   * received, cash at the door): null when the order is changed, else why not, in words staff read in the hub.
+   */
+  async pay(storeSlug: string, pay: HubPay): Promise<string | null> {
+    const store = await this.stores.findBySlug(storeSlug);
+    return store ? this.extras.pay(store.id, pay) : "Store not found";
   }
 
   /** Counter sales of a store still to be brought to the customer, and the ones the hub has not heard of (hub-drops.ts). */
@@ -750,6 +763,8 @@ export async function syncWithHub(
   // counter, the same way (askHubCode). 9 = a delivery paid short goes on the customer's credit here when the hub's owner
   // says the customer owes it (hub-shorts.ts). 10 = a counter sale that is brought to the customer goes on the hub's
   // Deliveries list (hub-drops.ts): the hub says it takes them by sending `dropTaps`, we send the open ones in `drops`.
+  // 11 = money news about an order (hub-pays.ts): the delivery fee typed in the hub, a GCash screenshot, Money
+  // received and cash at the door come in `pays`, and each one is answered in `pays`.
   const headers = { "x-hub-secret": secret, "content-type": "application/json", "x-samstore-link": String(HUB_LINK_VERSION) };
   link.lastTryAt = new Date().toISOString();
   try {
@@ -775,10 +790,12 @@ export async function syncWithHub(
     const shorts = Array.isArray((got as { shorts?: unknown }).shorts) ? (got as { shorts: unknown[] }).shorts.slice(0, 50) : [];
     // Taps from the hub's Deliveries list on counter sales it delivers for us (see hub-drops.ts). Only a hub that
     // takes counter deliveries sends the list, even when it is empty.
+    // Money news about orders that live here: the fee, a GCash screenshot, Money received, cash at the door (see hub-pays.ts).
+    const pays = Array.isArray((got as { pays?: unknown }).pays) ? (got as { pays: unknown[] }).pays.slice(0, 50) : [];
     const takesDrops = Array.isArray((got as { dropTaps?: unknown }).dropTaps);
     const dropTaps = takesDrops ? (got as { dropTaps: unknown[] }).dropTaps.slice(0, 50) : [];
     // Quick beat with nothing waiting: no answer, so the hub's copy of items and orders is not rewritten every 15 s.
-    if (opts.full === false && offered.length === 0 && tapped.length === 0 && trucks.length === 0 && asked.length === 0 && shorts.length === 0 && dropTaps.length === 0) {
+    if (opts.full === false && offered.length === 0 && tapped.length === 0 && trucks.length === 0 && asked.length === 0 && shorts.length === 0 && pays.length === 0 && dropTaps.length === 0) {
       link.stuck = [];
       link.lastOkAt = new Date().toISOString();
       link.lastError = null;
@@ -820,6 +837,26 @@ export async function syncWithHub(
       }
     }
     link.stuck = stuck;
+    // Money news comes before the taps: a GCash order paid in cash at the door becomes cash on delivery first, so the
+    // Delivered tap in this very answer keeps the cash. And before `updates` is built, so the same answer shows the
+    // hub the order with its new fee and payment. Each one is answered: done, or why not. One that crashed is left
+    // alone, and the hub offers it again.
+    const payAnswers: ({ id: number; ok: true } | { id: number; error: string })[] = [];
+    for (const p of pays) {
+      const id = (p as { id?: unknown } | null)?.id;
+      if (typeof id !== "number" || !Number.isSafeInteger(id)) continue;
+      const read = readPay(p);
+      if (!read) {
+        payAnswers.push({ id, error: "Sam Store could not read this money news" });
+        continue;
+      }
+      try {
+        const error = await hub.pay(read.store, read.pay);
+        payAnswers.push(error ? { id, error: error.slice(0, 300) } : { id, ok: true });
+      } catch (e) {
+        console.warn(`[sam-store] hub money news ${id}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
     // Taps come before `updates` is built, so the same answer tells the hub where each order stands now. A tap we
     // can't act on goes back with the reason; one that crashed is left alone, and the hub offers it again.
     const refusedTaps: { id: number; error: string }[] = [];
@@ -1000,7 +1037,7 @@ export async function syncWithHub(
     const answer = await send(door, {
       method: "POST",
       headers,
-      body: JSON.stringify({ results, products, kilos, updates: updates.slice(0, 200), ...(dropTapAnswers.length ? { dropTaps: dropTapAnswers } : {}), ...(drops ? { drops: drops.slice(0, DROPS_MAX), dropsWhole: drops.length <= DROPS_MAX } : {}), ...(customers.length ? { customers } : {}), ...(buys.length ? { buys } : {}), ...(rewards.length ? { rewards } : {}), ...(codes.length ? { codes } : {}), ...(refusedTaps.length ? { taps: refusedTaps } : {}), ...(truckAnswers.length ? { truck: truckAnswers } : {}), ...(shortAnswers.length ? { shorts: shortAnswers } : {}), ...(changeAnswers.length ? { changes: changeAnswers } : {}), ...(days.length ? { days } : {}) }),
+      body: JSON.stringify({ results, products, kilos, updates: updates.slice(0, 200), ...(dropTapAnswers.length ? { dropTaps: dropTapAnswers } : {}), ...(drops ? { drops: drops.slice(0, DROPS_MAX), dropsWhole: drops.length <= DROPS_MAX } : {}), ...(customers.length ? { customers } : {}), ...(buys.length ? { buys } : {}), ...(rewards.length ? { rewards } : {}), ...(codes.length ? { codes } : {}), ...(refusedTaps.length ? { taps: refusedTaps } : {}), ...(truckAnswers.length ? { truck: truckAnswers } : {}), ...(shortAnswers.length ? { shorts: shortAnswers } : {}), ...(payAnswers.length ? { pays: payAnswers } : {}), ...(changeAnswers.length ? { changes: changeAnswers } : {}), ...(days.length ? { days } : {}) }),
       signal: AbortSignal.timeout(20_000),
     });
     if (!answer.ok) throw new Error(`hub answered ${answer.status}`);
