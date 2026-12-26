@@ -34,7 +34,7 @@ export function PesoBox({ id, label, value, onChange }: { id: string; label: str
   return (
     <div className="pp-num-field">
       <label htmlFor={id}>{label}</label>
-      <input id={id} className="form-control form-control-lg" inputMode="decimal" autoComplete="off" value={text ?? (value === null ? "" : String(value / 100))}
+      <input id={id} className="form-control form-control-lg" inputMode="decimal" autoComplete="off" value={text ?? (value === null ? "" : value % 100 ? (value / 100).toFixed(2) : String(value / 100))}
         onChange={(e) => { const t = typed(e.target.value, true); setText(t); const x = toNum(t); onChange(x === null ? null : Math.round(x * 100)); }} onBlur={() => setText(null)} onFocus={(e) => e.target.select()} />
     </div>
   );
@@ -65,7 +65,7 @@ export function LineCard({ view, kind, setup, form, practice, strip, looking, fo
   const pickRice = !kept.productId || allRice || (state === "open" && why.some((w) => w === "NAME" || w === "NAME_OTHER" || w === "SIZE"));
 
   return (
-    <li className={`pp-line is-${state} ${focused ? "is-focus" : ""}`} onClick={onFocus} onFocus={onFocus}>
+    <li id={`line-${view.at}`} className={`pp-line is-${state} ${focused ? "is-focus" : ""}`} onClick={onFocus} onFocus={onFocus}>
       <div className="pp-line-top">
         <span className="pp-line-mark"><i className={`bi ${mark.icon}`} aria-hidden="true"></i>{mark.word}</span>
         {line && <span className="pp-line-text">Paper: “{line.text || "no name"}”</span>}

@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { askConfirm } from "../../lib/ask";
 import { getAdminUserId } from "../../lib/admin";
 import { cachedGet, useOffline } from "../../lib/offlineCache";
-import { dayWords, KIND_ICON, paperCall, whenWords, wordsOf, type DocRef, type PaperKind, type PaperRow, type PaperSetup } from "../../lib/paper";
+import { dayWords, hasNoNumber, KIND_ICON, paperCall, whenWords, wordsOf, type DocRef, type PaperKind, type PaperRow, type PaperSetup } from "../../lib/paper";
 import { PAPER_GO, takeStart, type PaperStart } from "../../lib/paper-go";
 import { dropPhoto, OUTBOX_EVENT, sendPhotos, waitingPhotos, type WaitingPhoto } from "../../lib/paper-outbox";
 import { toast } from "../../lib/toast";
@@ -38,6 +38,7 @@ export default function PaperPanel({ onNavigate }: { onNavigate?: (tab: string) 
   setupNow.current = setup;
 
   const loadSetup = useCallback(async (at?: string | null) => {
+    if (at) setLocationId(at); // the store chosen counts at once, also with no internet
     try {
       const s = await cachedGet<PaperSetup>(`/admin/papers/setup${at ? `?locationId=${encodeURIComponent(at)}` : ""}`);
       if (!s) { setFailed(true); return null; }
@@ -47,14 +48,14 @@ export default function PaperPanel({ onNavigate }: { onNavigate?: (tab: string) 
       return s;
     } catch { setFailed(true); return null; }
   }, []);
-  const loadList = useCallback(async (which: ListTab, store: string, before?: string) => {
-    if (!before) setRows(null);
+  const loadList = useCallback(async (which: ListTab, store: string, before?: string, quiet = false) => {
+    if (!before && !quiet) setRows(null);
     setListError(null);
     try {
       const r = await paperCall<{ papers: PaperRow[]; more: boolean }>(`?tab=${which}${store ? `&locationId=${encodeURIComponent(store)}` : ""}${before ? `&before=${encodeURIComponent(before)}` : ""}`);
       setRows((x) => (before && x ? [...x, ...r.papers] : r.papers)); setMore(r.more);
       if (which === "waiting" && !before) setWaiting(r.papers.length);
-    } catch (e) { setRows((x) => x ?? []); setListError(wordsOf(e)); }
+    } catch (e) { setRows((x) => (quiet && x ? [...x] : x ?? [])); if (!quiet) setListError(wordsOf(e)); }
   }, []);
   const loadOutbox = useCallback(() => { void waitingPhotos().then(setOutbox); }, []);
 
@@ -85,6 +86,10 @@ export default function PaperPanel({ onNavigate }: { onNavigate?: (tab: string) 
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const listing = view.at === "list";
   useEffect(() => { if (listing) void loadList(tab, storeFilter); }, [listing, tab, storeFilter, outbox.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A paper still being read turns into its real name by itself.
+  const reading = listing && !!rows?.some((r) => r.status === "READING");
+  useEffect(() => { if (!reading || offline) return; const t = setTimeout(() => { void loadList(tab, storeFilter, undefined, true); }, 8000); return () => clearTimeout(t); }, [reading, rows, offline]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!setup) return failed
     ? <section className="pp"><div className="pp-card"><p className="mb-2">The server did not answer, and this screen is not saved on this tablet yet.</p><button type="button" className="btn btn-success btn-lg" onClick={() => void loadSetup()}>Try again</button></div></section>
@@ -167,7 +172,7 @@ export default function PaperPanel({ onNavigate }: { onNavigate?: (tab: string) 
                 <button type="button" onClick={() => show({ at: "paper", id: r.id, sheetDate: null })}>
                   <i className={`bi ${KIND_ICON[r.kind] ?? "bi-file-text"}`} aria-hidden="true"></i>
                   <span className="pp-list-main">
-                    <strong>{r.documentNo ? `${r.documentNo}, ` : ""}{r.label}{r.party ? `, ${r.party}` : ""}</strong>
+                    <strong>{r.documentNo && !hasNoNumber(r.documentNo) ? `${r.documentNo}, ` : ""}{r.label}{r.party ? `, ${r.party}` : ""}{r.documentNo && hasNoNumber(r.documentNo) ? `, ${r.documentNo.replace(/^\D*(?=₱)/, "")}` : ""}</strong>
                     <span>{r.store}{r.paperNo ? `. No. ${r.paperNo}` : ""}{r.paperDate ? `. ${dayWords(r.paperDate)}` : ""}</span>
                     <small>{tab === "waiting" ? `Photo by ${r.takenBy}, ${whenWords(r.createdAt)}` : `${r.status === "KEPT_ONLY" ? "Kept" : "Saved"} by ${r.savedBy ?? r.takenBy}, ${whenWords(r.savedAt)}`}</small>
                   </span>

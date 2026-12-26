@@ -20,10 +20,11 @@ export default function PaperPhoto({ pages, focus, loading = false, note }: { pa
     const b = box.current, i = img.current;
     if (!b || !i || !focus || focus.page !== page || !i.clientHeight) return;
     const middle = ((focus.top + focus.bottom) / 200) * i.clientHeight;
-    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    b.scrollTo({ top: Math.max(0, middle - b.clientHeight / 2), behavior: calm ? "auto" : "smooth" });
-  }, [focus, page]);
-  useEffect(() => { if (focus) setPage(focus.page); }, [focus]);
+    // Any scroll here stops the page's own smooth scroll to the line, so only when the photo is not there yet, and at once.
+    const top = Math.max(0, Math.min(middle - b.clientHeight / 2, b.scrollHeight - b.clientHeight));
+    if (Math.abs(b.scrollTop - top) > 2) b.scrollTo({ top, behavior: "auto" });
+  }, [focus?.page, focus?.top, focus?.bottom, page]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (focus) setPage(focus.page); }, [focus?.page, focus?.top]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => { toFocus(); }, [toFocus, zoom, src]);
 
   const apart = (t: React.TouchList) => Math.hypot(t[0]!.clientX - t[1]!.clientX, t[0]!.clientY - t[1]!.clientY);

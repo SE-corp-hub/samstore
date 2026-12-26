@@ -130,7 +130,7 @@ function TestEditor({ paper, traps, busy, problem, onRead, onBack }: { paper: Te
       <div className="pp-side">
         <PaperPhoto pages={paper.photos} focus={null} />
         <div className="pp-main">
-          {(error || problem) && <div className="alert alert-warning" role="alert">{error ?? problem}</div>}
+          {((mode === "look" && error) || problem) && <div className="alert alert-warning" role="alert">{(mode === "look" && error) || problem}</div>}
           {busy ? <p role="status"><i className="bi bi-arrow-repeat pp-spin me-2" aria-hidden="true"></i>{busy}</p> : mode === "look" ? (
             <div className="pp-fields">
               <ul className="mb-0">{paper.readers.map((r) => <li key={r.id}>{r.label}: {r.ok ? `read in ${r.seconds} seconds` : r.error ?? "not read yet"}</li>)}</ul>
@@ -153,7 +153,8 @@ function TestEditor({ paper, traps, busy, problem, onRead, onBack }: { paper: Te
                 </div>
               ))}
               <button type="button" className="btn btn-outline-dark btn-lg" onClick={() => setLines((x) => [...x, { productId: null, quantity: null }])}><i className="bi bi-plus-lg me-2" aria-hidden="true"></i>Add a line</button>
-              <div className="pp-picks"><button type="button" className="btn btn-outline-dark btn-lg" onClick={() => setMode("look")}>Cancel</button><button type="button" className="btn btn-success btn-lg flex-grow-1" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : "This is what the paper says"}</button></div>
+              {error && <div className="alert alert-warning mb-0" role="alert">{error}</div>}
+              <div className="pp-picks"><button type="button" className="btn btn-outline-dark btn-lg" onClick={() => { setMode("look"); setError(null); }}>Cancel</button><button type="button" className="btn btn-success btn-lg flex-grow-1" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : "This is what the paper says"}</button></div>
             </div>
           )}
         </div>

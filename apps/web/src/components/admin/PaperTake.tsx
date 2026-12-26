@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { preparePhoto, PROBLEM_WORDS, type ReadyPhoto } from "../../lib/paper-image";
 import { NoAnswer, paperCall, wordsOf, type DocRef, type PaperKind, type PaperSetup } from "../../lib/paper";
 import { keepPhoto } from "../../lib/paper-outbox";
-import { isOffline } from "../../lib/offlineCache";
+import { isOffline, useOffline } from "../../lib/offlineCache";
 
 interface Props {
   setup: PaperSetup;
@@ -44,6 +44,7 @@ export default function PaperTake({ setup, locationId, kind, first, onStore, onR
   const [error, setError] = useState<string | null>(null);
   const [noStore, setNoStore] = useState(false);
   const gone = useRef(false);
+  const offline = useOffline();
   const stores = setup.stores.filter((s) => s.mine && s.mode !== "off");
   const here = setup.stores.find((s) => s.id === locationId);
 
@@ -162,7 +163,7 @@ export default function PaperTake({ setup, locationId, kind, first, onStore, onR
             ) : (
               <>
                 <div className="pp-say is-ok"><i className="bi bi-check-circle-fill" aria-hidden="true"></i><div><strong>{pages.length > 1 ? `${pages.length} pages ready.` : shown.look.problem ? "Photo ready." : "The photo is clear."}</strong>{mark && <div>{mark.sheet === "COUNT" ? "Count sheet" : "Order sheet"} for {setup.stores.find((s) => s.id === mark.locationId)?.name ?? "this store"}.{pages.length < mark.pages ? ` It has ${mark.pages} pages. Add the next page.` : ""}</div>}</div></div>
-                <button type="button" className="btn btn-success btn-lg pp-big" onClick={() => void send()}>{setup.readers ? "Read this paper" : "Use this photo"}</button>
+                <button type="button" className="btn btn-success btn-lg pp-big" onClick={() => void send()}>{offline ? "Keep it until the internet is back" : setup.readers ? "Read this paper" : "Use this photo"}</button>
                 {pages.length < setup.maxPages && <PickPhoto camera className="btn btn-outline-dark btn-lg" onFile={(f) => void look(f)}><i className="bi bi-plus-lg me-2" aria-hidden="true"></i>Next page of this paper</PickPhoto>}
                 <button type="button" className="btn btn-outline-dark btn-lg" onClick={() => setPages((x) => x.slice(0, -1))}>Take {pages.length > 1 ? `page ${pages.length}` : "it"} again</button>
               </>

@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { askConfirm } from "../../lib/ask";
 import { cachedGet } from "../../lib/offlineCache";
 import {
-  DOC_TAB, GOT_WORD, headNeeds, isAmount, isSale, linesNeed, needsSignature, newLine, NoAnswer, paperCall, PAY_WORD, PaperError, progressOf, saleTotal, wordsOf,
+  DOC_TAB, GOT_WORD, hasNoNumber, headNeeds, isAmount, isSale, linesNeed, needsSignature, newLine, NoAnswer, paperCall, PAY_WORD, PaperError, progressOf, saleTotal, wordsOf,
   type KeptLine, type LineView, type PaperDetail, type PaperForm, type PaperKind, type PaperSetup, type PaperWarning, type SaleForm, type SaveAnswer,
 } from "../../lib/paper";
 import { cutRow, openPage } from "../../lib/paper-image";
@@ -34,6 +34,7 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
   const [strips, setStrips] = useState<Record<number, string>>({});
   const [looking, setLooking] = useState<number[]>([]);
   const [focusAt, setFocusAt] = useState<number | null>(null);
+  const lineViews = useRef<LineView[]>([]); // as last drawn, for going on to the next line after a tap
   const [tried, setTried] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [warnings, setWarnings] = useState<PaperWarning[] | null>(null);
@@ -171,7 +172,7 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
     <section className="pp-card pp-done" aria-live="polite">
       <i className="bi bi-check-circle-fill" aria-hidden="true"></i>
       <h2 className="h4">Saved</h2>
-      <p className="mb-1">Write this number on the paper, then file the paper.</p>
+      <p className="mb-1">{hasNoNumber(done.no) ? "Write “Saved” on the paper, then file the paper." : "Write this number on the paper, then file the paper."}</p>
       <p className="pp-done-no">{done.no}</p>
       {done.docs.length > 1 && <p>{done.docs.map((d) => d.no).join(", ")}</p>}
       {done.asked > 0 && <p>{setup.owner ? "One question is waiting for you on this paper." : "The owner is asked about the cost or what is owed."}</p>}
@@ -199,8 +200,14 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
   const toLine = (v: LineView | undefined) => {
     if (!v) return;
     setFocusAt(v.at);
-    requestAnimationFrame(() => { const el = document.getElementById(`line-${v.at}`); el?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); el?.querySelector<HTMLElement>("input,select,button")?.focus({ preventScroll: true }); });
+    setTimeout(() => { const el = document.getElementById(`line-${v.at}`); el?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); el?.querySelector<HTMLElement>("input,select,button")?.focus({ preventScroll: true }); }, 60);
   };
+  lineViews.current = prog.views;
+  /** "This is right" goes on to the next line by itself, after a moment to see this one turn green. */
+  const onward = (at: number) => setTimeout(() => {
+    const views = lineViews.current, open = views.filter((v) => v.state === "open");
+    if (views[at] && views[at].state !== "open") toLine(open.find((v) => v.at > at) ?? open[0]);
+  }, 450);
   const next = () => {
     setTried(true);
     if (step === "what") { if (!heads.length) go(amount ? "sign" : "lines"); return; }
@@ -254,7 +261,7 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
   const focus: PhotoFocus | null = focusLine?.line && focusLine.line.bottom > focusLine.line.top ? { page: focusLine.line.page, top: focusLine.line.top, bottom: focusLine.line.bottom, tone: focusLine.state === "open" ? "ask" : "ok" } : null;
   const card = (v: LineView) => (
     <LineCard key={v.at} view={v} kind={kind as PaperKind} setup={setup} form={form} practice={detail.practice} strip={v.line ? strips[v.line.i] ?? null : null} looking={!!v.line && looking.includes(v.line.i)}
-      focused={focusAt === v.at} onFocus={() => setFocusAt(v.at)} onChange={(p) => changeLine(v.at, p)} onRemove={() => change({ lines: form.lines.filter((_, i) => i !== v.at) })} onNewSale={() => newSale(v.at)} />
+      focused={focusAt === v.at} onFocus={() => setFocusAt(v.at)} onChange={(p) => { changeLine(v.at, p); if (p.ok || p.skip) onward(v.at); }} onRemove={() => change({ lines: form.lines.filter((_, i) => i !== v.at) })} onNewSale={() => newSale(v.at)} />
   );
   const needList = step === "what" ? heads : step === "lines" && !prog.open ? lineNeeds : [];
   const stock = prog.views.filter((v) => v.state === "done" && (kind === "COUNT" || (v.kept.got ?? 0) > 0)) // a count of 0 is a count;

@@ -83,7 +83,7 @@ export function scoreTest(rows: readonly Graded[], products: readonly PaperProdu
     const rightPercent = t.lines ? Math.floor((t.right * 1000) / t.lines) / 10 : 0;
     const why: string[] = [];
     if (fixed.length < GOAL.papers) why.push(`${GOAL.papers - fixed.length} more papers to add and fix`);
-    if (traps.length < GOAL.traps) why.push(`${GOAL.traps - traps.length} of the six traps are missing`);
+    if (traps.length < GOAL.traps) why.push(`${GOAL.traps - traps.length} of the ${GOAL.traps} hard papers are missing`);
     if (timed.length < GOAL.timed) why.push(`${GOAL.timed - timed.length} more papers to time both ways`);
     else if (!faster) why.push("The photo was not faster than typing");
     if (t.wrongGreen) why.push(`${t.wrongGreen} wrong line${t.wrongGreen === 1 ? "" : "s"} turned green`);

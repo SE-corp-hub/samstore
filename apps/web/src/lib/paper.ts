@@ -213,5 +213,7 @@ export function linesNeed(kind: string, f: PaperForm, p: Progress, customers: Pa
   return out;
 }
 
+/** An expense or a credit payment has no number of its own: the app names it by its amount ("Expense ₱3,420.50"). */
+export const hasNoNumber = (no: string): boolean => /^(Expense|Payment) ₱/.test(no);
 export const saleTotal = (f: PaperForm, n: number): number => f.lines.filter((l) => l.sale === n && !l.skip).reduce((s, l) => s + Math.round((l.priceMinor ?? 0) * (l.got ?? 0)), 0);
 export const newLine = (kind: string, sale = 0): KeptLine => ({ i: null, productId: null, paper: null, got: null, skip: false, ok: false, priceMinor: null, side: kind === "RESACK" ? "in" : null, sale });

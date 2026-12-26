@@ -12,6 +12,7 @@ import { getWidget, overviewNotice, RETRY_EVERY_MS, type Notice } from "../../li
 import BarChart from "./BarChart";
 import { peso } from "../../lib/number-format";
 import CountReminder from "./CountReminder";
+import PaperWaitingCard from "./PaperWaitingCard";
 
 const toPesos = (m: number) => peso(m);
 
@@ -136,6 +137,7 @@ export default function OverviewPanel({ onNavigate, storeName }: OverviewProps) 
   return (
     <div>
       <CountReminder onNavigate={onNavigate} />
+      <PaperWaitingCard onNavigate={onNavigate} />
       <div className="d-flex justify-content-between align-items-center flex-wrap mb-3">
         <div>
           <h1 className="h4 mb-0">Good day!</h1>
