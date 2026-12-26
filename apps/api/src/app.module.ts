@@ -17,6 +17,7 @@ import { hubRewards } from "./integrations/hub-suki.js";
 import { hubTapApplier } from "./integrations/hub-taps.js";
 import { hubTruckApplier } from "./integrations/hub-truck.js";
 import { hubShortApplier } from "./integrations/hub-shorts.js";
+import { hubPayApplier } from "./integrations/hub-pays.js";
 import { hubDrops } from "./integrations/hub-drops.js";
 import { OrderAdminService } from "./admin/order-admin.service.js";
 import { PublicStoreController } from "./public/public-store.controller.js";
@@ -343,7 +344,8 @@ const CLAIM_SECRET = claimSecret(); // M11: no committed fallback (see security/
           // … and what each customer bought here, for the hub's customer cards (integrations/hub-buys.ts).
           // A delivery paid short that the customer owes goes on their credit (integrations/hub-shorts.ts).
           // A counter sale that is brought to the customer goes on the hub's Deliveries list (integrations/hub-drops.ts).
-          { ...hubExtras(prisma, (storeId, orderId, items, actorId, role) => new OrderAdminService().replaceOrderItems(storeId, orderId, items, actorId, role), (storeId, orderId) => checkPromos(prisma, askHubCheck, storeId, orderId)), buys: hubBuys(prisma), ...hubPrices(prisma), rewards: hubRewards(prisma), codes: hubRewards(prisma, "code"), short: hubShortApplier(prisma), drops: hubDrops(prisma) },
+          // Money news about an order: the fee, a GCash screenshot, Money received, cash at the door (integrations/hub-pays.ts).
+          { ...hubExtras(prisma, (storeId, orderId, items, actorId, role) => new OrderAdminService().replaceOrderItems(storeId, orderId, items, actorId, role), (storeId, orderId) => checkPromos(prisma, askHubCheck, storeId, orderId)), buys: hubBuys(prisma), ...hubPrices(prisma), rewards: hubRewards(prisma), codes: hubRewards(prisma, "code"), short: hubShortApplier(prisma), pay: hubPayApplier(prisma), drops: hubDrops(prisma) },
         ),
     },
   ],
