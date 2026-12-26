@@ -216,6 +216,7 @@ export const NAV_GROUPS: NavGroup[] = [
     tone: "stock",
     icon: "bi-boxes",
     items: [
+      { id: "papers", label: "Photo of paper", icon: "bi-camera", hint: "A receipt, count sheet or notebook page becomes an entry" },
       { id: "resack", label: "Resack", icon: "bi-arrow-repeat", hint: "Open a sack into smaller bags" },
       { id: "moves", label: "Move stock", icon: "bi-arrow-left-right", hint: "Send rice from one store to another" },
       { id: "returns", label: "Customer returns", icon: "bi-arrow-return-left", hint: "Rice a customer brought back" },
@@ -322,7 +323,7 @@ export function toneFor(id: string): NavTone {
 
 // 2026-11-12 (one screen per job): Agent orders opens from Orders (a switch at the top), and Analytics
 // (platform-wide trends) is for the platform admin only; Purchases and Store Link are hidden (see NAV_GROUPS).
-const OWNER_TABS = ["overview", "pos", "preorders", "orders", "utang", "products", "inventory", "cash", "expenses", "team", "customers", "reports", "settings", "warehouses", "approvals", "moves", "returns", "resack", "drafts", "kargadors", "pasok", "truck", "purchaseorders", "utangrice", "bilangin", "storereport", "profit", "payable", "ulat", "export", "storeprices", "zreads", "whatican", "promos"];
+const OWNER_TABS = ["overview", "pos", "preorders", "orders", "utang", "products", "inventory", "cash", "expenses", "team", "customers", "reports", "settings", "warehouses", "approvals", "papers", "moves", "returns", "resack", "drafts", "kargadors", "pasok", "truck", "purchaseorders", "utangrice", "bilangin", "storereport", "profit", "payable", "ulat", "export", "storeprices", "zreads", "whatican", "promos"];
 
 /** Tab visibility per staff role (GET-level permissions from live API probes). */
 export const TABS_BY_ROLE: Record<string, string[]> = {
@@ -336,13 +337,13 @@ export const TABS_BY_ROLE: Record<string, string[]> = {
   // 2026-11-20 (owner's ask "hide reports on staff"): no report screens for staff — no Reports, Today,
   // Closing & stock, Store report, Money or Z-reads. Staff close the day on Count ("Close the store")
   // or with Close day on POS, so they do not need the Closing screen.
-  STAFF: ["pos", "preorders", "orders", "utang", "products", "inventory", "cash", "expenses", "customers", "countersettings", "moves", "returns", "resack", "drafts", "kargadors", "pasok", "utangrice", "bilangin", "whatican", "promos"],
+  STAFF: ["pos", "preorders", "orders", "utang", "products", "inventory", "cash", "expenses", "customers", "countersettings", "papers", "moves", "returns", "resack", "drafts", "kargadors", "pasok", "utangrice", "bilangin", "whatican", "promos"],
   SALES_AGENT: ["agent", "overview", "orders", "customers", "reports"],
   DELIVERY: [],
   // 2026-12-13 (owner's ask): the Inventory manager — stock work at ONE store, no selling, no money, no
   // reports, no settings. Truck arrived, Adjust and Porters setup stay with the owner and managers. The
   // server refuses the rest too (TENANT_ROLES.STOCK). Home is its own screen (InventoryHome).
-  INVENTORY: ["inventory", "pasok", "moves", "resack", "bilangin", "drafts", "mypin", "whatican"],
+  INVENTORY: ["inventory", "papers", "pasok", "moves", "resack", "bilangin", "drafts", "mypin", "whatican"],
 };
 
 /** 2026-12-13: the stock-only login (one store, no money). */
@@ -425,8 +426,20 @@ export function hasNoStoreYet(role: string): boolean {
   return (role === "MANAGER" || role === "STAFF" || role === "INVENTORY") && !homeLocation();
 }
 
+/** Photo of paper (2026-12-26): only the owner sees it in the menu while it is off at the login's store. Saved, so the menu is right before the server answers. */
+const PAPERS_KEY = "sam.papersOn";
+let papersOn: boolean | undefined;
+export function setPapersOn(on: boolean): void {
+  papersOn = on;
+  try { if (on) window.localStorage.setItem(PAPERS_KEY, "1"); else window.localStorage.removeItem(PAPERS_KEY); } catch { /* private window: right again once the server answers */ }
+}
+function arePapersOn(): boolean {
+  if (papersOn === undefined) { try { papersOn = typeof window !== "undefined" && window.localStorage.getItem(PAPERS_KEY) === "1"; } catch { papersOn = false; } }
+  return !!papersOn;
+}
+
 export function allowedTabs(role: string): string[] {
-  const tabs = TABS_BY_ROLE[role] ?? [];
+  const tabs = (TABS_BY_ROLE[role] ?? []).filter((t) => t !== "papers" || isOwnerRole(role) || arePapersOn());
   // A manager with no store yet: the server refuses the whole-business screens, so the menu does not offer them.
   if (hasNoStoreYet(role)) return tabs.filter((t) => !WHOLE_BUSINESS_TABS.includes(t));
   if (!isStoreLogin(role)) return tabs;

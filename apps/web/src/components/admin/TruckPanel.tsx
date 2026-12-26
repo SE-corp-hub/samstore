@@ -13,6 +13,7 @@ import { adminHeaders } from "../../lib/admin";
 import { toast } from "../../lib/toast";
 import { peso } from "../../lib/number-format";
 import { printSlip, type Slip } from "../../lib/slip-print";
+import { takePaperTruck } from "../../lib/paper-go";
 import SignaturePad from "./SignaturePad";
 
 interface Loc { id: string; name: string; code: string | null; type: string; isActive: boolean; isDefault?: boolean }
@@ -23,7 +24,7 @@ interface PreOrder { id: string; orderNumber: string; customerName: string; stat
 interface Line { productId: string; good: string; damaged: string; price: string } // price: pesos typed, "" = the store's price
 interface Cat { priceMinor: number; floorMinor: number }
 interface Cust { id: string; name: string }
-interface Draft { poId: string; supplier: string; lines: Line[]; unloadId: string; sellId: string; given: string[]; shelf: Record<string, Record<string, string>> }
+interface Draft { poId: string; supplier: string; lines: Line[]; unloadId: string; sellId: string; given: string[]; shelf: Record<string, Record<string, string>>; paperId?: string }
 interface Summary {
   sellingName: string; unloadName: string; purchaseOrder: { docNumber: string } | null; supplierName: string | null;
   lines: { productId: string; name: string; good: number; damaged: number; short: number; toCustomers: number }[];
@@ -61,6 +62,8 @@ export default function TruckPanel({ onNavigate }: { role?: string; onNavigate?:
   const [storeName, setStoreName] = useState("");
   const [loaded, setLoaded] = useState(false);
 
+  // Photo of paper (2026-12-26): the lines were checked beside the photo of the receipt; finishing files that paper too.
+  const [paperId, setPaperId] = useState("");
   const [poId, setPoId] = useState("");
   const [supplier, setSupplier] = useState("");
   const [lines, setLines] = useState<Line[]>([{ productId: "", good: "", damaged: "", price: "" }]);
@@ -108,10 +111,17 @@ export default function TruckPanel({ onNavigate }: { role?: string; onNavigate?:
   useEffect(() => {
     if (!loaded || restored.current) return;
     restored.current = true;
+    const paper = takePaperTruck();
+    if (paper) {
+      const o = orders.find((x) => x.id === paper.purchaseOrderId);
+      setPaperId(paper.paperId); setPoId(o?.id ?? ""); setSupplier(paper.supplierName); setUnloadId(paper.locationId); setGiven(new Set()); setShelf({});
+      setLines(paper.lines.map((l) => ({ productId: l.productId, good: String(l.good), damaged: "", price: "" })));
+      return;
+    }
     const d = readDraft();
     if (!d) return;
     if (d.poId && !orders.some((o) => o.id === d.poId)) { writeDraft(null); return; }
-    setPoId(d.poId); setSupplier(d.supplier); setLines(d.lines.length ? d.lines.map((l) => ({ ...l, price: l.price ?? "" })) : lines);
+    setPaperId(d.paperId ?? ""); setPoId(d.poId); setSupplier(d.supplier); setLines(d.lines.length ? d.lines.map((l) => ({ ...l, price: l.price ?? "" })) : lines);
     if (locations.some((l) => l.id === d.unloadId)) setUnloadId(d.unloadId);
     if (!homeId && locations.some((l) => l.id === d.sellId)) setSellId(d.sellId);
     setGiven(new Set(d.given.filter((id) => preorders.some((o) => o.id === id))));
@@ -121,10 +131,10 @@ export default function TruckPanel({ onNavigate }: { role?: string; onNavigate?:
   const started = !!poId || !!supplier.trim() || lines.some((l) => l.productId || l.good || l.damaged || l.price);
   useEffect(() => {
     if (!restored.current) return;
-    writeDraft(started ? { poId, supplier, lines, unloadId, sellId, given: [...given], shelf } : null);
-  }, [started, poId, supplier, lines, unloadId, sellId, given, shelf]);
+    writeDraft(started ? { poId, supplier, lines, unloadId, sellId, given: [...given], shelf, ...(paperId ? { paperId } : {}) } : null);
+  }, [started, paperId, poId, supplier, lines, unloadId, sellId, given, shelf]);
   const startOver = () => {
-    writeDraft(null);
+    writeDraft(null); setPaperId("");
     setPoId(""); setLines([{ productId: "", good: "", damaged: "", price: "" }]); setSupplier(""); setGiven(new Set()); setShelf({}); setSig(null); setSigKey((k) => k + 1);
     setNewOpen(false); setNewQty({}); setError(null);
   };
@@ -247,7 +257,7 @@ export default function TruckPanel({ onNavigate }: { role?: string; onNavigate?:
       lines: lines.map((l) => ({ productId: l.productId, good: n(l.good), damaged: n(l.damaged) })),
       preorders: waiting.filter((o) => given.has(o.id)).map((o) => o.id),
       shelves: Object.entries(shelf).flatMap(([productId, m]) => Object.entries(m).filter(([, v]) => n(v) > 0).map(([locationId, v]) => ({ locationId, productId, quantity: n(v) }))),
-      signatures: [{ signerKind: "STAFF", imagePng: sig }],
+      signatures: [{ signerKind: "STAFF", imagePng: sig }], ...(paperId ? { paperId } : {}),
     };
     const r = await fetch(`${API_URL}/admin/truck`, { method: "POST", headers: { ...adminHeaders(), "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
     const d = (r ? await r.json().catch(() => null) : null) as ApiBody | null;
@@ -282,6 +292,12 @@ export default function TruckPanel({ onNavigate }: { role?: string; onNavigate?:
     <div className="truck-ui" style={{ fontSize: 18, maxWidth: 760 }}>
       <h1 className="h4 mb-1">Truck arrived</h1>
       <p className="text-muted mb-3">Count the truck once: what customers take from the truck, and what goes on each shelf.</p>
+      {paperId && !done && (
+        <div className="alert alert-info d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <span><i className="bi bi-camera me-2" aria-hidden="true"></i>These lines are from the photo of the receipt. When you finish, the paper is filed with this truck&rsquo;s number.</span>
+          <button type="button" className="btn btn-outline-dark" onClick={() => setPaperId("")}>Not from this paper</button>
+        </div>
+      )}
       {started && !done && (
         <div className="truck-draft d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
           <span><i className="bi bi-cloud-check me-1" aria-hidden="true"></i>Saved on this tablet. You can open other screens and come back.</span>
