@@ -79,7 +79,7 @@ export default function PaperWhat({ detail, setup, form, busy, onChange, onKind,
       {known && !change ? (
         <div className="pp-kind-now">
           <i className={`bi ${KIND_ICON[kind] ?? "bi-file-text"}`} aria-hidden="true"></i>
-          <div><strong>{known.label}</strong><div>{detail.locationName}{detail.written?.store && detail.written.store !== detail.locationName ? `. The paper says ${detail.written.store}.` : ""}</div></div>
+          <div><strong>{known.label}</strong><div>{detail.locationName}</div></div>
           <button type="button" className="btn btn-outline-dark" onClick={() => setChange(true)}>Change</button>
         </div>
       ) : (

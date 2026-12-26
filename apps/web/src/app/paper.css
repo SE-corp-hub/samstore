@@ -167,7 +167,10 @@
 .pp-table { background: #fff; } .pp-table td:not(:first-child), .pp-table th:not(:first-child) { text-align: right; } .pp-table .is-off td { background: var(--pp-amber-bg); font-weight: 600; }
 
 @media (max-width: 575.98px) {
-  .pp-bar .btn { flex: 0 1 auto; min-width: 0; } .pp-bar .btn-success { flex: 1 1 11rem; } .pp-bar .progress-text { flex-basis: 100%; }
+  .pp-bar .btn { flex: 0 1 auto; min-width: 0; } .pp-bar .btn-success { flex: 1 1 8rem; } .pp-bar .progress-text { flex-basis: 100%; }
+  /* One row of steps: the others keep their number, and screen readers still hear their names. */
+  .pp-head .close-steps li:not([aria-current]) .t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .pp-photo-note { white-space: normal; line-height: 1.2; } .pp-photo-note.is-many { visibility: hidden; height: 0; }
   /* A phone has no room for the photo and the line together: each line shows its own row of the paper. */
   .pp-line { scroll-margin-top: .75rem; }
   .pp-strip { overflow-x: auto; } .pp-strip img { width: 34rem; max-width: none; max-height: none; }

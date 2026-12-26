@@ -195,6 +195,9 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
   const steps: { id: Step; label: string }[] = [{ id: "what", label: "What it is" }, ...(amount ? [] : [{ id: "lines" as const, label: "Check" }]), { id: "sign", label: needsSignature(kind) ? "Sign" : "Save" }];
   const nowAt = steps.findIndex((s) => s.id === step);
   const readOnly = !!holder;
+  // The wrong store would put the rice in the wrong place, so this stays in sight on every step.
+  const otherStore = detail.written?.store && detail.written.store !== detail.locationName ? detail.written.store : null;
+  const otherId = otherStore && !detail.docs.length ? setup.stores.find((s) => s.name === otherStore && s.mine && s.mode !== "off")?.id ?? null : null;
   const cost = detail.check?.lines.some((l) => typeof l.amountMinor === "number") ?? false;
 
   const toLine = (v: LineView | undefined) => {
@@ -271,12 +274,16 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
       <div className="pp-head">
         <button type="button" className="btn btn-link px-0" onClick={onBack}><i className="bi bi-chevron-left me-1" aria-hidden="true"></i>Papers</button>
         <ol className="close-steps" aria-label="Steps">
-          {steps.map((s, i) => <li key={s.id} className={i < nowAt ? "done" : ""} aria-current={i === nowAt ? "step" : undefined}><span className="n" aria-hidden="true">{i < nowAt ? <i className="bi bi-check-lg"></i> : i + 1}</span>{s.label}</li>)}
+          {steps.map((s, i) => <li key={s.id} className={i < nowAt ? "done" : ""} aria-current={i === nowAt ? "step" : undefined}><span className="n" aria-hidden="true">{i < nowAt ? <i className="bi bi-check-lg"></i> : i + 1}</span><span className="t">{s.label}</span></li>)}
         </ol>
       </div>
       {holder && <div className="pp-say is-info" role="status"><i className="bi bi-person-fill" aria-hidden="true"></i><div><strong>{holder} is checking this paper.</strong><div>You can look. It opens for you when they are done.</div></div></div>}
       {status === "SAVING" && <div className="pp-say is-ask" role="status"><i className="bi bi-exclamation-triangle-fill" aria-hidden="true"></i><div><strong>The last save was cut off.</strong><div>Tap Save again. What is already saved is not saved twice.</div></div></div>}
       {detail.docs.length > 0 && <div className="pp-say is-info"><i className="bi bi-info-circle-fill" aria-hidden="true"></i><div>Already saved from this paper: {detail.docs.map((d) => d.no).join(", ")}.</div></div>}
+      {otherStore && (
+        <div className="pp-say is-ask" role="status"><i className="bi bi-exclamation-triangle-fill" aria-hidden="true"></i><div className="flex-grow-1"><strong>The paper says {otherStore}, but this is for {detail.locationName}.</strong><div>{isAmount(kind) || isSale(kind) ? "It is saved at" : "The rice goes to"} the store chosen here.</div>
+          {!readOnly && otherId && <button type="button" className="btn btn-outline-dark mt-2" disabled={busy} onClick={() => void reKind({ locationId: otherId })}>Change to {otherStore}</button>}</div></div>
+      )}
       {step !== "sign" && detail.notes.map((n) => <div key={n} className="pp-say is-info"><i className="bi bi-info-circle-fill" aria-hidden="true"></i><div>{n}</div></div>)}
 
       <div className={`pp-side ${step === "sign" ? "is-sign" : ""}`}>

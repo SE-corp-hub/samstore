@@ -425,7 +425,11 @@ async function asksFor(w: Work): Promise<PaperAsk[]> {
       : `${p.name}: the paper says ${peso(l.priceMinor)}, the app says ${used > 0 ? peso(used) : "no cost yet"}. Update the cost?`;
     asks.push({ id: `cost-${p.id}`, type: "COST", productId: p.id, name: p.name, paperMinor: l.priceMinor, appMinor: used, ...(on ? { orderId: order! } : {}), text, state: "open" });
   }
-  if (!order && !w.form.makeOrder) asks.push({ id: "owe", type: "OWE", text: `Add this delivery${w.form.supplierName ? ` from ${w.form.supplierName}` : ""} to what you owe?`, state: "open" });
+  if (!order && !w.form.makeOrder) {
+    // What came, at the paper's prices, so the owner sees how much it is. Not when a price is missing.
+    const came = w.lines.filter((l) => l.got > 0), sum = came.every((l) => l.priceMinor) ? came.reduce((t, l) => t + Math.round(l.got * (l.priceMinor ?? 0)), 0) : 0;
+    asks.push({ id: "owe", type: "OWE", text: `Add this delivery${w.form.supplierName ? ` from ${w.form.supplierName}` : ""} to what you owe?${sum ? ` At the paper's prices it is ${peso(sum)}.` : ""}`, state: "open" });
+  }
   return asks;
 }
 

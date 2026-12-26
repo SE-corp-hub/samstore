@@ -38,7 +38,7 @@ export default function PaperPhoto({ pages, focus, loading = false, note }: { pa
             {pages.map((_, i) => <button key={i} type="button" className="btn btn-outline-dark" aria-pressed={page === i + 1} onClick={() => setPage(i + 1)}>{i + 1}</button>)}
           </div>
         )}
-        <span className="pp-photo-note">{note}</span>
+        <span className={`pp-photo-note ${pages.length > 1 ? "is-many" : ""}`}>{note}</span>
         <button type="button" className="btn btn-outline-dark" aria-label="Smaller" disabled={zoom <= 1} onClick={() => step(-1)}><i className="bi bi-zoom-out" aria-hidden="true"></i></button>
         <button type="button" className="btn btn-outline-dark" aria-label="Bigger" disabled={zoom >= STEPS[STEPS.length - 1]!} onClick={() => step(1)}><i className="bi bi-zoom-in" aria-hidden="true"></i></button>
       </div>
