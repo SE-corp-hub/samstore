@@ -5,8 +5,9 @@
 // because a suggested number is too easy to accept.
 
 import { useState } from "react";
-import { GOT_WORD, isSale, noCredit, PAY_WORD, rowFits, unitOf, WHY_WORDS, type KeptLine, type LineView, type PaperCheck, type PaperForm, type PaperKind, type PaperSetup, type Progress, type SaleForm, type SalePay } from "../../lib/paper";
+import { GOT_WORD, isSale, newRice, noCredit, PAY_WORD, rowFits, unitOf, WHY_WORDS, type KeptLine, type LineView, type PaperCheck, type PaperForm, type PaperKind, type PaperSetup, type Progress, type SaleForm, type SalePay } from "../../lib/paper";
 import { peso } from "../../lib/number-format";
+import { NewItemForm } from "./BentaPanel";
 
 /** The paper's own words are only shown where they are not the app's name already. */
 const plain = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -49,12 +50,15 @@ interface LineProps {
   /** The one line in doubt that is open now; the others wait as short rows, so there is one question at a time. */
   current: boolean;
   onFocus: () => void; onOpen: () => void; onChange: (patch: Partial<KeptLine>) => void; onRemove: () => void; onNewSale: () => void;
+  /** The paper's store, and what to do with a rice that was just added to the app for this line. */
+  locationId: string; onNewRice: (productId: string) => Promise<void>;
 }
 
-export function LineCard({ view, of, kind, setup, form, practice, strip, looking, focused, current, onFocus, onOpen, onChange, onRemove, onNewSale }: LineProps) {
+export function LineCard({ view, of, kind, setup, form, practice, strip, looking, focused, current, onFocus, onOpen, onChange, onRemove, onNewSale, locationId, onNewRice }: LineProps) {
   const { line, kept, state, at } = view;
   const [wide, setWide] = useState(!view.line && !view.kept.productId); // a line the person adds stays open while they type
   const [allRice, setAllRice] = useState(false);
+  const [adding, setAdding] = useState(false); // a rice the app does not have yet
   const p = setup.products.find((x) => x.id === kept.productId);
   const loose = !!p?.loose, unit = unitOf(p);
   const two = kind === "DELIVERY"; // the paper's number and what really came are both kept
@@ -74,6 +78,9 @@ export function LineCard({ view, of, kind, setup, form, practice, strip, looking
   const pickRice = !kept.productId || allRice || (state === "open" && why.some((w) => w === "NAME" || w === "NAME_OTHER" || w === "SIZE"));
   // The price was read and fits: one box less to look at. "Change" still shows it.
   const priceBox = isSale(kind) || (two && setup.owner && setup.cost && (wide || !line || !kept.priceMinor || why.some((w) => w === "PRICE_FAR" || w === "NO_COST" || w === "LINE_SUM")));
+  // New rice comes in with a delivery, or is found by a count. The stock-only login sees no prices, so others add it.
+  const canAdd = kind === "DELIVERY" || kind === "COUNT";
+  const addRice = canAdd && setup.money ? <button type="button" className="btn btn-lg btn-outline-dark" onClick={() => setAdding(true)}><i className="bi bi-plus-lg me-1" aria-hidden="true"></i>Add a new item</button> : null;
   const right = () => { onChange({ ok: true }); setWide(false); setAllRice(false); };
 
   if (!open) return (
@@ -112,25 +119,34 @@ export function LineCard({ view, of, kind, setup, form, practice, strip, looking
             <img src={strip} alt={`This row on the paper: ${line?.text ?? ""}`} />
           </figure>
         )}
-        {pickRice ? (
+        {adding ? (
+          <NewItemForm preorder via="PAPER" locationId={locationId} start={newRice(line, kept)} onCancel={() => setAdding(false)}
+            onDone={async (made) => { if (made?.productId) await onNewRice(made.productId); setAdding(false); setAllRice(false); }} />
+        ) : pickRice ? (
           <div>
             <div className="form-label" id={`${id}-rice`}>Which rice is it?</div>
             {options.length > 0 && !allRice && (
               <div className="pp-picks" role="group" aria-labelledby={`${id}-rice`}>
                 {options.map((o) => { const x = setup.products.find((q) => q.id === o); return x ? <button key={o} type="button" className={`btn btn-lg ${kept.productId === o ? "btn-dark" : "btn-outline-dark"}`} aria-pressed={kept.productId === o} onClick={() => onChange({ productId: o, ok: false })}>{kept.productId === o && <i className="bi bi-check-lg me-1" aria-hidden="true"></i>}{x.name}</button> : null; })}
                 <button type="button" className="btn btn-lg btn-outline-dark" onClick={() => setAllRice(true)}>Another rice</button>
+                {addRice}
               </div>
             )}
             {(options.length === 0 || allRice) && (
+              <div className="pp-picks">
               <select className={`form-select form-select-lg ${kept.productId ? "" : "pp-ask"}`} aria-labelledby={`${id}-rice`} value={kept.productId ?? ""} onChange={(e) => onChange({ productId: e.target.value || null, ok: false })}>
                 <option value="">Choose the rice</option>
                 {setup.products.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
               </select>
+              {addRice}
+              </div>
             )}
+            {canAdd && !setup.money && <p className="pp-soft mt-2 mb-0">Not in the list? Ask the owner or the store manager to add it first.</p>}
           </div>
         ) : (
           <div className="pp-rice"><strong>{p?.name}</strong><button type="button" className="btn btn-outline-dark" onClick={() => setAllRice(true)}>Another rice</button></div>
         )}
+        {!adding && <>
         <div className="pp-line-nums">
           <NumBox id={`${id}-paper`} label={two ? `On the paper (${unit})` : `${GOT_WORD[kind]} (${unit})`} value={kept.paper} loose={loose} placeholder="Type it" ask={kept.paper === null} onChange={setPaper} />
           {two && <NumBox id={`${id}-got`} label={`You got (${unit})`} value={kept.got} loose={loose} stepper onChange={(got) => onChange({ got })} />}
@@ -162,6 +178,7 @@ export function LineCard({ view, of, kind, setup, form, practice, strip, looking
             ? <button type="button" className="btn btn-success btn-lg" disabled={!kept.productId || kept.paper === null || kept.got === null} onClick={right}><i className="bi bi-check-lg me-1" aria-hidden="true"></i>This is right</button>
             : <button type="button" className={`btn btn-lg ${line ? "btn-outline-dark" : "btn-success"}`} disabled={state !== "done"} onClick={() => { setWide(false); setAllRice(false); }}>{line ? "Close" : "Done"}</button>}
         </div>
+        </>}
         {practice && line?.state === "green" && !kept.ok && <p className="pp-soft mb-0">This store is in Practice, so the right lines need your tap too.</p>}
       </div>
     </li>

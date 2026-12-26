@@ -17,7 +17,7 @@
 //   POST  /admin/papers/:id/keep                 Already counted, keep the paper only
 //   POST  /admin/papers/:id/cancel               Throw away
 //   POST  /admin/papers/:id/undo                 Undo this paper (same day, owner or manager)
-//   POST  /admin/papers/:id/asks/:ask            the owner's Yes or No
+//   POST  /admin/papers/:id/asks/:ask            the owner's Yes or No { yes, priceMinor? (the new selling price) }
 //   …     /admin/papers/settings, /names, /test  owner only: the switch per store, the written names, the paper test
 
 import { Body, Controller, Delete, Get, Headers, HttpException, HttpStatus, Param, Patch, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
@@ -28,7 +28,8 @@ import { requireUser, resolveTenant, TENANT_ROLES } from "../auth/tenant-context
 import { loadActor } from "../people/people.service.js";
 import { signaturesFrom } from "../people/signature-input.js";
 import { addPage, cancelPaper, keepDraft, keepOnly, newPaper, openPaper, paperDetail, paperListOf, paperPhoto, paperSetup, paperWaiting, readPaper, setKind, zoomPaper } from "./paper.service.js";
-import { answerAsk, savePaper, truckLines, undoPaper } from "./paper-save.js";
+import { answerAsk } from "./paper-asks.js";
+import { savePaper, truckLines, undoPaper } from "./paper-save.js";
 import { addTestPaper, answerWrittenName, dropTestPaper, photoSettings, readTestPaper, savePhotoSettings, saveTestPaper, testDetail, testList, writtenNames } from "./paper-test.js";
 
 const STATUS: Record<ApiError["type"], HttpStatus> = {
@@ -197,6 +198,6 @@ export class PaperController {
   @Post(":id/asks/:ask")
   async ask(@Req() req: R, @Param("id") id: string, @Param("ask") ask: string, @Body() body: Body_, @Headers("x-store-id") h?: string) {
     const { storeId, actor } = await this.ctx(req, h);
-    return unwrap(await answerAsk(storeId, actor, id, ask, body?.yes === true));
+    return unwrap(await answerAsk(storeId, actor, id, ask, body?.yes === true, body?.priceMinor));
   }
 }

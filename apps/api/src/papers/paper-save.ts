@@ -14,24 +14,23 @@ import { closedDay } from "../day/day-gate.js";
 import { CountService } from "../counts/count.service.js";
 import { ExpensesService } from "../expenses/expenses.service.js";
 import { LoyaltyService } from "../loyalty/loyalty.service.js";
-import { nextDocNumber, requestApproval, type Actor, type SignatureInput } from "../people/people.service.js";
-import { cacheBust, cacheKey } from "../persistence/ttl-cache.js";
+import { requestApproval, type Actor, type SignatureInput } from "../people/people.service.js";
 import { prisma } from "../persistence/prisma-repositories.js";
 import { txOptions } from "../persistence/tx-options.js";
 import { PosService } from "../pos/pos.service.js";
 import { PurchaseOrderService } from "../purchase-orders/purchase-order.service.js";
-import { applyReceipt } from "../purchase-orders/receive.js";
 import { ResackService } from "../resack/resack.service.js";
 import { BentaService, type BentaInput } from "../selling/benta.service.js";
 import { TransferFlowService } from "../transfers/transfer-flow.service.js";
 import { UtangService } from "../utang/utang.service.js";
 import { learnWord } from "../voice/voice-pos.service.js";
+import { addSupplier, asksFor, isNew, knownSupplier, paperRef, perRice, peso, suppliersLike, undoPrices } from "./paper-asks.js";
 import { settle, type PaperCheck, type SettledLine } from "./paper-check.js";
 import { formFrom, type PaperForm, type PaperSaleForm } from "./paper-form.js";
 import { AMOUNT_KINDS, isOwnerLogin, isOwnerOrManager, isPaperKind, KIND_LABEL, kindRefusal, photoMode, type PaperKind } from "./paper-kinds.js";
 import { bare, type PaperProduct } from "./paper-names.js";
 import {
-  conflict, forbidden, heldRefusal, invalid, missing, paperFor, paperProducts, trustForm, UNDO_KINDS, walkInsCovered, WORKING_MS, type DocRef, type KeptReading, type PaperAsk, type PaperResult,
+  conflict, forbidden, heldRefusal, invalid, paperFor, paperProducts, trustForm, UNDO_KINDS, walkInsCovered, WORKING_MS, type DocRef, type KeptReading, type PaperAsk, type PaperResult,
 } from "./paper.service.js";
 
 const credit = new CreditService(), benta = new BentaService(), counts = new CountService(), flow = new TransferFlowService(), resacks = new ResackService(), orders = new PurchaseOrderService();
@@ -39,20 +38,17 @@ const utang = new UtangService(), expenses = new ExpensesService(), pos = new Po
 
 /** Something to look at before saving. The person says "Save anyway" (the code comes back in `accept`) or goes back. */
 export interface PaperWarning {
-  code: "DATE" | "DIRECTION" | "SAME_NO" | "SAME_LINES" | "SAME_PAPER" | "RECENT" | "COUNTED" | "BELOW_COST" | "WALKINS" | "SAME_SALE" | "SAME_AMOUNT";
+  code: "DATE" | "DIRECTION" | "NEW_SUPPLIER" | "SAME_NO" | "SAME_LINES" | "SAME_PAPER" | "RECENT" | "COUNTED" | "BELOW_COST" | "WALKINS" | "SAME_SALE" | "SAME_AMOUNT";
   text: string;
   doc?: DocRef;
 }
 export type SaveAnswer = { saved: true; docs: DocRef[]; no: string; next: string | null; asked: number } | { saved: false; warnings: PaperWarning[] };
 
-const peso = (minor: number) => `₱${(minor / 100).toLocaleString("en-PH", { minimumFractionDigits: minor % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
 const day = (ymd: string) => new Date(`${ymd}T12:00:00+08:00`).toLocaleDateString("en-PH", { timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric" });
 const dayOf = (d: Date) => day(manilaDate(d));
 const unit = (p: PaperProduct | undefined, n: number) => (p?.loose ? `${n} kg` : `${n}`);
 /** What the services count in: packs, or grams for kilo rice. */
 const stockQty = (p: PaperProduct, n: number) => (p.loose ? Math.round(n * 1000) : n);
-/** The paper's own short mark in a note, to find its records again. */
-export const paperRef = (id: string) => id.slice(-6).toUpperCase();
 
 /** When the paper happened. No time written: noon, but never later than now. */
 export function paperTime(form: Pick<PaperForm, "date" | "time">, now = new Date()): Date {
@@ -66,19 +62,6 @@ interface Work {
   signatures: SignatureInput[]; at: Date;
   /** The first try was cut off half-way: look for records it already made. */
   retry: boolean;
-}
-
-/** One row per rice: a rice written on two lines is added up (its price then is the average, so the amount stays the same). */
-function perRice(lines: readonly SettledLine[]): { productId: string; got: number; priceMinor: number | null }[] {
-  const by = new Map<string, { productId: string; got: number; sum: number; priced: boolean }>();
-  for (const l of lines) {
-    if (l.got <= 0) continue;
-    const r = by.get(l.productId) ?? { productId: l.productId, got: 0, sum: 0, priced: true };
-    r.got = Math.round((r.got + l.got) * 1000) / 1000;
-    if (l.priceMinor === null) r.priced = false; else r.sum += l.priceMinor * l.got;
-    by.set(l.productId, r);
-  }
-  return [...by.values()].map((r) => ({ productId: r.productId, got: r.got, priceMinor: r.priced && r.got > 0 ? Math.round(r.sum / r.got) : null }));
 }
 
 // ───────────────────────── is it ready? ─────────────────────────
@@ -164,6 +147,8 @@ async function warningsFor(w: Work): Promise<PaperWarning[]> {
 
   if (kind === "DELIVERY") {
     const supplier = form.supplierName.trim();
+    const like = isNew(form) ? await suppliersLike(storeId, supplier) : [];
+    if (like.length) out.push({ code: "NEW_SUPPLIER", text: `“${supplier}” is not on the supplier list, but ${like.map((x) => x.name).join(" and ")} ${like.length === 1 ? "is" : "are"}. If it is the same supplier, go back and choose it. Save anyway makes a new one.` });
     const sameSupplier = supplier ? { supplierName: { equals: supplier, mode: "insensitive" as const } } : {};
     // A Stock in made by hand has no paper key; SQL leaves empty ones out of a NOT, so they are named.
     const other = { storeId, undoneAt: null, OR: [{ paperKey: null }, { NOT: { paperKey: { startsWith: `${paper.id}:` } } }] };
@@ -190,7 +175,7 @@ async function warningsFor(w: Work): Promise<PaperWarning[]> {
     if (counted) out.push({ code: "COUNTED", text: `${nameOf(counted.productId)} was counted on ${dayOf(counted.countedAt!)} (${counted.count.docNumber}). If these sacks were already there, the count has them.`, doc: { n: 1, type: "COUNT", id: counted.count.id, no: counted.count.docNumber } });
     if (isOwnerLogin(w.actor.role)) {
       const high = rice.filter((r) => r.priceMinor !== null && (products.get(r.productId)?.priceMinor ?? 0) > 0 && r.priceMinor >= products.get(r.productId)!.priceMinor);
-      if (high.length) out.push({ code: "BELOW_COST", text: `The new cost is not below the selling price: ${high.map((r) => `${nameOf(r.productId)} costs ${peso(r.priceMinor!)}, sells at ${peso(products.get(r.productId)!.priceMinor)}`).join("; ")}.` });
+      if (high.length) out.push({ code: "BELOW_COST", text: `The new cost is not below the selling price: ${high.map((r) => `${nameOf(r.productId)} costs ${peso(r.priceMinor!)}, sells at ${peso(products.get(r.productId)!.priceMinor)}`).join("; ")}.${!form.purchaseOrderId && high.some((r) => r.priceMinor !== products.get(r.productId)!.costMinor) ? " After you save, the app asks for the new selling price." : ""}` });
     }
   }
   if (kind === "COUNT") {
@@ -448,30 +433,6 @@ async function stepsFor(w: Work): Promise<Step[]> {
 
 // ───────────────────────── after the save ─────────────────────────
 
-/**
- * What only the owner can answer: a cost on the paper that is not the one used, and a receipt that nobody owes yet.
- * With a supplier order the order's agreed cost was used, also when the owner saved it, so the owner is asked too.
- */
-async function asksFor(w: Work): Promise<PaperAsk[]> {
-  const owner = isOwnerLogin(w.actor.role), order = w.form.purchaseOrderId;
-  if (w.kind !== "DELIVERY" || (owner && !order)) return [];
-  const agreed = new Map(order ? (await prisma.purchaseOrderLine.findMany({ where: { orderId: order, storeId: w.storeId }, select: { productId: true, unitCostMinor: true, order: { select: { docNumber: true } } } })).map((l) => [l.productId, l]) : []);
-  const asks: PaperAsk[] = [];
-  for (const l of perRice(w.lines)) {
-    const p = w.products.get(l.productId)!, on = agreed.get(l.productId), used = on?.unitCostMinor ?? p.costMinor;
-    if (!l.priceMinor || l.priceMinor === used) continue;
-    const text = on ? `${p.name}: the paper says ${peso(l.priceMinor)}, the order ${on.order.docNumber} says ${peso(used)}. Use the paper's cost, also for what you owe?`
-      : `${p.name}: the paper says ${peso(l.priceMinor)}, the app says ${used > 0 ? peso(used) : "no cost yet"}. Update the cost?`;
-    asks.push({ id: `cost-${p.id}`, type: "COST", productId: p.id, name: p.name, paperMinor: l.priceMinor, appMinor: used, ...(on ? { orderId: order! } : {}), text, state: "open" });
-  }
-  if (!order && !w.form.makeOrder) {
-    // What came, at the paper's prices, so the owner sees how much it is. Not when a price is missing.
-    const came = w.lines.filter((l) => l.got > 0), sum = came.every((l) => l.priceMinor) ? came.reduce((t, l) => t + Math.round(l.got * (l.priceMinor ?? 0)), 0) : 0;
-    asks.push({ id: "owe", type: "OWE", text: `Add this delivery${w.form.supplierName ? ` from ${w.form.supplierName}` : ""} to what you owe?${sum ? ` At the paper's prices it is ${peso(sum)}.` : ""}`, state: "open" });
-  }
-  return asks;
-}
-
 /** A name the person had to choose for: offered to the owner as a new "Also called" name (the owner says Yes or No). */
 async function learnNames(w: Work): Promise<void> {
   const check = w.paper.check as unknown as PaperCheck | null;
@@ -488,7 +449,12 @@ async function learnNames(w: Work): Promise<void> {
 const mainDoc = (docs: DocRef[]): DocRef | null => docs.find((d) => d.type !== "PURCHASE_ORDER") ?? docs[0] ?? null;
 
 async function finish(w: Work, docs: DocRef[], settled: { different: boolean; wrongGreen: number }, practice: boolean): Promise<SaveAnswer> {
-  const main = mainDoc(docs), asks = await asksFor(w);
+  // The owner typed a new supplier: it goes on the list. From anyone else the owner is asked first.
+  if (w.kind === "DELIVERY" && isOwnerLogin(w.actor.role) && isNew(w.form)) {
+    const supplier = await addSupplier(prisma, w.storeId, w.form.supplierName);
+    if (supplier) w.form = { ...w.form, supplierId: supplier.id, supplierName: supplier.name };
+  }
+  const main = mainDoc(docs), asks = await asksFor(w, docs);
   const kept = await prisma.paperScan.findUnique({ where: { id: w.paper.id }, select: { kept: true } });
   await prisma.$transaction(async (tx) => {
     await tx.paperScan.update({ where: { id: w.paper.id }, data: {
@@ -537,7 +503,9 @@ async function prepare(storeId: string, actor: Actor, id: string, input: unknown
   const place = await prisma.warehouse.findFirst({ where: { id: p.locationId, storeId, isActive: true }, select: { photoPaper: true } });
   if (!place) return invalid("This store is closed.");
   const practice = photoMode(place.photoPaper) === "practice";
-  const form = trustForm(formFrom(input), p, actor.role);
+  let form = trustForm(formFrom(input), p, actor.role);
+  const known = p.kind === "DELIVERY" && isNew(form) ? await knownSupplier(prisma, storeId, form.supplierName) : null; // typed, but it is on the list
+  if (known) form = { ...form, supplierId: known.id, supplierName: known.name };
   const products = new Map((await paperProducts(storeId, p.locationId)).map((x) => [x.id, x]));
   const check = p.check as unknown as PaperCheck | null;
   const amount = AMOUNT_KINDS.includes(p.kind);
@@ -645,85 +613,6 @@ export async function saveWithTruck<T extends { id: string; docNumber: string }>
   }
 }
 
-// ───────────────────────── the owner's answers ─────────────────────────
-
-export async function answerAsk(storeId: string, actor: Actor, id: string, askId: string, yes: boolean): Promise<PaperResult<{ asks: PaperAsk[]; docNumber: string | null }>> {
-  if (!isOwnerLogin(actor.role)) return forbidden("Only the owner answers this.");
-  const p = await prisma.paperScan.findFirst({ where: { id, storeId } });
-  if (!p) return missing();
-  if (p.undoneAt) return conflict("This paper was undone.");
-  let docNumber: string | null = null;
-  const r = await prisma.$transaction(async (tx): Promise<PaperResult<PaperAsk[]>> => {
-    await tx.$queryRaw`SELECT id FROM "PaperScan" WHERE id = ${id} FOR UPDATE`; // two taps: the second sees the first's answer
-    const now = (await tx.paperScan.findUniqueOrThrow({ where: { id }, select: { asks: true } })).asks as unknown as PaperAsk[];
-    const ask = now.find((a) => a.id === askId);
-    if (!ask) return missing("Question not found");
-    if (ask.state !== "open") return { ok: true, value: now };
-    if (yes && ask.type === "COST") {
-      const product = await tx.product.findFirst({ where: { id: ask.productId, storeId }, select: { id: true, costMinor: true } });
-      if (!product || !ask.paperMinor) return missing("This rice is no longer in the app.");
-      if (ask.orderId) {
-        const agreed = await orderCost(tx, p, ask.orderId, product.id, ask.paperMinor);
-        if (!agreed.ok) return agreed;
-      }
-      if (product.costMinor !== ask.paperMinor) {
-        await tx.priceHistory.create({ data: { storeId, productId: product.id, warehouseId: p.locationId, field: "COST", oldMinor: product.costMinor, newMinor: ask.paperMinor, source: "PURCHASE", reason: `${p.documentNo ?? "Paper"} (photo)`, changedById: actor.userId } });
-        await tx.product.update({ where: { id: product.id }, data: { costMinor: ask.paperMinor } });
-      }
-    }
-    if (yes && ask.type === "OWE") {
-      const owed = await oweIt(tx, p, actor);
-      if (!owed.ok) return owed;
-      docNumber = owed.value;
-    }
-    const next = now.map((a) => (a.id === askId ? { ...a, state: yes ? "yes" as const : "no" as const } : a));
-    await tx.paperScan.update({ where: { id }, data: { asks: next as unknown as Prisma.InputJsonValue } });
-    await tx.auditLog.create({ data: { storeId, actorType: "USER", actorId: actor.userId, action: "paper.answer", entityType: "PaperScan", entityId: id, after: { ask: ask.id, yes, ...(docNumber ? { order: docNumber } : {}) } } });
-    return { ok: true, value: next };
-  }, txOptions());
-  if (!r.ok) return r;
-  await cacheBust(cacheKey("products", storeId));
-  return { ok: true, value: { asks: r.value, docNumber } };
-}
-
-/** The paper's cost replaces the order's agreed one, so what is owed follows the receipt. Not when the order also came before at the old cost. */
-async function orderCost(tx: Prisma.TransactionClient, p: PaperScan, orderId: string, productId: string, costMinor: number): Promise<PaperResult<null>> {
-  const { storeId } = p, stockInIds = (p.docs as unknown as DocRef[]).filter((d) => d.type === "STOCK_IN").map((d) => d.id);
-  const line = await tx.purchaseOrderLine.findFirst({ where: { orderId, storeId, productId }, select: { id: true, unitCostMinor: true, receivedQty: true, order: { select: { docNumber: true } } } });
-  if (!line) return missing("This rice is no longer on that supplier order.");
-  const here = await tx.stockInLine.aggregate({ where: { stockInId: { in: stockInIds }, poLineId: line.id }, _sum: { quantity: true } });
-  if (line.receivedQty !== (here._sum.quantity ?? 0)) return conflict(`${line.order.docNumber} was also received another time at ${peso(line.unitCostMinor)}, so its cost stays. Tap No, and settle the difference with the supplier.`);
-  await tx.purchaseOrderLine.update({ where: { id: line.id }, data: { unitCostMinor: costMinor } });
-  await tx.stockInLine.updateMany({ where: { stockInId: { in: stockInIds }, poLineId: line.id }, data: { unitCostMinor: costMinor } });
-  return { ok: true, value: null };
-}
-
-/** "Add this to what you owe": a supplier order for exactly what this paper's Stock in received, already complete. */
-async function oweIt(tx: Prisma.TransactionClient, p: PaperScan, actor: Actor): Promise<PaperResult<string>> {
-  const { storeId } = p, docs = p.docs as unknown as DocRef[], form = formFrom(p.kept);
-  const truck = docs.find((d) => d.type === "TRUCK");
-  const ins = await tx.stockIn.findMany({ where: { storeId, undoneAt: null, purchaseOrderId: null, ...(truck ? { truckId: truck.id } : { id: { in: docs.filter((d) => d.type === "STOCK_IN").map((d) => d.id) } }) }, select: { id: true, docNumber: true, locationId: true, lines: { select: { id: true, productId: true, quantity: true, unitCostMinor: true } } } });
-  if (!ins.length) return conflict("This delivery is already on a supplier order.");
-  const name = form.supplierName.trim() || p.partyName?.trim() || "";
-  const supplier = form.supplierId ? await tx.supplier.findFirst({ where: { id: form.supplierId, storeId }, select: { id: true, name: true } })
-    : name.length >= 2 ? (await tx.supplier.findFirst({ where: { storeId, name: { equals: name, mode: "insensitive" } }, select: { id: true, name: true } })) ?? (await tx.supplier.create({ data: { storeId, name }, select: { id: true, name: true } })) : null;
-  if (!supplier) return invalid("This paper has no supplier name. Make the order on Supplier orders.");
-  const price = new Map(perRice((form.lines as SettledLine[]).filter((l) => !l.skip && l.productId && l.got)).map((l) => [l.productId, l.priceMinor]));
-  const lines = ins.flatMap((d) => d.lines.map((l) => ({ ...l, cost: price.get(l.productId) || l.unitCostMinor || 0 })));
-  if (lines.some((l) => l.cost <= 0)) return invalid("A price is missing on this paper and in the app. Type the cost on Products first.");
-  const docNumber = await nextDocNumber(tx, storeId, "PO");
-  const by = new Map<string, { productId: string; quantity: number; unitCostMinor: number }>();
-  for (const l of lines) { const x = by.get(l.productId); if (x) x.quantity += l.quantity; else by.set(l.productId, { productId: l.productId, quantity: l.quantity, unitCostMinor: l.cost }); }
-  const order = await tx.purchaseOrder.create({
-    data: { storeId, docNumber, supplierId: supplier.id, supplierName: supplier.name, locationId: ins[0]!.locationId, status: "OPEN", note: `From paper${form.paperNo ? ` ${form.paperNo}` : ""} (${paperRef(p.id)}), received as ${ins.map((d) => d.docNumber).join(", ")}`, createdById: actor.userId, lines: { create: [...by.values()].map((l) => ({ storeId, ...l })) } },
-    select: { id: true, lines: { select: { id: true, productId: true, quantity: true } } },
-  });
-  await applyReceipt(tx, storeId, order.id, order.lines.map((l) => ({ poLineId: l.id, quantity: l.quantity })));
-  await tx.stockIn.updateMany({ where: { id: { in: ins.map((d) => d.id) } }, data: { purchaseOrderId: order.id, supplierName: supplier.name } });
-  for (const l of lines) await tx.stockInLine.update({ where: { id: l.id }, data: { poLineId: order.lines.find((o) => o.productId === l.productId)!.id } });
-  return { ok: true, value: docNumber };
-}
-
 // ───────────────────────── Undo this paper ─────────────────────────
 
 const FIX_IT: Partial<Record<PaperKind, string>> = {
@@ -763,6 +652,7 @@ export async function undoPaper(storeId: string, actor: Actor, id: string): Prom
     const made = await prisma.purchaseOrder.findFirst({ where: { storeId, status: "OPEN", note: { contains: `(${paperRef(id)}), received as` } }, select: { id: true } });
     if (made) await orders.cancel(storeId, actor.userId, made.id);
   }
+  await undoPrices(storeId, actor, p);
   // The photo may be used again: the paper is right, only what was typed was wrong.
   await prisma.paperScan.update({ where: { id }, data: { undoneAt: new Date(), undoneById: actor.userId, photoHash: null, asks: [] } });
   await prisma.auditLog.create({ data: { storeId, actorType: "USER", actorId: actor.userId, action: "paper.undo", entityType: "PaperScan", entityId: id, after: { docs: docs.map((d) => d.no) } } });

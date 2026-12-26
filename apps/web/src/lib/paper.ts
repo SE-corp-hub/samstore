@@ -33,10 +33,11 @@ export interface PaperForm {
   typedPacks: number | null; typedLines: number | null; lines: KeptLine[]; sales: SaleForm[];
 }
 export interface DocRef { n: number; type: string; id: string; no: string }
-export interface PaperAsk { id: string; type: "COST" | "OWE"; text: string; state: "open" | "yes" | "no" }
+/** A question for the owner. PRICE: `appMinor` is the selling price now, `offerMinor` the one offered, `chosenMinor` the one the owner said Yes to. */
+export interface PaperAsk { id: string; type: "COST" | "OWE" | "SUPPLIER" | "PRICE"; text: string; state: "open" | "yes" | "no"; appMinor?: number; costMinor?: number; offerMinor?: number; chosenMinor?: number }
 export interface PaperDetail {
   id: string; kind: PaperKind | "UNKNOWN"; kindLabel: string; status: "READING" | "WAITING" | "SAVING" | "SAVED" | "KEPT_ONLY" | "CANCELLED"; locationId: string; locationName: string; locationCode: string | null;
-  practice: boolean; pages: number[]; photo: boolean; check: PaperCheck | null; form: PaperForm; notes: string[]; written: { store: string | null; date: string; party: string; note: string; /** A move whose paper says the rice came to this very store. */ toHere: boolean } | null; zoom: number[];
+  practice: boolean; pages: number[]; photo: boolean; check: PaperCheck | null; form: PaperForm; notes: string[]; written: { store: string | null; date: string; party: string; note: string; /** A move whose paper says the rice came to this very store. */ toHere: boolean; /** Suppliers or customers with a name almost like the written one. */ like: string[] } | null; zoom: number[];
   /** The reader sees another kind than the one chosen, or none is chosen yet. `who`: only these may save that kind. */
   looksLike: { kind: PaperKind; label: string; who: string | null } | null;
   docs: DocRef[]; asks: PaperAsk[]; different: boolean; documentNo: string | null; takenBy: string; createdAt: string; savedBy: string | null; savedAt: string | null; undoneBy: string | null; undoneAt: string | null;
@@ -86,7 +87,7 @@ export const WHY_WORDS: Record<Why, string> = {
   LINE_SUM: "Number times price is not the amount on this line. Type the number you see.",
   TOTAL_SUM: "The lines do not add up to the paper's total. Check this line.",
   COUNT: "No total on the paper proves this number. Look at the photo.",
-  NAME: "This name is not in the app. Choose the rice.",
+  NAME: "This name is not in the app. Choose the rice, or add it.",
   NAME_OTHER: "The two readers read two different names. Choose the rice.",
   SIZE: "25kg or 5kg is not written. Choose which one.",
   PRICE_FAR: "The price is far from the usual one. Check it on the paper.",
@@ -279,11 +280,43 @@ export function totalNote(kind: string, check: PaperCheck | null, f: PaperForm, 
   return `The paper's total is ${peso(paper)}. ${order ? `The pre-order uses the app's prices: ${peso(saved)}.` : owe ? `What you owe is recorded as ${peso(saved)}, for the rice you got.${more ? " Hauling, a discount and an old balance are not in it." : ""}` : `${f.sales.length === 1 ? "The sale is" : "The sales are"} saved as ${peso(saved)}.${more ? " A discount, a delivery fee and an old balance are not in it." : ""} If a customer paid another price, change the price on the line.`}`;
 }
 
+/** A supplier that is typed, not chosen from the list. */
+export const newSupplier = (kind: string, f: PaperForm, suppliers: PaperSetup["suppliers"] = []): string | null => {
+  const name = f.supplierName.trim();
+  return kind === "DELIVERY" && !f.supplierId && name.length >= 2 && !suppliers.some((s) => s.name.trim().toLowerCase() === name.toLowerCase()) ? name : null;
+};
+
+/** The costs this delivery changes, old and new, for the one who may see costs. Not when a supplier order already says the cost. */
+export function newCosts(kind: string, f: PaperForm, products: PaperProduct[]): { id: string; name: string; was: number; now: number; priceMinor: number }[] {
+  if (kind !== "DELIVERY" || f.purchaseOrderId) return [];
+  const by = new Map<string, { got: number; sum: number; priced: boolean }>();
+  for (const l of f.lines) {
+    if (l.skip || !l.productId || !l.got) continue;
+    const r = by.get(l.productId) ?? { got: 0, sum: 0, priced: true };
+    r.got += l.got; if (l.priceMinor) r.sum += l.priceMinor * l.got; else r.priced = false;
+    by.set(l.productId, r);
+  }
+  return [...by].flatMap(([id, r]) => {
+    const p = products.find((x) => x.id === id), now = Math.round(r.sum / r.got);
+    return p && typeof p.costMinor === "number" && r.priced && now !== p.costMinor ? [{ id, name: p.name, was: p.costMinor, now, priceMinor: p.priceMinor }] : [];
+  });
+}
+
+/** What a rice the app does not have starts with: the name and the size as written, and the price as its cost. */
+export function newRice(line: CheckLine | null, kept: KeptLine): { name: string; kilos: string; cost: string } {
+  const text = (line?.text ?? "").replace(/\s+/g, " ").trim(), size = /\b(\d+(?:\.\d+)?)\s*(?:kgs?|kilos?|kls?|k)\b\.?/i.exec(text) ?? /\s(5|10|25|50)$/.exec(text);
+  const kilos = size ? size[1]! : "25", bare = (size ? text.replace(size[0], " ") : text).replace(/\s+/g, " ").trim();
+  return { name: bare ? `${bare} ${kilos}kg`.slice(0, 80) : "", kilos, cost: kept.priceMinor ? String(kept.priceMinor / 100) : "" };
+}
+
 /** What Save will do, said beside the signature, so nobody signs for something else. */
-export function saveDoes(kind: string, f: PaperForm, o: { store: string; to: string; today?: string }): string {
+export function saveDoes(kind: string, f: PaperForm, o: { store: string; to: string; today?: string; owner?: boolean; suppliers?: PaperSetup["suppliers"] }): string {
   const today = o.today ?? todayManila(), old = !!f.date && f.date !== today, amount = peso(f.amountMinor ?? 0);
   switch (kind) {
-    case "DELIVERY": return `The stock of ${o.store} goes up. ${f.purchaseOrderId ? "What you owe follows the supplier order." : f.makeOrder ? "A supplier order is made, so what you owe is recorded." : "What you owe stays the same."}`;
+    case "DELIVERY": {
+      const fresh = newSupplier(kind, f, o.suppliers);
+      return `The stock of ${o.store} goes up. ${f.purchaseOrderId ? "What you owe follows the supplier order." : f.makeOrder ? "A supplier order is made, so what you owe is recorded." : "What you owe stays the same."}${fresh ? o.owner ? ` ${fresh} is added to your supplier list.` : ` The owner is asked to add ${fresh} to the supplier list.` : ""}`;
+    }
     case "COUNT": return "The numbers go to the Count screen. You finish the count there, and only then does the stock change.";
     case "MOVE": return `The stock of ${o.store} goes down and the stock of ${o.to} goes up.`;
     case "RESACK": return `At ${o.store}, the rice that went in leaves the stock and the rice that came out is added.`;

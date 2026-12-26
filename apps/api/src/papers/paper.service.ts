@@ -28,7 +28,11 @@ export const forbidden = (message: string): { ok: false; error: ApiError } => ({
 export const missing = (message = "Paper not found"): { ok: false; error: ApiError } => ({ ok: false, error: { type: "not_found", message } });
 
 export interface DocRef { n: number; type: string; id: string; no: string }
-export interface PaperAsk { id: string; type: "COST" | "OWE"; productId?: string; name?: string; paperMinor?: number; appMinor?: number; orderId?: string; text: string; state: "open" | "yes" | "no" }
+/** A question for the owner. COST: `appMinor` is the cost used, `wasMinor` the one before this paper. PRICE: `appMinor` is the selling price now, `offerMinor` the one offered, `chosenMinor` the one the owner said Yes to. */
+export interface PaperAsk {
+  id: string; type: "COST" | "OWE" | "SUPPLIER" | "PRICE"; productId?: string; name?: string; orderId?: string; text: string; state: "open" | "yes" | "no";
+  paperMinor?: number; appMinor?: number; wasMinor?: number; costMinor?: number; offerMinor?: number; chosenMinor?: number;
+}
 /** What each reader answered, with the short ids they were given. Never changed after, except by a closer look. */
 export interface KeptReading { pair: PhotoPair; first: Read<PaperAnswer>; second: Read<SecondAnswer>; products: Record<string, string>; stores: Record<string, string>; zoomed: number[] }
 
@@ -386,13 +390,16 @@ export async function paperDetail(storeId: string, actor: Actor, id: string) {
   const says = a ? r!.stores[a.store] : undefined; // the store written on the paper
   const saysName = !says ? null : says === p.locationId ? place?.name ?? null : (await prisma.warehouse.findFirst({ where: { id: says, storeId }, select: { name: true } }))?.name ?? null;
   const check = p.check as unknown as PaperCheck | null;
+  // A written name that is almost one on the list: offered to choose, never chosen by the app.
+  const whose = p.status !== "WAITING" || !a?.party ? null : p.kind === "DELIVERY" || p.kind === "SUPPLIER_PAYMENT" ? "suppliers" as const : p.kind === "ORDER" || p.kind === "CREDIT_PAYMENT" ? "customers" as const : null;
+  const like = whose ? matchPerson(a!.party, (await people(storeId))[whose]).options.slice(0, 3) : [];
   const holder = p.status === "WAITING" ? heldBy(p, actor.userId) : null;
   const body = {
     id: p.id, kind: p.kind, kindLabel: isPaperKind(p.kind) ? KIND_LABEL[p.kind] : "Paper", status: p.status, locationId: p.locationId, locationName: place?.name ?? "", locationCode: place?.code ?? null,
     practice: photoMode(place?.photoPaper) === "practice", pages: photos.map((x) => x.page), photo: photos.length > 0 && seesPhoto(actor, p),
     check, form: p.kept ? formFrom(p.kept) : { ...EMPTY_FORM }, notes: p.notes as string[],
     /** What the paper says about itself, to show beside the form. */
-    written: a ? { store: saysName, date: a.date_written, party: a.party, note: a.note, toHere: r!.stores[a.to_store] === p.locationId } : null,
+    written: a ? { store: saysName, date: a.date_written, party: a.party, note: a.note, toHere: r!.stores[a.to_store] === p.locationId, like } : null,
     /** The reader sees another kind than the one chosen (or none is chosen yet). `who`: this login may not save that kind, and these may. */
     looksLike: a && isPaperKind(a.kind) && a.kind !== p.kind ? { kind: a.kind, label: KIND_LABEL[a.kind], who: !kindRefusal(actor.role, a.kind) ? null : a.kind === "SUPPLIER_PAYMENT" ? "the owner" : "the owner or a manager" } : null,
     zoom: p.status === "WAITING" && r && !r.zoomed.length && check ? linesToZoom(check) : [],

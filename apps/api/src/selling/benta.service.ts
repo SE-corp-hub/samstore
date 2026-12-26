@@ -1009,9 +1009,10 @@ export class BentaService {
             const say = (n: number) => (p && isLoose(p) ? formatKilos(n) : `${n}`);
             throw new StepError(conflict(`Only ${say(left)} of the ${say(l.quantity)} ${p?.name ?? "item"} are still here, so ${doc.docNumber} cannot be undone. Correct it with a count.`));
           }
-          // The cost this Stock in set goes back, unless someone changed it again since.
+          // The cost this Stock in set goes back, unless someone changed it again or the rice came in again at that cost since.
           const set = await tx.priceHistory.findFirst({ where: { storeId, productId: l.productId, field: "COST", source: "PURCHASE", reason: doc.docNumber }, orderBy: { createdAt: "desc" }, select: { oldMinor: true, newMinor: true } });
-          if (set) {
+          const again = set && await tx.stockInLine.findFirst({ where: { storeId, productId: l.productId, unitCostMinor: set.newMinor, stockIn: { undoneAt: null, createdAt: { gt: doc.createdAt } } }, select: { id: true } });
+          if (set && !again) {
             const back = await tx.product.updateMany({ where: { id: l.productId, storeId, costMinor: set.newMinor }, data: { costMinor: set.oldMinor } });
             if (back.count) await tx.priceHistory.create({ data: { storeId, productId: l.productId, warehouseId: doc.locationId, field: "COST", oldMinor: set.newMinor, newMinor: set.oldMinor, source: "PURCHASE", reason: `${doc.docNumber} undone`, changedById: actor.userId } });
           }

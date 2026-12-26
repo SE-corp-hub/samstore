@@ -125,6 +125,10 @@ html[data-text-size] .pp :is(.form-control, .form-select):focus { border-color: 
 .pp-kinds .btn { display: flex; align-items: center; gap: .6rem; text-align: left; } .pp-kinds .bi { font-size: 1.3rem; }
 .pp-picks { display: flex; flex-wrap: wrap; gap: .5rem; }
 .pp-picks .btn small { display: block; font-size: 1rem; font-weight: 400; } .pp-picks.has-notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr)); }
+.pp-near { margin-top: .6rem; } .pp-near > span { display: block; font-weight: 700; margin-bottom: .35rem; }
+.pp-costs { list-style: none; margin: .35rem 0; padding: 0; } .pp-costs li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; padding: .2rem 0; } .pp-costs b { white-space: nowrap; }
+.pp-price-ask { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .35rem 1rem; margin-top: .6rem; } .pp-price-ask .pp-num-field { flex: 0 1 15rem; } .pp-price-ask .pp-soft { padding-bottom: .7rem; }
+.pp-line-wide > .card { max-width: none !important; } .pp-line-wide > .card .btn-group .btn { padding-inline: .25rem; overflow-wrap: normal; }
 .pp-two, .pp-sale-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .75rem; }
 .pp-row, .pp-line-nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10.5rem, 100%), 1fr)); gap: .75rem; align-items: end; }
 .pp-num-field { display: flex; flex-direction: column; gap: .3rem; flex: 1 1 11rem; min-width: 0; font-weight: 700; font-size: 1.05rem; }

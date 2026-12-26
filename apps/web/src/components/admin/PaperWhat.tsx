@@ -37,20 +37,25 @@ function When({ form, onChange, time, label, need, needTime }: { form: PaperForm
   );
 }
 
-/** A supplier or a customer: from the list, or typed when the list does not have the name. */
-function Who({ id, label, list, value, name, written, typed, onPick }: { id: string; label: string; list: { id: string; name: string }[]; value: string | null; name: string; written: string; typed: boolean; onPick: (id: string | null, name: string) => void }) {
-  const [other, setOther] = useState(typed && !value && !!name);
+/** A supplier or a customer: from the list, or a new one, typed. `like`: names on the list almost like the written one. */
+function Who({ id, label, list, value, name, written, typed, like, hint, onPick }: { id: string; label: string; list: { id: string; name: string }[]; value: string | null; name: string; written: string; typed: "supplier" | "customer" | null; like: string[]; /** What happens with a new name. */ hint?: string; onPick: (id: string | null, name: string) => void }) {
+  const [other, setOther] = useState(!!typed && !value && !!name);
+  const near = value ? [] : list.filter((x) => like.includes(x.id));
   return (
+    <div>
     <div className="pp-two">
       <label className="pp-num-field" htmlFor={id}>{label}{written ? ` (paper: “${written}”)` : ""}
         <select id={id} className={`form-select form-select-lg ${!value && !other ? "pp-ask" : ""}`} value={value ?? (other ? "other" : "")}
           onChange={(e) => { const v = e.target.value; setOther(v === "other"); if (v === "other") onPick(null, name || written); else onPick(v || null, list.find((x) => x.id === v)?.name ?? ""); }}>
           <option value="">Choose</option>
           {list.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-          {typed && <option value="other">Not in the list</option>}
+          {typed && <option value="other">+ New {typed}</option>}
         </select>
       </label>
-      {typed && other && !value && <label className="pp-num-field" htmlFor={`${id}-name`}>Type the name<input id={`${id}-name`} className="form-control form-control-lg" maxLength={80} value={name} onChange={(e) => onPick(null, e.target.value)} /></label>}
+      {typed && other && !value && <label className="pp-num-field" htmlFor={`${id}-name`}>New {typed}&rsquo;s name<input id={`${id}-name`} className="form-control form-control-lg" maxLength={80} value={name} onChange={(e) => onPick(null, e.target.value)} /></label>}
+    </div>
+    {near.length > 0 && <div className="pp-near" role="group" aria-label="A name on the list like this one"><span>On your list there is a name like it. Is it this one?</span><div className="pp-picks">{near.map((x) => <button key={x.id} type="button" className="btn btn-lg btn-outline-dark" onClick={() => { setOther(false); onPick(x.id, x.name); }}>{x.name}</button>)}</div></div>}
+    {typed && other && !value && name.trim().length >= 2 && hint && <p className="pp-soft mt-2 mb-0">{hint}</p>}
     </div>
   );
 }
@@ -67,7 +72,7 @@ export default function PaperWhat({ detail, setup, form, busy, onChange, onKind,
   const [picked, setPicked] = useState(false); // the person said what it is, so the app does not ask about it again
   const pick = (x: PaperKind) => { setPicked(true); setChange(false); onKind(x); };
   const stores = setup.stores.filter((s) => s.mine && s.mode !== "off");
-  const party = detail.written?.party ?? "", found = foundWords(kind, detail.check, form);
+  const party = detail.written?.party ?? "", like = detail.written?.like ?? [], found = foundWords(kind, detail.check, form);
   const orders = setup.orders.filter((o) => !form.supplierId || !o.supplierId || o.supplierId === form.supplierId);
   const k = (...x: PaperKind[]) => (x as string[]).includes(kind);
   const order = (id: string | null, make: boolean) => {
@@ -117,7 +122,7 @@ export default function PaperWhat({ detail, setup, form, busy, onChange, onKind,
         <div className="pp-fields">
           {k("DELIVERY") && (
             <>
-              <Who key={`s-${form.supplierId}`} id="pp-supplier" label="Supplier" list={setup.suppliers} value={form.supplierId} name={form.supplierName} written={party} typed onPick={(supplierId, supplierName) => onChange({ supplierId, supplierName, ...(form.purchaseOrderId && setup.orders.find((o) => o.id === form.purchaseOrderId)?.supplierId !== supplierId ? { purchaseOrderId: null } : {}) })} />
+              <Who key={`s-${form.supplierId}`} id="pp-supplier" label="Supplier" list={setup.suppliers} value={form.supplierId} name={form.supplierName} written={party} typed="supplier" like={like} hint={setup.owner ? "A new supplier. It goes on your supplier list when you save this paper." : "A new supplier. The owner is asked to add it to the supplier list."} onPick={(supplierId, supplierName) => onChange({ supplierId, supplierName, ...(form.purchaseOrderId && setup.orders.find((o) => o.id === form.purchaseOrderId)?.supplierId !== supplierId ? { purchaseOrderId: null } : {}) })} />
               <div className="pp-row">
                 <label className="pp-num-field">Receipt number<input className="form-control form-control-lg" maxLength={40} autoComplete="off" value={form.paperNo} onChange={(e) => onChange({ paperNo: e.target.value })} /></label>
                 <When form={form} onChange={onChange} time label="Date on the receipt" />
@@ -154,8 +159,8 @@ export default function PaperWhat({ detail, setup, form, busy, onChange, onKind,
           )}
           {AMOUNT_KINDS.includes(kind) && (
             <>
-              {k("SUPPLIER_PAYMENT") && <Who id="pp-supplier" label="Supplier you paid" list={setup.suppliers} value={form.supplierId} name={form.supplierName} written={party} typed={false} onPick={(supplierId, supplierName) => onChange({ supplierId, supplierName })} />}
-              {k("CREDIT_PAYMENT") && <Who id="pp-customer" label="Customer who paid" list={setup.customers} value={form.customerId} name={form.customerName} written={party} typed={false} onPick={(customerId, customerName) => onChange({ customerId, customerName })} />}
+              {k("SUPPLIER_PAYMENT") && <Who id="pp-supplier" label="Supplier you paid" list={setup.suppliers} value={form.supplierId} name={form.supplierName} written={party} typed={null} like={like} onPick={(supplierId, supplierName) => onChange({ supplierId, supplierName })} />}
+              {k("CREDIT_PAYMENT") && <Who id="pp-customer" label="Customer who paid" list={setup.customers} value={form.customerId} name={form.customerName} written={party} typed={null} like={like} onPick={(customerId, customerName) => onChange({ customerId, customerName })} />}
               <div className="pp-row">
                 <PesoBox id="pp-amount" label="Amount on the paper (₱)" value={form.amountMinor} onChange={(amountMinor) => onChange({ amountMinor })} />
                 <When form={form} onChange={onChange} time={false} label="Date on the paper" />
@@ -167,7 +172,7 @@ export default function PaperWhat({ detail, setup, form, busy, onChange, onKind,
               {!k("CREDIT_PAYMENT") && <label className="pp-num-field">Note (if needed)<input className="form-control form-control-lg" maxLength={120} value={form.note} onChange={(e) => onChange({ note: e.target.value })} /></label>}
             </>
           )}
-          {k("ORDER") && <><Who id="pp-customer" label="Customer" list={setup.customers} value={form.customerId} name={form.customerName} written={party} typed onPick={(customerId, customerName) => onChange({ customerId, customerName })} /><div className="pp-row"><When form={form} onChange={onChange} time={false} label="Date on the paper" /></div></>}
+          {k("ORDER") && <><Who id="pp-customer" label="Customer" list={setup.customers} value={form.customerId} name={form.customerName} written={party} typed="customer" like={like} onPick={(customerId, customerName) => onChange({ customerId, customerName })} /><div className="pp-row"><When form={form} onChange={onChange} time={false} label="Date on the paper" /></div></>}
           {form.date && <p className="pp-soft mb-0">Date: {dayWords(form.date)}{detail.written?.date && !k("COUNT") ? `. Written on the paper: “${detail.written.date}”` : ""}</p>}
         </div>
       )}

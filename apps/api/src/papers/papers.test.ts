@@ -19,7 +19,8 @@ import type { PaperForm } from "./paper-form.js";
 import type { PaperKind } from "./paper-kinds.js";
 import { setPaperReadersForTests } from "./paper-read.js";
 import { addPage, cancelPaper, keepDraft, keepOnly, newPaper, openPaper, paperDetail, paperListOf, paperPhoto, paperSetup, paperWaiting, readPaper, setKind, zoomPaper } from "./paper.service.js";
-import { answerAsk, savePaper, saveWithTruck, truckLines, undoPaper, type SaveAnswer } from "./paper-save.js";
+import { answerAsk, offerPrice } from "./paper-asks.js";
+import { savePaper, saveWithTruck, truckLines, undoPaper, type SaveAnswer } from "./paper-save.js";
 import { addTestPaper, answerWrittenName, photoSettings, readTestPaper, savePhotoSettings, saveTestPaper, testList, writtenNames } from "./paper-test.js";
 
 const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==";
@@ -109,7 +110,7 @@ async function fixture(mode: "off" | "practice" | "on" = "on", pair: string | nu
   return { storeId, s1, s2, mango, alsa, blue, owner, manager, staff, stock, other, mill, cust, onHand, shelf };
 }
 type Fx = Awaited<ReturnType<typeof fixture>>;
-type Detail = { check: { lines: { state: string; productId: string | null; paper: number | null; why: string[]; priceMinor?: number | null }[] } | null; form: PaperForm; status: string; kind: string; notes: string[]; zoom: number[]; asks: { id: string; state: string; text: string }[]; looksLike: { kind: string; label: string; who: string | null } | null; written: { note: string; toHere: boolean } | null; photo: boolean; canUndo: boolean; checkingBy: string | null; docs: { type: string; id: string; no: string }[] };
+type Detail = { check: { lines: { state: string; productId: string | null; paper: number | null; why: string[]; priceMinor?: number | null }[] } | null; form: PaperForm; status: string; kind: string; notes: string[]; zoom: number[]; asks: { id: string; state: string; text: string }[]; looksLike: { kind: string; label: string; who: string | null } | null; written: { note: string; toHere: boolean; like: string[] } | null; photo: boolean; canUndo: boolean; checkingBy: string | null; docs: { type: string; id: string; no: string }[] };
 const detail = async (fx: Fx, who: Actor, id: string) => ok(await paperDetail(fx.storeId, who, id)) as unknown as Detail;
 /** Take a photo, read it, and give back the paper and its form. */
 async function take(fx: Fx, who: Actor, kind?: PaperKind, at = fx.s1) {
@@ -376,6 +377,130 @@ test("an open supplier order: its lines, its cost, and no more than was ordered"
   const twice = await Promise.all([answerAsk(fx.storeId, fx.owner, t.id, q!.id, true), answerAsk(fx.storeId, fx.owner, t.id, q!.id, true)]);
   assert.ok(twice.every((x) => x.ok));
   assert.equal(JSON.stringify(ok(await new PurchaseOrderService().balances(fx.storeId))).includes("4000000"), true, "what is owed follows the receipt: 40 x P1,000");
+});
+
+test("a new supplier: on the list when the owner saves, asked when staff save, never twice, and a name like it is shown first", async () => {
+  const fx = await fixture(), list = async () => (await prisma.supplier.findMany({ where: { storeId: fx.storeId }, orderBy: { name: "asc" }, select: { name: true } })).map((s) => s.name);
+  reads(paper("DELIVERY", [priced("Mango 25kg", 10, 1000)], { party: "Golden Grain Trading", paper_no: "1" }));
+  const a = await take(fx, fx.owner);
+  assert.deepEqual([a.form.supplierId, a.d.written!.like], [null, []]);
+  saved(await save(fx, fx.owner, a.id, a.form));
+  assert.deepEqual(await list(), ["Golden Grain Trading", "Mill"], "also with no supplier order");
+  const kept = await prisma.paperScan.findUniqueOrThrow({ where: { id: a.id } });
+  assert.equal(kept.supplierId, (await prisma.supplier.findFirstOrThrow({ where: { storeId: fx.storeId, name: "Golden Grain Trading" } })).id);
+
+  // Almost the same name: shown to choose, and asked about before a second one is made.
+  reads(paper("DELIVERY", [priced("Alsa 25kg", 5, 1120)], { party: "Golden Grains Trdg", paper_no: "2" }));
+  const b = await take(fx, fx.owner);
+  assert.deepEqual(b.d.written!.like, [kept.supplierId]);
+  const [w] = warned(await save(fx, fx.owner, b.id, b.form));
+  assert.deepEqual([w!.code, /Golden Grain Trading is/.test(w!.text)], ["NEW_SUPPLIER", true], w!.text);
+  // Typed by hand with small letters: it is the one on the list.
+  saved(await save(fx, fx.owner, b.id, { ...b.form, supplierName: "golden grain trading", makeOrder: true }));
+  assert.equal((await list()).length, 2);
+
+  // Staff: the owner is asked, and a Yes to what is owed puts the supplier on the list as well.
+  reads(paper("DELIVERY", [priced("Perfect Blue 25kg", 5, 1200)], { party: "San Jose Rice", paper_no: "3" }));
+  const c = await take(fx, fx.staff);
+  assert.equal(saved(await save(fx, fx.staff, c.id, c.form)).asked, 2);
+  assert.equal((await list()).length, 2, "not before the owner says Yes");
+  assert.deepEqual((await detail(fx, fx.owner, c.id)).asks.map((x) => x.id), ["supplier", "owe"]);
+  ok(await answerAsk(fx.storeId, fx.owner, c.id, "owe", true));
+  assert.deepEqual((await detail(fx, fx.owner, c.id)).asks.map((x) => x.state), ["yes", "yes"]);
+  assert.deepEqual(await list(), ["Golden Grain Trading", "Mill", "San Jose Rice"]);
+  reads(paper("DELIVERY", [priced("Perfect Blue 25kg", 7, 1200)], { party: "Lucky Mill", paper_no: "4" }));
+  const d = await take(fx, fx.manager);
+  saved(await save(fx, fx.manager, d.id, d.form, ["RECENT", "NEW_SUPPLIER"]));
+  ok(await answerAsk(fx.storeId, fx.owner, d.id, "supplier", true));
+  ok(await answerAsk(fx.storeId, fx.owner, d.id, "owe", false));
+  assert.equal((await list()).includes("Lucky Mill"), true);
+});
+
+test("a rice the app does not have: added from the paper, then received with its cost; staff's waits for the owner's check", async () => {
+  const fx = await fixture(), benta = new BentaService();
+  reads(paper("DELIVERY", [priced("Sweet Pandan 25kg", 10, 1200)], { party: "Mill" }));
+  const t = await take(fx, fx.owner);
+  assert.deepEqual([t.form.lines[0]!.productId, t.d.check!.lines[0]!.why.includes("NAME")], [null, true]);
+  const item = { soldAs: "SACK", gramsPerSack: 25_000, openingQty: 0, noOpeningStock: true, locationId: fx.s1.id, via: "PAPER" };
+  const made = ok(await benta.manualItem(fx.storeId, fx.owner, { ...item, name: "Sweet Pandan 25kg", priceMinor: 125_000, costMinor: 120_000 }));
+  assert.match(msg(await benta.manualItem(fx.storeId, fx.owner, { ...item, name: "sweet pandan 25KG", priceMinor: 125_000, costMinor: 120_000 })), /already exists/);
+  assert.equal((await paperSetup(fx.storeId, fx.owner, fx.s1.id)).products.some((p) => p.id === made.productId), true);
+  const form = settled(t.form, { makeOrder: true }); form.lines[0]!.productId = made.productId;
+  assert.equal(saved(await save(fx, fx.owner, t.id, form)).asked, 0, "its price was typed just now");
+  assert.equal(await fx.onHand({ id: made.productId }), 10);
+  const p = await prisma.product.findUniqueOrThrow({ where: { id: made.productId } });
+  assert.deepEqual([p.costMinor, p.priceMinor, p.addedVia, p.addedAtId, p.reviewStatus], [120_000, 125_000, "PAPER", fx.s1.id, "ACTIVE"]);
+  assert.equal(await prisma.voiceWord.count({ where: { storeId: fx.storeId } }), 0, "its own name is not offered as another name");
+
+  reads(paper("DELIVERY", [priced("Buco Pandan 5kg", 10, 200)], { party: "Mill" }));
+  const s = await take(fx, fx.staff);
+  const two = ok(await benta.manualItem(fx.storeId, fx.staff, { ...item, gramsPerSack: 5_000, name: "Buco Pandan 5kg", priceMinor: 21_000, costMinor: 0 }));
+  const f = settled(s.form); f.lines[0]!.productId = two.productId;
+  saved(await save(fx, fx.staff, s.id, f));
+  assert.equal((await prisma.product.findUniqueOrThrow({ where: { id: two.productId } })).reviewStatus, "FOR_REVIEW");
+  const asks = (await detail(fx, fx.owner, s.id)).asks;
+  assert.match(asks[0]!.text, /the paper says ₱200, the app says no cost yet/);
+  ok(await answerAsk(fx.storeId, fx.owner, s.id, asks[0]!.id, true));
+  assert.deepEqual((await detail(fx, fx.owner, s.id)).asks.map((x) => x.id.split("-")[0]), ["cost", "owe"], "₱210 already gives a profit, so nothing more is asked");
+});
+
+test("a new cost on the paper: the owner is asked for the selling price, and an undo puts both back", async () => {
+  // The same profit as before; the owner's usual ₱50 and ₱10 when there was none.
+  assert.deepEqual([offerPrice(25, 100_000, 105_000, 110_000), offerPrice(25, 0, 100_050, 90_000), offerPrice(5, 26_000, 25_000, 26_000), offerPrice(50, 0, 200_000, 0)], [115_000, 105_100, 26_000, null]);
+  const fx = await fixture(), rice = (p: { id: string }) => prisma.product.findUniqueOrThrow({ where: { id: p.id } });
+  await prisma.locationPrice.create({ data: { storeId: fx.storeId, productId: fx.mango.id, warehouseId: fx.s2.id, priceMinor: 112_000 } });
+  reads(paper("DELIVERY", [priced("Mango 25kg", 10, 1120), priced("Alsa 25kg", 5, 1120)], { party: "Mill" }));
+  const t = await take(fx, fx.owner);
+  const w = warned(await save(fx, fx.owner, t.id, settled(t.form)));
+  assert.match(w[0]!.text, /Mango 25kg costs ₱1,120, sells at ₱1,100\. After you save, the app asks for the new selling price/);
+  const r = saved(await save(fx, fx.owner, t.id, settled(t.form), ["BELOW_COST"]));
+  assert.equal(r.asked, 1, "Alsa's cost is the same, so nothing is asked about it");
+  const [q] = (await detail(fx, fx.owner, t.id)).asks as unknown as { id: string; text: string; offerMinor: number }[];
+  assert.equal(q!.text, "Mango 25kg now costs ₱1,120 (before: ₱1,000). It sells at ₱1,100, so there is no profit. Change the selling price? Bahay Tindahan has its own price, which stays the same.");
+  assert.equal(q!.offerMinor, 122_000);
+  assert.equal((await answerAsk(fx.storeId, fx.manager, t.id, q!.id, true)).ok, false, "the main price is the owner's");
+  assert.match(msg(await answerAsk(fx.storeId, fx.owner, t.id, q!.id, true, -5)), /Type the new selling price/);
+  ok(await answerAsk(fx.storeId, fx.owner, t.id, q!.id, true, 119_000));
+  ok(await answerAsk(fx.storeId, fx.owner, t.id, q!.id, true, 150_000)); // tapped twice
+  assert.deepEqual([(await rice(fx.mango)).costMinor, (await rice(fx.mango)).priceMinor], [112_000, 119_000]);
+  assert.equal((await prisma.locationPrice.findFirstOrThrow({ where: { storeId: fx.storeId } })).priceMinor, 112_000);
+  const log = await prisma.priceHistory.findFirstOrThrow({ where: { storeId: fx.storeId, field: "PRICE" } });
+  assert.deepEqual([log.oldMinor, log.newMinor, log.reason, log.changedById], [110_000, 119_000, `${r.no} (photo)`, fx.owner.userId]);
+  ok(await undoPaper(fx.storeId, fx.owner, t.id));
+  assert.deepEqual([(await rice(fx.mango)).costMinor, (await rice(fx.mango)).priceMinor], [100_000, 110_000]);
+
+  // Saved by staff: first the cost, then its price. No to the price leaves it, and an undo takes the cost back.
+  reads(paper("DELIVERY", [priced("Mango 25kg", 6, 1050)], { party: "Mill" }));
+  const s = await take(fx, fx.staff);
+  saved(await save(fx, fx.staff, s.id, settled(s.form)));
+  assert.deepEqual((await detail(fx, fx.owner, s.id)).asks.map((x) => x.id.split("-")[0]), ["cost", "owe"]);
+  ok(await answerAsk(fx.storeId, fx.owner, s.id, `cost-${fx.mango.id}`, true));
+  const after = (await detail(fx, fx.owner, s.id)).asks;
+  assert.match(after[2]!.text, /now costs ₱1,050 \(before: ₱1,000\)\. It sells at ₱1,100\. Change/);
+  ok(await answerAsk(fx.storeId, fx.owner, s.id, after[2]!.id, false));
+  assert.deepEqual([(await rice(fx.mango)).costMinor, (await rice(fx.mango)).priceMinor], [105_000, 110_000]);
+  ok(await undoPaper(fx.storeId, fx.owner, s.id));
+  assert.equal((await rice(fx.mango)).costMinor, 100_000);
+
+  // A second delivery came at the same new cost: undoing the first leaves the cost where it is.
+  const twice: string[] = [];
+  for (const n of [7, 9]) {
+    reads(paper("DELIVERY", [priced("Mango 25kg", n, 1060)], { party: "Mill" }));
+    const d = await take(fx, fx.owner);
+    saved(await save(fx, fx.owner, d.id, settled(d.form), ["SAME_LINES", "RECENT"]));
+    twice.push(d.id);
+  }
+  ok(await undoPaper(fx.storeId, fx.owner, twice[0]!));
+  assert.equal((await rice(fx.mango)).costMinor, 106_000);
+
+  // Received on a supplier order at another cost: the order's cost was used, so No to the paper's cost still asks about the price.
+  const po = ok(await new PurchaseOrderService().create(fx.storeId, fx.owner.userId, { supplierId: fx.mill.id, locationId: fx.s1.id, lines: [{ productId: fx.blue.id, quantity: 8, unitCostMinor: 125_000 }] }));
+  reads(paper("DELIVERY", [priced("Perfect Blue 25kg", 8, 1260)], { party: "Mill" }));
+  const b = await take(fx, fx.owner);
+  saved(await save(fx, fx.owner, b.id, settled(b.form, { purchaseOrderId: po.id })));
+  assert.deepEqual((await detail(fx, fx.owner, b.id)).asks.map((x) => x.id.split("-")[0]), ["cost"]);
+  ok(await answerAsk(fx.storeId, fx.owner, b.id, `cost-${fx.blue.id}`, false));
+  assert.match((await detail(fx, fx.owner, b.id)).asks[1]!.text, /now costs ₱1,250 \(before: ₱1,200\)/);
 });
 
 test("Undo this paper: the same day, only while the rice is there; the order and the cost go back", async () => {

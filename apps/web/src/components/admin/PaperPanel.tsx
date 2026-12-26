@@ -37,6 +37,8 @@ export default function PaperPanel({ onNavigate }: { onNavigate?: (tab: string) 
   const setupNow = useRef<PaperSetup | null>(null);
   setupNow.current = setup;
 
+  /** A paper added a rice or a supplier: the next paper has it too. */
+  const newSetup = useCallback((s: PaperSetup) => { if (s.locationId === setupNow.current?.locationId) setSetup(s); }, []);
   const loadSetup = useCallback(async (at?: string | null) => {
     if (at) setLocationId(at); // the store chosen counts at once, also with no internet
     try {
@@ -102,7 +104,7 @@ export default function PaperPanel({ onNavigate }: { onNavigate?: (tab: string) 
   if (view.at === "sheets") return <section className="pp"><PaperSheets setup={setup} onStore={(id) => void loadSetup(id)} onBack={toList} /></section>;
   if (view.at === "paper") return (
     <section className="pp">
-      <PaperWork key={view.id} id={view.id} setup={setup} sheetDate={view.sheetDate} waiting={waiting} onBack={toList} onNavigate={(t) => onNavigate?.(t)}
+      <PaperWork key={view.id} id={view.id} setup={setup} sheetDate={view.sheetDate} waiting={waiting} onBack={toList} onSetup={newSetup} onNavigate={(t) => onNavigate?.(t)}
         onNext={() => { void paperCall<{ papers: PaperRow[] }>("?tab=waiting").then((r) => { const next = r.papers.filter((p) => !p.checkingBy && p.id !== view.id).pop(); setWaiting(r.papers.length); if (next) show({ at: "paper", id: next.id, sheetDate: null }); else toList(); }).catch(toList); }} />
     </section>
   );

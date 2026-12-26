@@ -5,9 +5,10 @@
 import { useState } from "react";
 import { askConfirm } from "../../lib/ask";
 import { sendToCount } from "../../lib/paper-go";
-import { DOC_TAB, dayWords, GOT_WORD, paperCall, PAY_WORD, whenWords, wordsOf, type PaperDetail, type PaperKind, type PaperSetup } from "../../lib/paper";
+import { DOC_TAB, dayWords, GOT_WORD, paperCall, PAY_WORD, whenWords, wordsOf, type PaperAsk, type PaperDetail, type PaperKind, type PaperSetup } from "../../lib/paper";
 import { peso } from "../../lib/number-format";
 import { toast } from "../../lib/toast";
+import { PesoBox } from "./PaperLines";
 import PaperPhoto from "./PaperPhoto";
 
 /** Where a paper that has no Undo is corrected. */
@@ -15,6 +16,24 @@ const FIX: Record<string, string> = {
   SLIP: "To correct a sale, open it in Orders and refund it.", NOTEBOOK: "To correct a sale, open it in Orders and refund it.",
   RESACK: "To correct a resack, use the Resack screen, or count the rice.", DAMAGE: "To correct this, count the rice again.", CREDIT_PAYMENT: "To correct a payment, ask the owner to correct the customer’s credit.",
 };
+
+/** A new cost: the selling price to go with it, filled in with the same profit as before. The owner may type another. */
+function PriceAsk({ ask: a, busy, main, onAnswer }: { ask: PaperAsk; busy: boolean; /** The one green button of the screen is on the first question. */ main: string; onAnswer: (yes: boolean, priceMinor?: number) => void }) {
+  const [price, setPrice] = useState<number | null>(a.offerMinor ?? null), now = a.appMinor ?? 0, cost = a.costMinor ?? 0;
+  const yes = async () => { if (price && (price > cost || (await askConfirm(`${peso(price)} gives no profit: the cost is ${peso(cost)}. Use it?`, { ok: "Yes, use it", cancel: "No, go back" })))) onAnswer(true, price); };
+  return (
+    <>
+      <div className="pp-price-ask">
+        <PesoBox id={`ask-${a.id}`} label="New selling price (₱)" value={price} onChange={setPrice} />
+        {price !== null && price > cost && <span className="pp-soft">Profit: {peso(price - cost)} each</span>}
+      </div>
+      <div className="pp-picks mt-2">
+        <button type="button" className={`btn ${main} btn-lg`} disabled={busy || !price || price === now} onClick={() => void yes()}>{price && price !== now ? `Change to ${peso(price)}` : "Change the price"}</button>
+        <button type="button" className="btn btn-outline-dark btn-lg" disabled={busy} onClick={() => onAnswer(false)}>Keep {peso(now)}</button>
+      </div>
+    </>
+  );
+}
 
 export default function PaperSaved({ detail: d, setup, photos, opening, onBack, onNavigate, onChanged }: { detail: PaperDetail; setup: PaperSetup; photos: (string | null)[]; opening: boolean; onBack: () => void; onNavigate: (tab: string) => void; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -35,9 +54,10 @@ export default function PaperSaved({ detail: d, setup, photos, opening, onBack, 
   return (
     <div className="pp-work">
       <button type="button" className="btn btn-link px-0" onClick={onBack}><i className="bi bi-chevron-left me-1" aria-hidden="true"></i>Papers</button>
-      {d.asks.filter((a) => a.state === "open").map((a) => (
+      {d.asks.filter((a) => a.state === "open").map((a, n) => ({ a, main: n ? "btn-outline-success" : "btn-success" })).map(({ a, main }) => (
         <div key={a.id} className="pp-say is-ask"><i className="bi bi-question-circle-fill" aria-hidden="true"></i><div><strong>{a.text}</strong>
-          <div className="pp-picks mt-2"><button type="button" className="btn btn-success btn-lg" disabled={busy} onClick={() => void run(`/${d.id}/asks/${a.id}`, { yes: true }, "Done.")}>Yes</button><button type="button" className="btn btn-outline-dark btn-lg" disabled={busy} onClick={() => void run(`/${d.id}/asks/${a.id}`, { yes: false }, "Left as it is.")}>No</button></div></div></div>
+          {a.type === "PRICE" ? <PriceAsk ask={a} busy={busy} main={main} onAnswer={(yes, priceMinor) => void run(`/${d.id}/asks/${a.id}`, { yes, priceMinor }, yes ? "Price changed." : "Price kept.")} />
+            : <div className="pp-picks mt-2"><button type="button" className={`btn ${main} btn-lg`} disabled={busy} onClick={() => void run(`/${d.id}/asks/${a.id}`, { yes: true }, "Done.")}>Yes</button><button type="button" className="btn btn-outline-dark btn-lg" disabled={busy} onClick={() => void run(`/${d.id}/asks/${a.id}`, { yes: false }, "Left as it is.")}>No</button></div>}</div></div>
       ))}
       {error && <div className="alert alert-danger" role="alert">{error}</div>}
       <div className="pp-saved-head">
@@ -55,7 +75,7 @@ export default function PaperSaved({ detail: d, setup, photos, opening, onBack, 
               <tbody>{f.lines.map((l, i) => { const off = l.skip || l.got !== l.paper; return <tr key={i} className={off ? "is-off" : ""}><td>{name(l.productId)}</td><td>{l.paper ?? ""}</td><td>{l.skip ? "Left out" : l.got}{off && !l.skip && <small> ({(l.got ?? 0) > (l.paper ?? 0) ? "+" : "−"}{Math.abs((l.got ?? 0) - (l.paper ?? 0))})</small>}</td></tr>; })}</tbody></table>
           )}
           {d.docs.length > 0 && <div className="pp-picks">{d.docs.map((x) => <button key={x.id} type="button" className="btn btn-outline-dark btn-lg" onClick={() => { if (x.type === "COUNT") sendToCount({ locationId: d.locationId, id: x.id }); onNavigate(DOC_TAB[x.type] ?? "papers"); }}>See {x.no}</button>)}</div>}
-          {d.asks.some((a) => a.state !== "open") && <ul className="mt-2 mb-0">{d.asks.filter((a) => a.state !== "open").map((a) => <li key={a.id}>{a.text} <strong>{a.state === "yes" ? "Yes" : "No"}</strong></li>)}</ul>}
+          {d.asks.some((a) => a.state !== "open") && <ul className="mt-2 mb-0">{d.asks.filter((a) => a.state !== "open").map((a) => <li key={a.id}>{a.text} <strong>{a.state === "yes" ? (a.chosenMinor ? `Yes, ${peso(a.chosenMinor)}` : "Yes") : "No"}</strong></li>)}</ul>}
           {d.canUndo && <button type="button" className="btn btn-outline-danger btn-lg mt-3" disabled={busy} onClick={() => void undo()}><i className="bi bi-arrow-counterclockwise me-2" aria-hidden="true"></i>Undo this paper</button>}
           {d.status === "SAVED" && !d.undoneAt && !d.canUndo && FIX[d.kind] && <p className="pp-soft mt-3 mb-0">{FIX[d.kind]}</p>}
         </div>

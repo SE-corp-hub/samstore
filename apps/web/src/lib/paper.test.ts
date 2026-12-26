@@ -1,7 +1,7 @@
 // Photo of paper: what is still open on the screen. The server settles by the same rules (apps/api/src/papers/paper-check.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dayHead, dotted, foundWords, headNeeds, linesNeed, newLine, noCredit, progressOf, rowFits, saleTotal, saveDoes, totalNote, totalWords, unitOf, type CheckLine, type KeptLine, type PaperCheck, type PaperForm } from "./paper";
+import { dayHead, dotted, foundWords, headNeeds, linesNeed, newCosts, newLine, newRice, newSupplier, noCredit, progressOf, rowFits, saleTotal, saveDoes, totalNote, totalWords, unitOf, type CheckLine, type KeptLine, type PaperCheck, type PaperForm } from "./paper";
 
 const line = (i: number, more: Partial<CheckLine> = {}): CheckLine => ({ i, page: 1, text: `Rice ${i}`, state: "green", what: "rice", side: "none", productId: `p${i}`, options: [], paper: 10, askNumber: false, shown: null, factor: 1, priceMinor: 100_00, amountMinor: 1000_00, priceRead: true, why: [], customer: "", pay: "none", top: 0, bottom: 10, ...more });
 const kept = (i: number | null, more: Partial<KeptLine> = {}): KeptLine => ({ ...newLine("DELIVERY"), i, productId: `p${i}`, paper: 10, got: 10, priceMinor: 100_00, ...more });
@@ -123,4 +123,31 @@ test("before signing: what Save does, and when the paper's total is not what is 
   assert.match(plain(totalNote("ORDER", check([line(1)], { totalMinor: 1000_00 }), form([kept(1)]), [{ id: "p1", priceMinor: 110_00 }]))!, /uses the app's prices: ₱1,100\.00/);
   assert.equal(totalNote("DELIVERY", check([line(1), line(2)], { totalMinor: 2300_00 }), form([kept(1), kept(2)])), null, "no order: nothing is owed");
   assert.match(plain(totalNote("DELIVERY", check([line(1), line(2)], { totalMinor: 2300_00 }), form([kept(1), kept(2)], { makeOrder: true })))!, /What you owe is recorded as ₱2,000\.00/);
+});
+
+test("a new supplier: typed, not on the list, and Save says what happens with it", () => {
+  const list = [{ id: "m", name: "Mill" }], f = form([], { supplierName: "Golden Grain" });
+  assert.equal(newSupplier("DELIVERY", f, list), "Golden Grain");
+  assert.equal(newSupplier("DELIVERY", { ...f, supplierName: " mill " }, list), null, "typed, but it is on the list");
+  assert.equal(newSupplier("DELIVERY", { ...f, supplierId: "m" }, list), null);
+  assert.equal(newSupplier("EXPENSE", f, list), null);
+  assert.match(saveDoes("DELIVERY", f, { store: "S1", to: "", owner: true, suppliers: list }), /Golden Grain is added to your supplier list\.$/);
+  assert.match(saveDoes("DELIVERY", f, { store: "S1", to: "", owner: false, suppliers: list }), /The owner is asked to add Golden Grain to the supplier list\.$/);
+});
+
+test("the costs a delivery changes: old and new, one per rice, not when a supplier order says the cost", () => {
+  const products = [{ id: "p1", name: "Mango 25kg", kg: 25, loose: false, priceMinor: 1100_00, costMinor: 1000_00 }, { id: "p2", name: "Alsa 25kg", kg: 25, loose: false, priceMinor: 1170_00, costMinor: 1120_00 }];
+  const f = form([kept(1, { got: 10, priceMinor: 1000_00 }), kept(1, { got: 10, priceMinor: 1040_00 }), kept(2, { priceMinor: 1120_00 }), kept(2, { skip: true, priceMinor: 5_00 })]);
+  assert.deepEqual(newCosts("DELIVERY", f, products), [{ id: "p1", name: "Mango 25kg", was: 1000_00, now: 1020_00, priceMinor: 1100_00 }]);
+  assert.deepEqual(newCosts("DELIVERY", { ...f, purchaseOrderId: "po" }, products), []);
+  assert.deepEqual(newCosts("DELIVERY", form([kept(1, { priceMinor: null })]), products), [], "no price on the paper: the cost stays");
+  assert.deepEqual(newCosts("COUNT", f, products), []);
+});
+
+test("a rice the app does not have starts with what the paper says", () => {
+  const of = (text: string, priceMinor: number | null = null) => newRice(line(1, { text }), kept(1, { priceMinor }));
+  assert.deepEqual(of("Sweet Pandan  25 kgs", 1200_00), { name: "Sweet Pandan 25kg", kilos: "25", cost: "1200" });
+  assert.deepEqual(of("Buco Pandan 5"), { name: "Buco Pandan 5kg", kilos: "5", cost: "" });
+  assert.deepEqual(of("Sweet Pandan"), { name: "Sweet Pandan 25kg", kilos: "25", cost: "" });
+  assert.deepEqual(newRice(null, newLine("DELIVERY")), { name: "", kilos: "25", cost: "" });
 });
