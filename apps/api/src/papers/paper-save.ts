@@ -28,7 +28,7 @@ import { learnWord } from "../voice/voice-pos.service.js";
 import { addSupplier, asksFor, isNew, knownSupplier, perRice, peso, type RiceSum } from "./paper-asks.js";
 import { settle, type PaperCheck, type SettledLine } from "./paper-check.js";
 import { formFrom, type PaperForm } from "./paper-form.js";
-import { AMOUNT_KINDS, isOwnerLogin, isOwnerOrManager, isPaperKind, KIND_LABEL, kindRefusal, photoMode, type PaperKind } from "./paper-kinds.js";
+import { AMOUNT_KINDS, isOwnerLogin, isOwnerOrManager, isPaperKind, KIND_LABEL, kindRefusal, photoMode } from "./paper-kinds.js";
 import { bare } from "./paper-names.js";
 import { conflict, forbidden, heldRefusal, invalid, paperFor, paperProducts, trustForm, WORKING_MS, type DocRef, type PaperResult } from "./paper.service.js";
 import { NEVER, warningsFor, type PaperWarning } from "./paper-warn.js";
