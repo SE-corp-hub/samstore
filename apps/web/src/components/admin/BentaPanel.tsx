@@ -43,7 +43,7 @@ import StartChoices, { ChosenRow, CustomerAreaFilter, CustomerListPick, NewCusto
 import { alphabetical, byArea, customerArea, nameWithTown, storeArea } from "../../lib/customer-area";
 import { lastReason, reasonOk, ReasonButtons } from "./PriceReason";
 import { askBelowCost, saveUnitCost } from "./BelowCostDialog";
-import { isBelowCost, okKey, OWNER_COST_NOTE } from "../../lib/below-cost";
+import { isBelowCost, okKey, OWNER_COST_NOTE, packMarkup } from "../../lib/below-cost";
 import LocationPicker from "../LocationPicker";
 import { PesoInput } from "../NumberBoxes";
 import { buildText, openTextApp } from "../../lib/text-message";
@@ -1771,12 +1771,15 @@ function QuickCustomer({ onCancel, onAdded, locationId }: { onCancel: () => void
 }
 
 /** New item: name, sold as, weight, price, cost, what is on hand now — signed by staff. */
-export function NewItemForm({ locationId, onCancel, onDone, preorder = false, via = "POS" }: { locationId?: string; /** The screen it is made on: kept with the item ("Made at Lipa · Pre-order"). */ via?: "POS" | "PREORDER" | "STOCK_IN"; onCancel: () => void; onDone: (created?: { productId: string; name: string; costMinor: number; priceMinor: number }) => void | Promise<void>; /** Pre-order / stock in: only the cost and the selling price; nothing is on hand yet, and no signature. */ preorder?: boolean }) {
-  const [name, setName] = useState("");
+export function NewItemForm({ locationId, onCancel, onDone, preorder = false, via = "POS", start }: { locationId?: string; /** The screen it is made on: kept with the item ("Made at Lipa · Pre-order"). */ via?: "POS" | "PREORDER" | "STOCK_IN" | "PAPER"; /** Photo of paper: what is written on the line. The selling price then follows the cost until someone types one. */ start?: { name: string; kilos: string; cost: string }; onCancel: () => void; onDone: (created?: { productId: string; name: string; costMinor: number; priceMinor: number }) => void | Promise<void>; /** Pre-order / stock in: only the cost and the selling price; nothing is on hand yet, and no signature. */ preorder?: boolean }) {
+  const [name, setName] = useState(start?.name ?? "");
   const [soldAs, setSoldAs] = useState<"SACK" | "KILO" | "PIECE">("SACK");
-  const [kilosPerSack, setKilosPerSack] = useState("25");
-  const [price, setPrice] = useState("");
-  const [cost, setCost] = useState("");
+  const [kilosPerSack, setKilosPerSack] = useState(start?.kilos ?? "25");
+  const [typedPrice, setPrice] = useState<string | null>(start ? null : "");
+  const [cost, setCost] = useState(start?.cost ?? "");
+  const profit = soldAs === "SACK" ? packMarkup(Number(kilosPerSack)) : null; // the owner's usual one
+  const usual = typedPrice === null && profit && Number(cost) > 0 ? String(Math.ceil(Number(cost) + profit / 100)) : null;
+  const price = typedPrice ?? usual ?? "";
   const [onHand, setOnHand] = useState("");
   const [noCount, setNoCount] = useState(false); // piece items only: sell any time, stock not counted
   const [sig, setSig] = useState<string | null>(null);
@@ -1835,6 +1838,7 @@ export function NewItemForm({ locationId, onCancel, onDone, preorder = false, vi
           <div className="col-6"><label className="form-label" htmlFor="ni-cost">{preorder ? "Unit cost (what you pay)" : "Cost"}{soldAs === "KILO" ? " /kg" : ""} (₱)</label>
             <PesoInput id="ni-cost" className="form-control form-control-lg" value={cost} onChange={setCost} placeholder="0.00" /></div>
         </div>
+        {usual && profit && <p className="mt-2 mb-0">The selling price is the cost + {peso(profit)}, the usual profit. You can change it.</p>}
         {soldAs === "PIECE" && !preorder && (
           <div className="form-check form-switch mt-2">
             <input className="form-check-input" type="checkbox" id="ni-nocount" checked={noCount} onChange={(e) => setNoCount(e.target.checked)} />
@@ -1847,7 +1851,7 @@ export function NewItemForm({ locationId, onCancel, onDone, preorder = false, vi
         </>)}
         {!preorder && (<><div className="fw-semibold">Your signature (staff)</div>
         <SignaturePad onSignature={setSig} /></>)}
-        {preorder && <p className="small text-muted mt-2 mb-0">Nothing is on hand yet. The new item goes straight into Products.</p>}
+        {preorder && <p className="small text-muted mt-2 mb-0">{via === "PAPER" ? "The new item goes into Products now. Its stock follows when you save the paper." : "Nothing is on hand yet. The new item goes straight into Products."}</p>}
         <div className="d-flex justify-content-between mt-3">
           <button type="button" className="btn btn-outline-dark btn-lg" disabled={busy} onClick={onCancel}>Back</button>
           <button type="button" className="btn btn-success btn-lg" disabled={!ready || busy} onClick={() => void save()}>{busy ? "Please wait…" : "Add"}</button>

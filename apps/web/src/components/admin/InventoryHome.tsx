@@ -9,6 +9,8 @@
 
 import { useEffect, useState } from "react";
 import { cachedGet } from "../../lib/offlineCache";
+import { asksWords, papersWaitingWords, usePapers } from "../../lib/paper-go";
+import PaperButton from "./PaperButton";
 import TextSizePicker from "./TextSizePicker";
 import { useStockQuestions } from "./VoiceForm";
 import { loadWaiting, type Waiting } from "../../lib/stock-waiting";
@@ -40,6 +42,12 @@ export default function InventoryHome({ onNavigate, isLocked }: Props) {
   const [tally, setTally] = useState<{ out: number; low: number; in: number } | null>(null);
   const [waiting, setWaiting] = useState<Waiting[] | null>(null);
   const [rice, setRice] = useState<InvRow[]>([]);
+  const papers = usePapers(home);
+  const rows: Waiting[] = [
+    ...(papers?.waiting ? [{ key: "papers", text: papersWaitingWords(papers.waiting), go: "Papers", tab: "papers", tone: "stock" as const }] : []),
+    ...(papers?.asks ? [{ key: "paper-asks", text: asksWords(papers.asks), go: "Papers", tab: "papers", tone: "careful" as const }] : []),
+    ...(waiting ?? []),
+  ];
   // Voice (2026-12-21): stock questions for this store ("ilan pa ang Alsa?", "ano ang paubos?"). 2026-12-25: anything else
   // said here opens its screen, already filled ("dumating sampung sako Alsa" = Stock in).
   const voice = useStockQuestions({
@@ -108,11 +116,11 @@ export default function InventoryHome({ onNavigate, isLocked }: Props) {
             </div>
           </section>
 
-          {waiting && waiting.length > 0 && (
+          {rows.length > 0 && (
             <section className="inv-home-wait" aria-labelledby="inv-home-wait">
               <h2 id="inv-home-wait" className="inv-home-title">Waiting for you</h2>
               <ul className="list-unstyled m-0">
-                {waiting.map((w) => (
+                {rows.map((w) => (
                   <li key={w.key} className={`inv-home-row ${w.tone === "careful" ? "is-careful" : ""}`}>
                     <span className="inv-home-row-text">{w.text}</span>
                     <button type="button" className="btn btn-outline-primary inv-home-go" onClick={() => onNavigate(w.tab)}>{w.go}<i className="bi bi-chevron-right ms-1" aria-hidden="true"></i></button>
@@ -136,6 +144,7 @@ export default function InventoryHome({ onNavigate, isLocked }: Props) {
             </button>
           ))}
         </div>
+        <PaperButton kind={null} locationId={home ?? null} className="w-100 mt-2" />
         <div className="inv-home-more">
           <button type="button" className="btn btn-outline-primary" onClick={() => onNavigate("inventory")}><i className="bi bi-boxes me-2" aria-hidden="true"></i>Inventory</button>
           <button type="button" className="btn btn-outline-primary" onClick={() => onNavigate("drafts")}><i className="bi bi-hourglass-split me-2" aria-hidden="true"></i>To finish</button>

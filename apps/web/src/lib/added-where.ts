@@ -11,7 +11,7 @@ export interface AddedTag {
 export const VIA_WORDS: Record<string, string> = {
   POS: "POS", PREORDER: "Pre-order", STOCK_IN: "Stock in", CREDIT: "Credit", CUSTOMERS: "Customers",
   PRODUCTS: "Products", AGENT: "Agent order", IMPORT: "From Excel", ONLINE: "Online shop", KILO: "Per kilo",
-  COUNTER: "POS or Pre-order", POS_VOICE: "POS (by voice)", PREORDER_VOICE: "Pre-order (by voice)",
+  COUNTER: "POS or Pre-order", POS_VOICE: "POS (by voice)", PREORDER_VOICE: "Pre-order (by voice)", PAPER: "Photo of paper",
 };
 
 /** "Lipa · POS · Juan", "Products · Owner", or "Unknown" for a row made before this was kept. */

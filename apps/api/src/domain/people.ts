@@ -104,6 +104,10 @@ export const SIGNATURE_RULES: Record<string, StepRule> = {
   "WRITE_OFF:CREATE": { always: ["STAFF"] },
   "STOCK_IN:RECEIVE": { always: ["STAFF"] },
   "PAPER_SLIP:ENCODE": { always: ["STAFF", "SLIP_PHOTO"] },
+  // Photo of paper (2026-12-26): the photo is already kept on the paper's own record, so only the person who checked it signs.
+  "PAPER_SLIP:SCAN": { always: ["STAFF"] },
+  // A credit sale written in the notebook: the customer is not there. The owner or a manager signs, the photo is the proof.
+  "SALE:UTANG_PAPER": { always: ["STAFF"] },
   "CLOSE:DAY": { always: ["STAFF"] },
   // Courier page: the person who received an online order signs on the courier's phone.
   "ORDER:DELIVERED": { always: ["CUSTOMER"] },

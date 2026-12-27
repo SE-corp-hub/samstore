@@ -18,6 +18,7 @@ import SignCapture, { type KargadorOption, type SignatureOut } from "./SignCaptu
 import { askText } from "../../lib/ask";
 import { printSlip, type Slip } from "../../lib/slip-print";
 import { usePosKeys } from "../../lib/pos-keys";
+import PaperButton from "./PaperButton";
 import { useVoiceForm } from "./VoiceForm";
 import { manyWords } from "../../lib/voice-yes";
 
@@ -323,7 +324,7 @@ export default function ResackPanel() {
     <div style={{ fontSize: 18 }}>
       <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
         <h1 className="h4 mb-0">Resack</h1>
-        {voice.speak("inline")}
+        <div className="d-flex flex-wrap gap-2"><PaperButton kind="RESACK" locationId={locationId || null} />{voice.speak("inline")}</div>
       </div>
       {voice.overlays}
       {voice.floating}

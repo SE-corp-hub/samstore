@@ -13,6 +13,7 @@ import { ageText, searchItems, staleCount, staleFirst, titleCase, type CountItem
 import { countDraft, saveDraft } from "../../lib/voice-draft";
 import { usePosKeys } from "../../lib/pos-keys";
 import QuickCount from "./QuickCount";
+import PaperButton from "./PaperButton";
 import { useVoiceForm } from "./VoiceForm";
 import type { CountRow } from "./BilanginPanel";
 
@@ -142,7 +143,7 @@ export default function CountHome({ locationId, owner, onOpen, onChanged, onErro
   }
   return (
     <>
-      {voice.can && <div className="d-flex flex-wrap gap-2 mb-3">{voice.speak("inline")}</div>}
+      <div className="d-flex flex-wrap gap-2 mb-3">{voice.can && voice.speak("inline")}<PaperButton kind="COUNT" locationId={locationId || null} label="Photo of count sheet" /></div>
       {voice.overlays}
       {voice.floating}
       {onCloseStore && <section className="close-card" aria-labelledby="close-title" style={{ maxWidth: 640 }}>

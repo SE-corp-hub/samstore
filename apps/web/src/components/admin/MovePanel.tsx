@@ -14,6 +14,7 @@ import { offlineRef } from "../../lib/offlineCache";
 import { printSlip, type Slip } from "../../lib/slip-print";
 import StoreBar from "./StoreBar";
 import { peso } from "../../lib/number-format";
+import PaperButton from "./PaperButton";
 import { useVoiceData, useVoiceForm } from "./VoiceForm";
 import { addMoves, type MoveLine } from "../../lib/voice-moves";
 import { usePosKeys } from "../../lib/pos-keys";
@@ -262,6 +263,7 @@ export default function MovePanel() {
     <div className="container py-3" style={{ maxWidth: 640 }}>
       <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
         <h5 className="mb-0 me-auto">Move stock</h5>
+        <PaperButton kind="MOVE" locationId={from || null} />
         {voice.speak("inline")}
       </div>
       {voice.overlays}

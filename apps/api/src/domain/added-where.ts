@@ -5,7 +5,7 @@ import { prisma } from "../persistence/prisma-repositories.js";
 import { locationRefusal, type Actor } from "../people/people.service.js";
 
 /** The screen a customer or an item was made on. Stored as text so an old app version can never break a save. */
-export const ADDED_VIA = ["POS", "PREORDER", "STOCK_IN", "CREDIT", "CUSTOMERS", "PRODUCTS", "AGENT", "IMPORT", "ONLINE", "KILO", "COUNTER", "POS_VOICE", "PREORDER_VOICE"] as const;
+export const ADDED_VIA = ["POS", "PREORDER", "STOCK_IN", "CREDIT", "CUSTOMERS", "PRODUCTS", "AGENT", "IMPORT", "ONLINE", "KILO", "COUNTER", "POS_VOICE", "PREORDER_VOICE", "PAPER"] as const;
 export type AddedVia = (typeof ADDED_VIA)[number];
 
 export interface AddedWhere {
@@ -37,7 +37,7 @@ export async function addedAtStore(storeId: string, actor: Actor, locationId: st
 }
 
 /** The counter screens that may make a "New item" (POST /admin/benta/manual-item); anything else counts as POS. */
-export const counterItemVia = (v: unknown): AddedVia => (v === "PREORDER" || v === "STOCK_IN" ? v : "POS");
+export const counterItemVia = (v: unknown): AddedVia => (v === "PREORDER" || v === "STOCK_IN" || v === "PAPER" ? v : "POS");
 
 /** What a list shows about where a row was made. Empty `via` = made before 2026-11-21 ("Unknown"). */
 export interface AddedTag {

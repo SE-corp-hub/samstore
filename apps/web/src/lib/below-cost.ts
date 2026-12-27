@@ -10,6 +10,9 @@ export function isBelowCost(priceMinor: number | null | undefined, costMinor: nu
   return priceMinor > 0 && costMinor > 0 && priceMinor < costMinor;
 }
 
+/** The owner's usual profit on a pack (2026-11-05): ₱50 on a 25 kg sack, ₱10 on a 5 kg pack; null for other sizes. */
+export const packMarkup = (kg: number): number | null => (kg === 25 ? 5000 : kg === 5 ? 1000 : null);
+
 /** What is lost on each piece (or kilo); 0 when the price covers the cost. */
 export function lossEach(priceMinor: number, costMinor: number): number {
   return isBelowCost(priceMinor, costMinor) ? costMinor - priceMinor : 0;

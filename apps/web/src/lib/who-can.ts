@@ -34,6 +34,7 @@ export const RULES: Rule[] = [
   { id: "credit", what: "Credit (utang) rules for new customers", where: "Settings → Credit", scope: "business", rights: { owner: "yes", manager: "look", head: "no", staff: "no" } },
   { id: "quotaPromo", what: "Quota promo", where: "Settings → Quota promo", scope: "business", rights: { owner: "yes", manager: "look", head: "no", staff: "no" } },
   { id: "onlineShop", what: "Online shop, agent sign-in, Messenger and points", where: "Settings → Online shop and agents, Messenger", scope: "business", rights: { owner: "yes", manager: "look", head: "no", staff: "no" } },
+  { id: "photoPaper", what: "Photo of paper: Off, Practice or On at each store, and the paper test", where: "Settings → Photo of paper", scope: "business", rights: { owner: "yes", manager: "no", head: "no", staff: "no" } },
   { id: "businessLock", what: "PIN lock for the whole business", where: "Settings → PIN lock", scope: "business", rights: { owner: "yes", manager: "no", head: "no", staff: "no" } },
   { id: "locations", what: "Add a store, rename it, where it takes rice from", where: "Menu → Locations", scope: "business", rights: { owner: "yes", manager: "look", head: "no", staff: "no" } },
   { id: "productAdd", what: "Add a new rice (a manager's opening stock goes to their own store; counter logins: \"+ New item\" on POS, the owner checks it)", where: "Products → New product", scope: "business", rights: { owner: "yes", manager: "yes", head: "look", staff: "look" } },
@@ -51,7 +52,7 @@ export const RULES: Rule[] = [
   { id: "storePrice", what: "A store's own selling price", where: "Store prices, or Products → Manage (managers)", scope: "store", rights: { owner: "yes", manager: "own", head: "own", staff: "no" } },
   { id: "teamCounter", what: "Counter logins: add, name, PIN, password, unlock", where: "Team", scope: "store", rights: { owner: "yes", manager: "own", head: "own", staff: "no" } },
   // ── Work at a store (2026-11-22: everyone but the owner works at their OWN store only) ──
-  { id: "storeWork", what: "Sell, pre-orders, orders, credit payments, Stock in, Count, Resack, Truck arrived, expenses and cash in", where: "POS, Pre-order, Orders, Credit, Stock in, Count, Resack", scope: "store", rights: { owner: "yes", manager: "own", head: "own", staff: "own" } },
+  { id: "storeWork", what: "Sell, pre-orders, orders, credit payments, Stock in, Count, Resack, Truck arrived, expenses and cash in, by tapping or from a photo of the paper", where: "POS, Pre-order, Orders, Credit, Stock in, Count, Resack, Photo of paper", scope: "store", rights: { owner: "yes", manager: "own", head: "own", staff: "own" } },
   { id: "storeSee", what: "See a store's stock, sales, cash, Z-reads, approvals and records", where: "Inventory, Reports, For your approval", scope: "store", rights: { owner: "yes", manager: "own", head: "own", staff: "own" } },
   { id: "storeMove", what: "Move stock: send rice out of a store (the other store sends you theirs)", where: "Move stock", scope: "store", rights: { owner: "yes", manager: "own", head: "own", staff: "own" } },
   { id: "storeReorder", what: "A store's own reorder level, stock fix (Adjust)", where: "Inventory → Adjust, or Products → Manage (managers)", scope: "store", rights: { owner: "yes", manager: "own", head: "no", staff: "no" } },

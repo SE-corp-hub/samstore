@@ -19,6 +19,7 @@ import PinLockSettings, { lockSummary } from "./PinLockSettings";
 import StoreLockSettings from "./StoreLockSettings";
 import ThisStoreSettings from "./ThisStoreSettings";
 import VoiceTest from "./VoiceTest";
+import PaperSettings from "./PaperSettings";
 import VoiceSettings from "./VoiceSettings";
 import { getPrinterSettings } from "../../lib/printer-settings";
 import { peso } from "../../lib/number-format";
@@ -119,7 +120,7 @@ function formFrom(s: StoreSettings["settings"]): Form {
 }
 
 type ServerGroup = "counter" | "credit" | "receipt" | "shop" | "messenger";
-type Group = "business" | "managers" | "store" | "printer" | "keys" | ServerGroup | "lock" | "account" | "voice";
+type Group = "business" | "managers" | "store" | "printer" | "keys" | ServerGroup | "lock" | "account" | "voice" | "photo";
 
 /** What each group sends when saved. Also used to tell whether a group has unsaved changes. */
 const PAYLOAD: Record<ServerGroup, (f: Form) => Record<string, unknown>> = {
@@ -178,6 +179,8 @@ const GROUPS: { id: Group; icon: string; title: string; server: boolean; scope: 
   { id: "messenger", icon: "bi-chat-dots", title: "Messenger, points and privacy", server: true, scope: "business", rule: "onlineShop" },
   // 2026-12-19 voice ordering: Speak on per store, learning progress, words, the voice log and the owner's voice test (owner only).
   { id: "voice", icon: "bi-mic", title: "Voice ordering", server: true, scope: "business" },
+  // 2026-12-26 photo of paper: Off, Practice or On per store, the written names and the paper test (owner only).
+  { id: "photo", icon: "bi-camera", title: "Photo of paper", server: true, scope: "business" },
   { id: "store", icon: "bi-shop", title: "This store", server: true, scope: "store" },
   { id: "lock", icon: "bi-lock", title: "PIN lock", server: true, scope: "store" },
   { id: "printer", icon: "bi-printer", title: "Printer and receipt text", server: false, scope: "tablet" },
@@ -381,6 +384,7 @@ export default function SettingsPanel({ role = "", onNavigate }: { role?: string
       case "lock": return lockSummary(savedCopy<FeatureLock>(LOCK_PATH));
       case "account": return getAuthItem("samstore.admin.email") ?? "Name, email and password";
       case "voice": return "Speak on per store, learning progress, new words, test";
+      case "photo": return "Off, Practice or On per store, written names, paper test";
     }
   };
 
@@ -393,7 +397,7 @@ export default function SettingsPanel({ role = "", onNavigate }: { role?: string
         <p>{SCOPE_SAYS[sc]}</p>
       </div>
       <ul className="settings-menu">
-        {GROUPS.filter((g) => g.scope === sc && (g.id !== "voice" || isOwnerRole(role))).map((g) => (
+        {GROUPS.filter((g) => g.scope === sc && ((g.id !== "voice" && g.id !== "photo") || isOwnerRole(role))).map((g) => (
           <li key={g.id}>
             <button type="button" className={`settings-row${shown === g.id ? " is-open" : ""}`} aria-current={shown === g.id ? "true" : undefined} onClick={() => void openGroup(g.id)}>
               <i className={`bi ${g.icon} settings-row-icon`} aria-hidden="true"></i>
@@ -686,6 +690,8 @@ export default function SettingsPanel({ role = "", onNavigate }: { role?: string
         return <AccountSection />;
       case "voice":
         return isOwnerRole(role) ? <><VoiceSettings /><h2 className="h5 mt-2">Voice test</h2><VoiceTest /></> : null;
+      case "photo":
+        return isOwnerRole(role) ? <PaperSettings /> : null;
     }
   };
 

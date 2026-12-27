@@ -61,6 +61,7 @@ async function main() {
     { rule: "quotaPromo", method: "PATCH", path: "/admin/settings", body: { quotaPromoEnabled: settings.settings?.quotaPromoEnabled ?? false } },
     { rule: "onlineShop", method: "PATCH", path: "/admin/settings", body: { allowGuestOrders: settings.settings?.allowGuestOrders ?? false } },
     { rule: "managerProducts", method: "PATCH", path: "/admin/settings", body: { managersFullProducts: settings.settings?.managersFullProducts ?? false } },
+    { rule: "photoPaper", method: "PATCH", path: "/admin/papers/settings", body: {} },
     ...places.map((p) => ({ rule: "locations", at: p.id, method: "PATCH", path: `/admin/warehouses/${p.id}`, body: { name: p.name } })),
     // An empty new product: allowed logins get 422 (name needed), refused ones 403. Nothing is saved.
     { rule: "productAdd", method: "POST", path: "/admin/products", body: {} },
@@ -77,6 +78,7 @@ async function main() {
     probes.push({ rule: "storeSee", at: p.id, method: "GET", path: `/admin/inventory?warehouseId=${p.id}` });
     probes.push({ rule: "storeSee", at: p.id, method: "GET", path: `/admin/warehouses/${p.id}/prices` });
     probes.push({ rule: "storeWork", at: p.id, method: "GET", path: `/admin/counts/items?locationId=${p.id}` });
+    probes.push({ rule: "storeWork", at: p.id, method: "POST", path: "/admin/papers", body: { locationId: p.id, kind: "COUNT" } }); // no photo: let in, then refused as incomplete
     probes.push({ rule: "storeMove", at: p.id, method: "POST", path: "/admin/moves", body: { fromLocationId: p.id, toLocationId: other(p.id), productId: "who-can-no-such-rice", quantity: 1 } });
     const level = await prisma.stockLevel.findFirst({ where: { storeId, warehouseId: p.id, productId: product.id }, select: { reorderThreshold: true } });
     probes.push({ rule: "storeReorder", at: p.id, method: "POST", path: "/admin/stock/reorder", body: { productId: product.id, warehouseId: p.id, reorderThreshold: level?.reorderThreshold ?? 0 } });

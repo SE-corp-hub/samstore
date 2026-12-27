@@ -185,7 +185,7 @@ export class RiceReportsService {
         select: { method: true, amountMinor: true, orderId: true },
       }),
       prisma.creditEntry.findMany({ where: { storeId, createdAt: range, type: "purchase", order: ordersOfStore(locationId, mainId) }, select: { amountMinor: true } }),
-      prisma.stockIn.findMany({ where: { storeId, locationId, createdAt: range }, select: { id: true, lines: { select: { quantity: true } } } }),
+      prisma.stockIn.findMany({ where: { storeId, locationId, createdAt: range, undoneAt: null }, select: { id: true, lines: { select: { quantity: true } } } }),
     ]);
     const [moves, resacks, writeOffs, counts] = await Promise.all([
       prisma.stockMovement.findMany({ where: { storeId, warehouseId: locationId, createdAt: range, type: { in: ["RELEASE_OUT", "RECEIVE_IN", "RETURN_IN"] } }, select: { type: true, delta: true, productId: true } }),

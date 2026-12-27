@@ -44,3 +44,14 @@ export async function applyReceipt(tx: Tx, storeId: string, orderId: string, rec
   const any = lines.some((l) => l.receivedQty > 0);
   await tx.purchaseOrder.update({ where: { id: orderId }, data: { status: complete ? "RECEIVED" : any ? "PARTLY" : "OPEN" } });
 }
+
+/** A Stock in is undone: its rice is no longer received, so the order is open for it again and it is no longer owed. */
+export async function undoReceipt(tx: Tx, storeId: string, orderId: string, received: { poLineId: string; quantity: number }[]): Promise<void> {
+  for (const r of received) {
+    const done = await tx.purchaseOrderLine.updateMany({ where: { id: r.poLineId, orderId, storeId, receivedQty: { gte: r.quantity } }, data: { receivedQty: { decrement: r.quantity } } });
+    if (done.count !== 1) throw new SellingError("The supplier order changed since. Check it before undoing.");
+  }
+  const lines = await tx.purchaseOrderLine.findMany({ where: { orderId }, select: { quantity: true, receivedQty: true } });
+  const any = lines.some((l) => l.receivedQty > 0);
+  await tx.purchaseOrder.updateMany({ where: { id: orderId, storeId, status: { not: "CANCELLED" } }, data: { status: lines.every((l) => l.receivedQty >= l.quantity) ? "RECEIVED" : any ? "PARTLY" : "OPEN" } });
+}
