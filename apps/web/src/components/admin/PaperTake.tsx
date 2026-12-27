@@ -94,7 +94,8 @@ export default function PaperTake({ setup, locationId, kind, first, onStore, onR
       if (made.again && made.status !== "READING") { onReady(id, null); return; } // this very photo was sent before: open that paper
       for (const p of more) await paperCall(`/${id}/pages`, { method: "POST", body: { image: p.image, small: p.small, hash: p.hash }, waitMs: 90_000 });
     } catch (e) {
-      if (e instanceof NoAnswer && !id) { await keep(); return; }
+      // Also when page 1 is there already: the photo has a hash, so sending it all again finds the same paper and adds the rest.
+      if (e instanceof NoAnswer) { await keep(); return; }
       setPhase(null); setError(wordsOf(e)); return;
     }
     setPhase("reading"); setSeconds(0);

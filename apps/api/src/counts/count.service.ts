@@ -838,6 +838,27 @@ export class CountService {
     return r.count ? { ok: true as const, value: { id, status: "CANCELLED" } } : conflict("This count is no longer open");
   }
 
+  /**
+   * A count sheet is taken back (Undo of a photographed paper): only the numbers of that sheet leave the open count. A
+   * number typed again after `until` stays. When nothing else is counted and the sheet itself started the count (its
+   * mark is in the note), the count is cancelled. A finished count already changed the stock, so it is never taken back.
+   */
+  async takeOut(storeId: string, actor: Actor, id: string, lines: { productId: string; counted: number }[], sheet: { until: Date; madeBy: string }) {
+    const c = await prisma.stockCount.findFirst({ where: { id, storeId }, include: { lines: { include: { product: { select: productSelect } } } } });
+    if (!c) return notFound();
+    const refusal = locationRefusal(actor, c.locationId);
+    if (refusal) return forbidden(refusal);
+    const finished = conflict(`${c.docNumber} is already finished, so the stock was corrected with it. Count this rice again to fix it.`);
+    if (c.status !== "OPEN") return finished;
+    const units = (l: (typeof c.lines)[number], counted: number) => (isLooseP(l.product) ? Math.round(counted * 1000) : counted);
+    const mine = c.lines.filter((l) => l.countedQty !== null && l.countedAt && l.countedAt <= sheet.until && lines.some((x) => x.productId === l.productId && units(l, x.counted) === l.countedQty));
+    if (c.note?.includes(sheet.madeBy) && !c.lines.some((l) => l.countedQty !== null && !mine.includes(l))) return this.cancel(storeId, actor, id);
+    const r = await prisma.stockCountLine.updateMany({ where: { id: { in: mine.map((l) => l.id) }, count: { status: "OPEN" } }, data: { countedQty: null, expectedQty: null, countedAt: null, countedById: null, firstCountedQty: null, reason: null, note: null } });
+    if (r.count < mine.length) return finished;
+    await prisma.auditLog.create({ data: { storeId, actorType: "USER", actorId: actor.userId, action: "count.take_out", entityType: "StockCount", entityId: id, after: { docNumber: c.docNumber, lines: r.count } } });
+    return { ok: true as const, value: { id, status: "OPEN" } };
+  }
+
   // ─────────────────────────── quick counts ───────────────────────────
 
   /** "May natira pa ba?" — the zero check: count one item now; the difference posts at once. */

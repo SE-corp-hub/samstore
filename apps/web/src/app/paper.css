@@ -64,7 +64,7 @@ html[data-text-size] .pp :is(.form-control, .form-select):focus { border-color: 
 @media (min-width: 700px) { .pp-list button { grid-template-columns: auto minmax(0, 1fr) auto auto; } .pp-thumb { grid-row: 1; } .pp-list-tags { grid-column: 3; grid-row: 1; justify-content: flex-end; max-width: 16rem; } .pp-list-go { grid-column: 4; } }
 .pp-outbox li { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
 .pp-outbox img { width: 3.5rem; height: 3.5rem; object-fit: cover; border-radius: .5rem; border: 1px solid var(--pp-line); }
-.pp-outbox li > span { flex: 1 1 12rem; min-width: 0; } .pp-outbox small { display: block; font-size: 1rem; color: var(--pp-soft); }
+.pp-outbox li > span { flex: 1 1 12rem; min-width: 0; } .pp-outbox small { display: block; font-size: 1rem; color: var(--pp-soft); } .pp-outbox small.is-said { color: #9b1c1c; font-weight: 600; }
 
 /* Taking the photo: the photo, what to choose, and the one green button always in the bar at the bottom */
 .pp-start { display: flex; flex-direction: column; align-items: center; gap: .9rem; text-align: center; padding: 1.75rem 1rem; } .pp-start h2 { margin: 0; }
@@ -197,7 +197,7 @@ html[data-text-size] .pp :is(.form-control, .form-select):focus { border-color: 
 .pp-recap-amt { font-size: 1.8rem; font-weight: 800; margin: .5rem 0 0; }
 .pp-sign { max-width: 34rem; margin-bottom: .75rem; }
 .pp-sign canvas { border: 2px dashed #746a5f !important; border-radius: .8rem !important; } .pp-sign .btn { min-height: 3rem; font-size: 1.05rem; padding-inline: 1rem; }
-.pp-warn { border: 2px solid var(--pp-amber-line); background: var(--pp-amber-bg); border-radius: .9rem; padding: .9rem 1rem; margin-bottom: 1rem; } .pp-warn .bi { color: var(--pp-amber); }
+.pp-warn:focus { outline: none; } .pp-warn { scroll-margin: 6rem 0; margin-top: .9rem; border: 2px solid var(--pp-amber-line); background: var(--pp-amber-bg); border-radius: .9rem; padding: .9rem 1rem; margin-bottom: 1rem; } .pp-warn .bi { color: var(--pp-amber); }
 .pp-warn ul { padding-left: 1.2rem; } .pp-warn li { margin-bottom: .5rem; } .pp-warn li .btn { display: block; margin-top: .35rem; background: #fff; } .pp-warn li .btn:hover { background: #212529; }
 .pp-warn-btns, .pp-done-btns { display: flex; flex-wrap: wrap; gap: .6rem; } .pp-warn-btns .btn { flex: 1 1 12rem; } .pp-warn-btns .btn-outline-dark { background: #fff; } .pp-warn-btns .btn-outline-dark:hover { background: #212529; }
 .pp-done { text-align: center; padding: 2rem 1rem; } .pp-done > .bi { display: inline-block; font-size: 4rem; color: var(--pp-green); line-height: 1; animation: pp-pop .28s ease-out; } .pp-done h2 { font-size: 1.7rem; margin: .5rem 0 .25rem; }

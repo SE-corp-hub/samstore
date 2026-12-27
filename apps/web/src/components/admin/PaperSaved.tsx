@@ -35,7 +35,7 @@ function PriceAsk({ ask: a, busy, main, onAnswer }: { ask: PaperAsk; busy: boole
   );
 }
 
-export default function PaperSaved({ detail: d, setup, photos, opening, onBack, onNavigate, onChanged }: { detail: PaperDetail; setup: PaperSetup; photos: (string | null)[]; opening: boolean; onBack: () => void; onNavigate: (tab: string) => void; onChanged: () => void }) {
+export default function PaperSaved({ detail: d, setup, photos, opening, onBack, onNavigate, onChanged, onAgain }: { detail: PaperDetail; setup: PaperSetup; photos: (string | null)[]; opening: boolean; onBack: () => void; onNavigate: (tab: string) => void; onChanged: () => void; /** The paper waits again, as this one. */ onAgain: (id: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const run = async (path: string, body: unknown, ok: string) => {
@@ -45,6 +45,11 @@ export default function PaperSaved({ detail: d, setup, photos, opening, onBack, 
   const undo = async () => {
     if (await askConfirm(`Undo this paper? ${d.docs.map((x) => x.no).join(", ")} ${d.docs.length === 1 ? "is" : "are"} taken back, as if the paper was never saved. The photo stays.`, { ok: "Yes, undo it", cancel: "No", danger: true })) await run(`/${d.id}/undo`, {}, "Paper undone.");
   };
+  const again = async () => {
+    setBusy(true); setError(null);
+    try { onAgain((await paperCall<{ id: string }>(`/${d.id}/again`, { method: "POST" })).id); } catch (e) { setError(wordsOf(e)); setBusy(false); }
+  };
+  const mayAgain = (d.undoneAt || d.status === "KEPT_ONLY") && setup.kinds.some((k) => k.id === d.kind || d.kind === "UNKNOWN") && setup.stores.some((s) => s.id === d.locationId && s.mine);
   const name = (id: string | null) => setup.products.find((p) => p.id === id)?.name ?? "Rice";
   const f = d.form, facts = [
     f.supplierName && (d.kind === "DELIVERY" || d.kind === "SUPPLIER_PAYMENT") ? ["Supplier", f.supplierName] : null, f.customerName && !f.supplierName ? ["Customer", f.customerName] : null,
@@ -57,6 +62,12 @@ export default function PaperSaved({ detail: d, setup, photos, opening, onBack, 
       {d.asks.filter((a) => a.state === "open").map((a, n) => ({ a, main: n ? "btn-outline-success" : "btn-success" })).map(({ a, main }) => (
         <div key={a.id} className="pp-say is-ask"><i className="bi bi-question-circle-fill" aria-hidden="true"></i><div><strong>{a.text}</strong>
           {a.type === "PRICE" ? <PriceAsk ask={a} busy={busy} main={main} onAnswer={(yes, priceMinor) => void run(`/${d.id}/asks/${a.id}`, { yes, priceMinor }, yes ? "Price changed." : "Price kept.")} />
+            : a.type === "SUPPLIER" && a.like?.length ? (
+              <div className="pp-near"><span>On your list there is a name like it. Is it this one?</span>
+                <div className="pp-picks">{a.like.map((x, i) => <button key={x.id} type="button" className={`btn ${i ? "btn-outline-success" : main} btn-lg`} disabled={busy} onClick={() => void run(`/${d.id}/asks/${a.id}`, { yes: true, supplierId: x.id }, `It is ${x.name}.`)}>It is {x.name}</button>)}
+                  <button type="button" className="btn btn-outline-dark btn-lg" disabled={busy} onClick={() => void run(`/${d.id}/asks/${a.id}`, { yes: true }, "Added to your supplier list.")}>No, add the new name</button>
+                  <button type="button" className="btn btn-outline-dark btn-lg" disabled={busy} onClick={() => void run(`/${d.id}/asks/${a.id}`, { yes: false }, "Left as it is.")}>Do not add it</button></div></div>
+            )
             : <div className="pp-picks mt-2"><button type="button" className={`btn ${main} btn-lg`} disabled={busy} onClick={() => void run(`/${d.id}/asks/${a.id}`, { yes: true }, "Done.")}>Yes</button><button type="button" className="btn btn-outline-dark btn-lg" disabled={busy} onClick={() => void run(`/${d.id}/asks/${a.id}`, { yes: false }, "Left as it is.")}>No</button></div>}</div></div>
       ))}
       {error && <div className="alert alert-danger" role="alert">{error}</div>}
@@ -65,6 +76,10 @@ export default function PaperSaved({ detail: d, setup, photos, opening, onBack, 
         <span className={`pp-tag ${d.undoneAt ? "is-no" : d.status === "SAVED" ? "is-ok" : ""}`}>{d.undoneAt ? "Undone" : d.status === "SAVED" ? "Saved" : d.status === "KEPT_ONLY" ? "Paper kept, no stock changed" : "Thrown away"}</span>
       </div>
       <p className="mb-2">{d.kindLabel}, {d.locationName}{d.undoneBy ? `. Undone by ${d.undoneBy}, ${whenWords(d.undoneAt)}` : ""}</p>
+      {mayAgain && (
+        <div className="pp-say is-info"><i className="bi bi-info-circle-fill" aria-hidden="true"></i><div><strong>{d.undoneAt ? "Was only a number wrong?" : "Does this paper still have to be saved?"}</strong><div>{d.undoneAt ? "The paper opens again with everything you typed. Correct it, then save it." : "It goes back to Waiting with everything on its form."}</div>
+          <button type="button" className="btn btn-success btn-lg mt-2" disabled={busy} onClick={() => void again()}>{d.undoneAt ? "Correct it and save again" : "Check this paper after all"}</button></div></div>
+      )}
       <div className="pp-side is-saved">
         <PaperPhoto pages={photos.length ? photos : [null]} focus={null} loading={opening} />
         <div className="pp-main">
@@ -75,7 +90,7 @@ export default function PaperSaved({ detail: d, setup, photos, opening, onBack, 
               <tbody>{f.lines.map((l, i) => { const off = l.skip || l.got !== l.paper; return <tr key={i} className={off ? "is-off" : ""}><td>{name(l.productId)}</td><td>{l.paper ?? ""}</td><td>{l.skip ? "Left out" : l.got}{off && !l.skip && <small> ({(l.got ?? 0) > (l.paper ?? 0) ? "+" : "−"}{Math.abs((l.got ?? 0) - (l.paper ?? 0))})</small>}</td></tr>; })}</tbody></table>
           )}
           {d.docs.length > 0 && <div className="pp-picks">{d.docs.map((x) => <button key={x.id} type="button" className="btn btn-outline-dark btn-lg" onClick={() => { if (x.type === "COUNT") sendToCount({ locationId: d.locationId, id: x.id }); onNavigate(DOC_TAB[x.type] ?? "papers"); }}>See {x.no}</button>)}</div>}
-          {d.asks.some((a) => a.state !== "open") && <ul className="mt-2 mb-0">{d.asks.filter((a) => a.state !== "open").map((a) => <li key={a.id}>{a.text} <strong>{a.state === "yes" ? (a.chosenMinor ? `Yes, ${peso(a.chosenMinor)}` : "Yes") : "No"}</strong></li>)}</ul>}
+          {d.asks.some((a) => a.state !== "open") && <ul className="mt-2 mb-0">{d.asks.filter((a) => a.state !== "open").map((a) => <li key={a.id}>{a.text} <strong>{a.state === "yes" ? (a.chosenMinor ? `Yes, ${peso(a.chosenMinor)}` : a.chosenName ? `It is ${a.chosenName}` : "Yes") : "No"}</strong></li>)}</ul>}
           {d.canUndo && <button type="button" className="btn btn-outline-danger btn-lg mt-3" disabled={busy} onClick={() => void undo()}><i className="bi bi-arrow-counterclockwise me-2" aria-hidden="true"></i>Undo this paper</button>}
           {d.status === "SAVED" && !d.undoneAt && !d.canUndo && FIX[d.kind] && <p className="pp-soft mt-3 mb-0">{FIX[d.kind]}</p>}
         </div>

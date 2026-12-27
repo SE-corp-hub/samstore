@@ -1,7 +1,8 @@
 // Photo of paper: what is still open on the screen. The server settles by the same rules (apps/api/src/papers/paper-check.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dayHead, dotted, foundWords, headNeeds, linesNeed, newCosts, newLine, newRice, newSupplier, noCredit, progressOf, rowFits, saleTotal, saveDoes, totalNote, totalWords, unitOf, type CheckLine, type KeptLine, type PaperCheck, type PaperForm } from "./paper";
+import { keepTyped, tidyTyped, typedHere } from "./paper-draft";
+import { dayHead, dotted, fixAt, foundWords, headNeeds, linesNeed, maybeThere, neverSaved, newCosts, newLine, newRice, newSupplier, noCredit, progressOf, rowFits, saleTotal, saveDoes, totalNote, totalWords, unitOf, type CheckLine, type KeptLine, type PaperCheck, type PaperForm } from "./paper";
 
 const line = (i: number, more: Partial<CheckLine> = {}): CheckLine => ({ i, page: 1, text: `Rice ${i}`, state: "green", what: "rice", side: "none", productId: `p${i}`, options: [], paper: 10, askNumber: false, shown: null, factor: 1, priceMinor: 100_00, amountMinor: 1000_00, priceRead: true, why: [], customer: "", pay: "none", top: 0, bottom: 10, ...more });
 const kept = (i: number | null, more: Partial<KeptLine> = {}): KeptLine => ({ ...newLine("DELIVERY"), i, productId: `p${i}`, paper: 10, got: 10, priceMinor: 100_00, ...more });
@@ -150,4 +151,49 @@ test("a rice the app does not have starts with what the paper says", () => {
   assert.deepEqual(of("Buco Pandan 5"), { name: "Buco Pandan 5kg", kilos: "5", cost: "" });
   assert.deepEqual(of("Sweet Pandan"), { name: "Sweet Pandan 25kg", kilos: "25", cost: "" });
   assert.deepEqual(newRice(null, newLine("DELIVERY")), { name: "", kilos: "25", cost: "" });
+});
+
+test("cash of an earlier day: the app asks where it is, and says what happens with the drawer", () => {
+  const who = { owner: true, today: "2026-12-26" }, at = { store: "Lipa", to: "", today: "2026-12-26" };
+  const paid = (more: Partial<PaperForm>) => form([], { amountMinor: 500_00, customerId: "c1", method: "cash", date: "2026-12-24", ...more });
+  assert.deepEqual(headNeeds("CREDIT_PAYMENT", paid({}), who), ["Choose where this cash is now."]);
+  for (const f of [paid({ cash: "counted" }), paid({ date: "2026-12-26" }), paid({ date: "" }), paid({ method: "gcash" })]) assert.deepEqual(headNeeds("CREDIT_PAYMENT", f, who), []);
+  assert.match(saveDoes("CREDIT_PAYMENT", paid({ cash: "owner" }), at), /Today's drawer stays the same\./);
+  assert.match(saveDoes("CREDIT_PAYMENT", paid({ cash: "drawer" }), at), /The cash goes into today's drawer\./);
+  assert.doesNotMatch(saveDoes("CREDIT_PAYMENT", paid({ method: "gcash" }), at), /drawer/);
+});
+
+test("a free sack costs 0 and lowers the cost of the others; an empty price is still asked for; a sale of 0 needs nothing", () => {
+  const products = [{ id: "p1", name: "Mango 25kg", kg: 25, loose: false, priceMinor: 1100_00, costMinor: 1000_00 }];
+  const with_ = (price: number | null) => form([kept(1, { got: 10, priceMinor: 1100_00 }), kept(null, { productId: "p1", got: 1, paper: 1, priceMinor: price })], { makeOrder: true, supplierId: "m" });
+  assert.deepEqual(newCosts("DELIVERY", { ...with_(0), makeOrder: false }, products).map((c) => c.now), []);
+  assert.deepEqual(newCosts("DELIVERY", form([kept(1, { got: 9, priceMinor: 1100_00 }), kept(null, { productId: "p1", got: 2, priceMinor: 0 })]), products).map((c) => c.now), [900_00]);
+  assert.deepEqual(linesNeed("DELIVERY", with_(0), progressOf(null, with_(0), on)), []);
+  assert.deepEqual(linesNeed("DELIVERY", with_(null), progressOf(null, with_(null), on)), ["Type the price of every rice, so what you owe is right."]);
+  const sale = { n: 1, written: "Kuya Jun", customerId: null, newName: "", method: null, reference: "", skip: false }, cash = { ...sale, n: 0, written: "", method: "gcash" as const };
+  const page = form([kept(null, { productId: "p1", sale: 1, got: 0, paper: 2 }), kept(null, { productId: "p1", sale: 0 })], { sales: [cash, sale] });
+  assert.deepEqual(linesNeed("NOTEBOOK", page, progressOf(null, page, on)), [], "GCash with no reference number is fine too");
+});
+
+test("the warnings: what can be filed, what is never saved, and where Go back leads", () => {
+  const w = (...codes: string[]) => codes.map((code) => ({ code, text: "" }));
+  assert.deepEqual([maybeThere(w("SHORT", "MOVED")), maybeThere(w("SHORT", "OPEN_ORDER"))], [true, false]);
+  assert.deepEqual([neverSaved(w("SAME_SLIP")), neverSaved(w("SAME_SALE"))], [true, false]);
+  assert.deepEqual([fixAt(w("BELOW_COST", "OPEN_ORDER", "MORE"), "DELIVERY"), fixAt(w("SHORT"), "MOVE"), fixAt(w("NEW_CUSTOMER"), "NOTEBOOK"), fixAt(w("NEW_CUSTOMER"), "ORDER"), fixAt(w("RECENT"), "DELIVERY")], ["what", "lines", "lines", "what", null]);
+});
+
+test("typed with no internet: it comes back on the same form only, and old copies go", () => {
+  const kept_ = new Map<string, string>();
+  const box = new Proxy({ getItem: (k: string) => kept_.get(k) ?? null, setItem: (k: string, v: string) => void kept_.set(k, v), removeItem: (k: string) => void kept_.delete(k) }, { ownKeys: () => [...kept_.keys()], getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }) });
+  Object.defineProperty(globalThis, "localStorage", { value: box, configurable: true });
+  const f = form([kept(1, { got: 48 })]);
+  keepTyped("a", f, "s1");
+  assert.deepEqual(typedHere("a", "s1"), f);
+  assert.equal(typedHere("a", "s2"), null, "another tablet changed it since");
+  assert.equal(typedHere("a", "s1"), null, "and then the copy is gone");
+  keepTyped("b", f, "s1");
+  tidyTyped(Date.now() + 86_400_000);
+  assert.equal(kept_.size, 1);
+  tidyTyped(Date.now() + 15 * 86_400_000);
+  assert.equal(kept_.size, 0);
 });

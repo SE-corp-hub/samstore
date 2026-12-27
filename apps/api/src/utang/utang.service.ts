@@ -11,6 +11,7 @@
 
 import { addedAtStore, addedTagReader, customerAdded } from "../domain/added-where.js";
 import { cashTimeFor, dayGate } from "../day/day-gate.js";
+import { manilaDate } from "../domain/reports.js";
 import { offlineSoldAt } from "../domain/selling.js";
 import { storeOwedFirst } from "../cash/cash-book.js";
 import { mainLocationId } from "../reports/sales-book.js";
@@ -262,6 +263,8 @@ export class UtangService {
   async collect(
     storeId: string, actor: Actor,
     input: { customerId?: string; amountMinor?: unknown; method?: string; reference?: string; tenderedMinor?: unknown; locationId?: string; signatures?: SignatureInput[]; madeAt?: unknown },
+    /** A photographed paper of an earlier day (2026-12-27): the cash was counted that day already, or the owner has it. */
+    paper?: { cash: "counted" | "owner"; at: Date },
   ): Promise<UtangResult<{ paymentId: string; amountMinor: number; balanceMinor: number; changeMinor: number; smsId: string; smsStatus: string }>> {
     return this.run(async () => {
       const loc = await this.location(storeId, actor, input.locationId);
@@ -281,12 +284,13 @@ export class UtangService {
       // that waited offline is never refused).
       const now = new Date();
       const madeAt = offlineSoldAt(input.madeAt, now);
-      const gate = await dayGate(prisma, storeId, loc.id, { offline: !!madeAt });
+      const gate = await dayGate(prisma, storeId, loc.id, { offline: !!madeAt || !!paper });
       // A payment that waited on the tablet: its cash counts on the day it was taken (unless that day is
       // already closed here: then now), the same rule as a sale (benta.service).
-      const receivedAt = madeAt ? await cashTimeFor(prisma, storeId, loc.id, madeAt, now) : now;
+      const counted = paper?.cash === "counted" && method === "cash"; // it belongs to no drawer that is open now
+      const receivedAt = counted ? paper.at : madeAt ? await cashTimeFor(prisma, storeId, loc.id, madeAt, now) : now;
       if (gate.refusal) throw new StepError(conflict(gate.refusal));
-      const registerSessionId = gate.on ? gate.sessionId : await this.registers.sessionAt(storeId, loc.id);
+      const registerSessionId = counted ? null : gate.on ? gate.sessionId : await this.registers.sessionAt(storeId, loc.id);
       const hasCustomerSig = (input.signatures ?? []).some((s) => s.signerKind === "CUSTOMER");
       // Step 4: credit may be paid at any store. The cash stays in THIS store's drawer; when the oldest
       // unpaid credit sale is another store's, the payment notes which store the money is for.
@@ -306,6 +310,10 @@ export class UtangService {
         });
         await captureSignatures(tx, storeId, actor, { documentType: "UTANG", documentId: payment.id, step: "PAYMENT", locationId: loc.id }, input.signatures);
         await requireSignatures(tx, storeId, { documentType: "UTANG", documentId: payment.id, step: "PAYMENT" }, { customer: hasCustomerSig });
+        // The owner's own login says it for good; anyone else's waits for the owner's "received", like any cash handed over.
+        if (paper?.cash === "owner" && method === "cash") {
+          await tx.cashHandover.create({ data: { storeId, locationId: loc.id, businessDate: manilaDate(receivedAt), amountMinor: amount, note: "Paper of a credit payment: cash with the owner", handedById: actor.userId, receivedById: actor.role === "OWNER" ? actor.userId : null } });
+        }
         await tx.creditEntry.create({ data: { storeId, storeCustomerId: sc.id, type: "payment", amountMinor: -amount, note: `Payment at ${loc.name} (${method})`, createdBy: actor.userId, paymentId: payment.id } });
         const after = await tx.storeCustomer.findUniqueOrThrow({ where: { id: sc.id }, select: { creditBalanceMinor: true } });
         const sms = await queueSms(tx, {

@@ -4,7 +4,7 @@
 // The app fills in what it read; the person only corrects.
 
 import { useState } from "react";
-import { AMOUNT_KINDS, DAMAGE_WORD, dayWords, foundWords, isSale, kindDoes, KIND_ICON, PAY_WORD, todayManila, whenWords, type CashPlace, type PaperDetail, type PaperForm, type PaperKind, type PaperSetup, type SalePay } from "../../lib/paper";
+import { AMOUNT_KINDS, DAMAGE_WORD, dayWords, foundWords, isSale, kindDoes, KIND_ICON, oldCash, PAY_WORD, todayManila, whenWords, type CashPlace, type PaperDetail, type PaperForm, type PaperKind, type PaperSetup, type SalePay } from "../../lib/paper";
 import { PesoBox } from "./PaperLines";
 
 export const EXPENSE_WORD: Record<string, string> = { food: "Food", supplies: "Supplies", transport: "Transport", wages: "Wages", utilities: "Electricity, water", rent: "Rent", other: "Other" };
@@ -157,6 +157,7 @@ export default function PaperWhat({ detail, setup, form, busy, onChange, onKind,
               <When form={form} onChange={onChange} time={k("SLIP")} need label="Date on the paper" />
             </div>
           )}
+          {k("NOTEBOOK") && <p className="pp-soft mb-0">Two days on one page? Take a photo for each day. On each one, skip the sales of the other day.</p>}
           {AMOUNT_KINDS.includes(kind) && (
             <>
               {k("SUPPLIER_PAYMENT") && <Who id="pp-supplier" label="Supplier you paid" list={setup.suppliers} value={form.supplierId} name={form.supplierName} written={party} typed={null} like={like} onPick={(supplierId, supplierName) => onChange({ supplierId, supplierName })} />}
@@ -168,7 +169,8 @@ export default function PaperWhat({ detail, setup, form, busy, onChange, onKind,
               {k("EXPENSE") && <Choice id="pp-category" label="What was it for?" value={form.category || null} options={Object.entries(EXPENSE_WORD).map(([id, label]) => ({ id, label }))} onPick={(category) => onChange({ category })} />}
               {k("EXPENSE") && <Choice id="pp-exp-cash" label="Was it paid from the drawer?" value={form.cash === "drawer" ? "yes" : form.cash ? "no" : null} options={[{ id: "yes", label: "Yes, from the drawer" }, { id: "no", label: "No" }]} onPick={(v) => onChange({ cash: v === "yes" ? "drawer" : "owner" })} />}
               {k("CREDIT_PAYMENT") && <Choice id="pp-method" label="How did they pay?" value={form.method} options={(["cash", "gcash"] as SalePay[]).map((m) => ({ id: m, label: PAY_WORD[m] }))} onPick={(method) => onChange({ method })} />}
-              {k("CREDIT_PAYMENT") && form.method === "gcash" && <label className="pp-num-field">Reference number<input className="form-control form-control-lg" maxLength={40} value={form.reference} onChange={(e) => onChange({ reference: e.target.value })} /></label>}
+              {k("CREDIT_PAYMENT") && form.method === "gcash" && <label className="pp-num-field">Reference number (if written)<input className="form-control form-control-lg" maxLength={40} value={form.reference} onChange={(e) => onChange({ reference: e.target.value })} /></label>}
+              {oldCash(kind, form) && <CashChoice id="pp-credit-cash" value={form.cash} onPick={(cash) => onChange({ cash })} />}
               {!k("CREDIT_PAYMENT") && <label className="pp-num-field">Note (if needed)<input className="form-control form-control-lg" maxLength={120} value={form.note} onChange={(e) => onChange({ note: e.target.value })} /></label>}
             </>
           )}

@@ -4,11 +4,13 @@
 // its hash), so a send that was cut off is simply sent again.
 
 import { getAdminStoreId, getAdminUserId } from "./admin";
-import { NoAnswer, paperCall, type PaperKind } from "./paper";
+import { NoAnswer, paperCall, PaperError, type PaperKind } from "./paper";
 
 export interface WaitingPhoto {
   key: number; storeId: string; userId: string; locationId: string; kind: PaperKind | null; at: number;
   pages: { image: string; small: string; tiny?: string; hash?: string }[];
+  /** Why the server did not take it, in its own words. */
+  said?: string;
 }
 export const OUTBOX_EVENT = "samstore:paper-outbox";
 const DB = "sam-papers", TABLE = "waiting";
@@ -86,7 +88,11 @@ export async function sendPhotos(): Promise<number> {
         sent++;
       } catch (e) {
         if (e instanceof NoAnswer) break;
-        // The server said no (the switch is off now, or not this store): it stays on the tablet, shown in Papers.
+        // The server said no (the switch is off now, or not this store): it stays on the tablet, shown in Papers with the reason.
+        if (e instanceof PaperError && e.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status) && p.said !== e.message) {
+          await run("readwrite", (s) => s.put({ ...p, said: e.message })).catch(() => undefined);
+          changed();
+        }
       }
     }
   } finally { sending = false; }

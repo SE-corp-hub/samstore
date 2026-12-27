@@ -7,9 +7,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { askConfirm } from "../../lib/ask";
 import { cachedGet } from "../../lib/offlineCache";
 import {
-  DOC_TAB, GOT_WORD, dayWords, dotted, hasNoNumber, headNeeds, isAmount, isSale, KIND_ICON, linesNeed, needsSignature, newCosts, newLine, NoAnswer, paperCall, PAY_WORD, PaperError, progressOf, saleTotal, saveDoes, totalNote, totalWords, wordsOf,
+  DOC_TAB, GOT_WORD, dayWords, dotted, fixAt, hasNoNumber, headNeeds, isAmount, isSale, KIND_ICON, linesNeed, maybeThere, needsSignature, neverSaved, newCosts, newLine, NoAnswer, paperCall, PAY_WORD, PaperError, progressOf, saleTotal, saveDoes, totalNote, totalWords, wordsOf,
   type KeptLine, type LineView, type PaperDetail, type PaperForm, type PaperKind, type PaperSetup, type PaperWarning, type SaleForm, type SaveAnswer,
 } from "../../lib/paper";
+import { dropTyped, keepTyped, tidyTyped, typedHere } from "../../lib/paper-draft";
 import { cutRow, openPage } from "../../lib/paper-image";
 import { sendToCount, sendToTruck, type PaperTruck } from "../../lib/paper-go";
 import { peso } from "../../lib/number-format";
@@ -20,11 +21,11 @@ import PaperSaved from "./PaperSaved";
 import PaperWhat, { CashChoice } from "./PaperWhat";
 import SignaturePad from "./SignaturePad";
 
-interface Props { id: string; setup: PaperSetup; /** The day printed on our own sheet, when the photo had its code. */ sheetDate: string | null; waiting: number; onBack: () => void; onNext: () => void; onNavigate: (tab: string) => void; /** The rice or the suppliers changed: the next paper needs them too. */ onSetup: (s: PaperSetup) => void }
+interface Props { id: string; setup: PaperSetup; /** The day printed on our own sheet, when the photo had its code. */ sheetDate: string | null; waiting: number; onBack: () => void; onNext: () => void; onNavigate: (tab: string) => void; /** The rice or the suppliers changed: the next paper needs them too. */ onSetup: (s: PaperSetup) => void; /** An undone or filed paper waits again: open that one. */ onAgain: (id: string) => void }
 type Step = "what" | "lines" | "sign";
 const walkIn: SaleForm = { n: 0, written: "", customerId: null, newName: "", method: "cash", reference: "", skip: false };
 
-export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack, onNext, onNavigate, onSetup }: Props) {
+export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack, onNext, onNavigate, onSetup, onAgain }: Props) {
   const [detail, setDetail] = useState<PaperDetail | null>(null);
   const [setup, setSetup] = useState(first);
   const [form, setForm] = useState<PaperForm | null>(null);
@@ -40,23 +41,34 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
   const [tried, setTried] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [warnings, setWarnings] = useState<PaperWarning[] | null>(null);
+  const [warnedAt, setWarnedAt] = useState<"save" | "truck">("save"); // which button asked: "anyway" goes on with that one
   const [accept, setAccept] = useState<string[]>([]);
   const [signature, setSignature] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<(SaveAnswer & { saved: true }) | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
 
-  const touched = useRef(false), formNow = useRef<PaperForm | null>(null), live = useRef(true), mine = useRef(false), saved = useRef(false);
+  const touched = useRef(false), formNow = useRef<PaperForm | null>(null), live = useRef(true), mine = useRef(false), saved = useRef(false), stamp = useRef(""), told = useRef(false); // stamp: the form the server has
   const top = useRef<HTMLDivElement>(null), sharp = useRef<{ id: string; pages: Map<number, string> }>({ id: "", pages: new Map() });
   formNow.current = form;
 
   const take = useCallback((d: PaperDetail) => {
-    setDetail(d); setHolder(d.checkingBy);
+    setDetail(d); setHolder(d.checkingBy); stamp.current = d.stamp;
+    // Typed here while there was no internet: it goes on, and is sent now.
+    const here = d.status === "WAITING" && !d.checkingBy ? typedHere(d.id, d.stamp) : null;
+    if (here) { if (!told.current) toast("What you typed before the internet stopped is back."); told.current = true; touched.current = true; setForm(here); return; }
     // Lines typed by hand as another kind of paper: a sales paper needs a sale to hold them.
     const f = isSale(d.kind) && d.form.lines.length && !d.form.sales.length ? { ...d.form, sales: [walkIn] } : d.form;
     // Our own sheet has its day printed in the code, so nobody types it.
     setForm(sheetDate && !f.date ? { ...f, date: sheetDate } : f);
   }, [sheetDate]);
+  /** Sends what was typed. This tablet keeps a copy until the server has it. */
+  const keep = useCallback(async (f: PaperForm, leave: boolean) => {
+    keepTyped(id, f, stamp.current);
+    const r = await paperCall<{ stamp: string }>(`/${id}/draft`, { method: "PUT", body: { form: f, leave } });
+    stamp.current = r.stamp;
+    if (leave || formNow.current === f) dropTyped(id); else if (formNow.current) keepTyped(id, formNow.current, r.stamp); // more was typed meanwhile
+  }, [id]);
   const load = useCallback(async () => {
     try { const d = await paperCall<PaperDetail>(`/${id}`); if (live.current) { take(d); setFailed(null); } return d; }
     catch (e) { if (live.current) setFailed(wordsOf(e)); return null; }
@@ -64,7 +76,7 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
 
   // Open it, say so every minute, and give it back when leaving.
   useEffect(() => {
-    live.current = true; touched.current = false; saved.current = false;
+    live.current = true; touched.current = false; saved.current = false; tidyTyped();
     const hold = async () => {
       try { const r = await paperCall<{ mine: boolean; checkingBy: string | null }>(`/${id}/open`, { method: "POST" }); mine.current = r.mine; if (live.current) setHolder(r.mine ? null : r.checkingBy); }
       catch { /* no internet: the next minute tries again */ }
@@ -77,7 +89,7 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
     const beat = setInterval(() => { if (!saved.current) void hold(); }, 60_000);
     return () => {
       live.current = false; clearInterval(beat);
-      if (mine.current && !saved.current && formNow.current) void paperCall(`/${id}/draft`, { method: "PUT", body: { form: formNow.current, leave: true } }).catch(() => undefined);
+      if (mine.current && !saved.current && formNow.current) void keep(formNow.current, true).catch(() => undefined);
     };
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -158,9 +170,9 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
   // Kept on the server a moment after the last change.
   useEffect(() => {
     if (!form || !touched.current || !working || holder) return;
-    const t = setTimeout(() => { if (!saved.current) void paperCall(`/${id}/draft`, { method: "PUT", body: { form, leave: false } }).catch(() => undefined); }, 2_500);
+    const t = setTimeout(() => { if (!saved.current) void keep(form, false).catch(() => undefined); }, 2_500);
     return () => clearTimeout(t);
-  }, [form, id, working, holder]);
+  }, [form, id, working, holder, keep]);
 
   const change = useCallback((p: Partial<PaperForm>) => { touched.current = true; setErrors([]); setWarnings(null); setAccept([]); setForm((f) => (f ? { ...f, ...p } : f)); }, []);
   const changeLine = useCallback((n: number, p: Partial<KeptLine>) => { touched.current = true; setErrors([]); setWarnings(null); setAccept([]); setForm((f) => (f ? { ...f, lines: f.lines.map((l, i) => (i === n ? { ...l, ...p } : l)) } : f)); }, []);
@@ -169,7 +181,7 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
   const loose = useMemo(() => { const m = new Map(setup.products.map((p) => [p.id, p.loose])); return (x: string) => m.get(x) ?? false; }, [setup]);
   const prog = useMemo(() => (form ? progressOf(detail?.check ?? null, form, { practice: !!detail?.practice, loose }) : null), [detail, form, loose]);
 
-  const go = (s: Step) => { setStep(s); setOpenAt(null); setFocusAt(null); setTried(false); setErrors([]); requestAnimationFrame(() => top.current?.scrollIntoView({ block: "start" })); };
+  const go = (s: Step) => { setStep(s); setOpenAt(null); setFocusAt(null); setTried(false); setErrors([]); setWarnings(null); setSignature(null); /* the box is empty again: nobody's name stays under other numbers */ requestAnimationFrame(() => top.current?.scrollIntoView({ block: "start" })); };
 
   if (failed && !detail) return <section className="pp-card"><p className="mb-2">{failed}</p><div className="d-flex flex-wrap gap-2"><button type="button" className="btn btn-success btn-lg" onClick={() => void load()}>Try again</button><button type="button" className="btn btn-outline-dark btn-lg" onClick={onBack}>Back to Papers</button></div></section>;
   if (!detail || !form || !prog) return <p className="pp-card" role="status"><i className="bi bi-arrow-repeat pp-spin me-2" aria-hidden="true"></i>Opening the paper…</p>;
@@ -209,7 +221,7 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
   );
 
   const kind = detail.kind;
-  if (status !== "WAITING" && status !== "SAVING") return <PaperSaved detail={detail} setup={setup} photos={photos} opening={photosOpen} onBack={onBack} onNavigate={onNavigate} onChanged={() => void load()} />;
+  if (status !== "WAITING" && status !== "SAVING") return <PaperSaved detail={detail} setup={setup} photos={photos} opening={photosOpen} onBack={onBack} onNavigate={onNavigate} onChanged={() => void load()} onAgain={onAgain} />;
 
   // ───────── the work ─────────
   const amount = isAmount(kind), selling = isSale(kind);
@@ -257,17 +269,18 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
     if (form.lines.some((l) => l.ok || l.skip) && !(await askConfirm("Change it? The app checks the lines again, and what you checked on them starts over.", { ok: "Yes, change it", cancel: "No, go back" }))) return;
     setBusy(true); setErrors([]);
     try {
-      if (touched.current) await paperCall(`/${id}/draft`, { method: "PUT", body: { form, leave: false } }); // what was typed by hand goes along
+      if (touched.current) await keep(form, false); // what was typed by hand goes along
       await paperCall(`/${id}/kind`, { method: "POST", body: { kind: body.kind ?? (kind === "UNKNOWN" ? undefined : kind), locationId: body.locationId ?? detail.locationId } });
       touched.current = false; setStrips({}); await load();
     } catch (e) { setErrors([wordsOf(e)]); } finally { setBusy(false); }
   };
+  const warn = (w: PaperWarning[], from: "save" | "truck") => { setWarnedAt(from); setWarnings(w); setTimeout(() => { const el = document.getElementById("pp-warn"); el?.scrollIntoView({ block: "center" }); el?.focus({ preventScroll: true }); }, 60); };
   const save = async (also: string[] = []) => {
     const yes = [...accept, ...also];
     setBusy(true); setErrors([]);
     try {
       const r = await paperCall<SaveAnswer>(`/${id}/save`, { method: "POST", waitMs: 100_000, body: { form, kind, locationId: detail.locationId, accept: yes, signatures: signature ? [{ signerKind: "STAFF", imagePng: signature }] : [] } });
-      if (r.saved) { saved.current = true; setDone(r); setWarnings(null); if (kind === "DELIVERY") void freshSetup(); top.current?.scrollIntoView({ block: "start" }); } else { setAccept(yes); setWarnings(r.warnings); }
+      if (r.saved) { saved.current = true; dropTyped(id); setDone(r); setWarnings(null); if (kind === "DELIVERY") void freshSetup(); top.current?.scrollIntoView({ block: "start" }); } else { setAccept(yes); warn(r.warnings, "save"); }
     } catch (e) {
       setWarnings(null);
       setErrors(e instanceof NoAnswer ? ["There was no answer from the server. Wait for the internet, then tap Save again. The same paper is never saved twice."] : e instanceof PaperError && e.list.length ? e.list : [wordsOf(e)]);
@@ -276,16 +289,20 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
   const keepOnly = async () => {
     if (!(await askConfirm("Keep the paper only? The photo is filed and the stock stays the same.", { ok: "Yes, keep the paper only", cancel: "No, go back" }))) return;
     setBusy(true);
-    try { await paperCall(`/${id}/keep`, { method: "POST" }); saved.current = true; toast("Paper kept. No stock changed."); onBack(); } catch (e) { setErrors([wordsOf(e)]); } finally { setBusy(false); }
+    try { await paperCall(`/${id}/keep`, { method: "POST" }); saved.current = true; dropTyped(id); toast("Paper kept. No stock changed."); onBack(); } catch (e) { setErrors([wordsOf(e)]); } finally { setBusy(false); }
   };
   const throwAway = async () => {
     if (!(await askConfirm("Throw this paper away? Its photo is deleted. No stock or money has changed.", { ok: "Throw it away", cancel: "Keep it", danger: true }))) return;
     setBusy(true);
-    try { await paperCall(`/${id}/cancel`, { method: "POST" }); saved.current = true; toast("Paper thrown away."); onBack(); } catch (e) { setErrors([wordsOf(e)]); } finally { setBusy(false); }
+    try { await paperCall(`/${id}/cancel`, { method: "POST" }); saved.current = true; dropTyped(id); toast("Paper thrown away."); onBack(); } catch (e) { setErrors([wordsOf(e)]); } finally { setBusy(false); }
   };
-  const toTruck = async () => {
+  const toTruck = async (also: string[] = []) => {
+    const yes = [...accept, ...also];
     setBusy(true); setErrors([]);
-    try { const t = await paperCall<PaperTruck>(`/${id}/truck`, { method: "POST", body: { form } }); sendToTruck(t); onNavigate("truck"); }
+    try {
+      const t = await paperCall<PaperTruck | { warnings: PaperWarning[] }>(`/${id}/truck`, { method: "POST", body: { form, accept: yes } });
+      if ("warnings" in t) { setAccept(yes); warn(t.warnings, "truck"); } else { setWarnings(null); dropTyped(id); sendToTruck(t); onNavigate("truck"); }
+    }
     catch (e) { setErrors(e instanceof PaperError && e.list.length ? e.list : [wordsOf(e)]); } finally { setBusy(false); }
   };
   const addLine = (sale = 0) => {
@@ -396,14 +413,14 @@ export default function PaperWork({ id, setup: first, sheetDate, waiting, onBack
           )}
 
           {errors.length > 0 && <div className="alert alert-danger" role="alert">{errors.length === 1 ? errors[0] : <ul className="mb-0 ps-3">{errors.map((e) => <li key={e}>{e}</li>)}</ul>}</div>}
-          {step === "sign" && warnings && (
-            <div className="pp-warn" role="alertdialog" aria-label="Look at this first">
+          {warnings && (
+            <div id="pp-warn" className="pp-warn" role="alertdialog" aria-label="Look at this first" tabIndex={-1}>
               <h3 className="h5"><i className="bi bi-exclamation-triangle-fill me-2" aria-hidden="true"></i>Look at this first</h3>
-              <ul>{warnings.map((w) => <li key={w.code}>{w.text}{w.doc && DOC_TAB[w.doc.type] && <button type="button" className="btn btn-outline-dark" onClick={() => onNavigate(DOC_TAB[w.doc!.type]!)}>See {w.doc.no}</button>}</li>)}</ul>
+              <ul>{warnings.map((w) => <li key={w.code}>{warnedAt === "truck" ? w.text.replaceAll("Save anyway", "Go on anyway") : w.text}{w.doc && DOC_TAB[w.doc.type] && <button type="button" className="btn btn-outline-dark" onClick={() => onNavigate(DOC_TAB[w.doc!.type]!)}>See {w.doc.no}</button>}</li>)}</ul>
               <div className="pp-warn-btns">
-                <button type="button" className="btn btn-outline-dark btn-lg" onClick={() => setWarnings(null)}>Go back</button>
-                {warnings.some((w) => ["SAME_NO", "SAME_LINES", "RECENT", "COUNTED", "SAME_SALE", "SAME_AMOUNT", "WALKINS"].includes(w.code)) && <button type="button" className="btn btn-outline-dark btn-lg" onClick={() => void keepOnly()}>{warnings.some((w) => w.code === "COUNTED") && kind === "DELIVERY" ? "Already counted, keep the paper only" : "Already in the app, keep the paper only"}</button>}
-                <button type="button" className="btn btn-warning btn-lg" onClick={() => void save(warnings.map((w) => w.code))}>Save anyway</button>
+                <button type="button" className="btn btn-outline-dark btn-lg" onClick={() => { const at = fixAt(warnings, kind); setWarnings(null); if (at && at !== step) go(at); }}>Go back{neverSaved(warnings) ? " and correct the number" : ""}</button>
+                {maybeThere(warnings) && !detail.docs.length && <button type="button" className="btn btn-outline-dark btn-lg" onClick={() => void keepOnly()}>{warnings.some((w) => w.code === "COUNTED") && kind === "DELIVERY" ? "Already counted, keep the paper only" : "Already in the app, keep the paper only"}</button>}
+                {!neverSaved(warnings) && <button type="button" className="btn btn-warning btn-lg" onClick={() => void (warnedAt === "truck" ? toTruck : save)(warnings.map((w) => w.code))}>{warnedAt === "truck" ? "Go on anyway" : "Save anyway"}</button>}
               </div>
             </div>
           )}

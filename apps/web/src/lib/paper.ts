@@ -33,11 +33,11 @@ export interface PaperForm {
   typedPacks: number | null; typedLines: number | null; lines: KeptLine[]; sales: SaleForm[];
 }
 export interface DocRef { n: number; type: string; id: string; no: string }
-/** A question for the owner. PRICE: `appMinor` is the selling price now, `offerMinor` the one offered, `chosenMinor` the one the owner said Yes to. */
-export interface PaperAsk { id: string; type: "COST" | "OWE" | "SUPPLIER" | "PRICE"; text: string; state: "open" | "yes" | "no"; appMinor?: number; costMinor?: number; offerMinor?: number; chosenMinor?: number }
+/** A question for the owner. PRICE: `appMinor` is the selling price now, `offerMinor` the one offered, `chosenMinor` the one the owner said Yes to. SUPPLIER: `like` are names on the list almost like the new one, `chosenName` the one it was. */
+export interface PaperAsk { id: string; type: "COST" | "OWE" | "SUPPLIER" | "PRICE"; text: string; state: "open" | "yes" | "no"; appMinor?: number; costMinor?: number; offerMinor?: number; chosenMinor?: number; like?: { id: string; name: string }[]; chosenName?: string }
 export interface PaperDetail {
   id: string; kind: PaperKind | "UNKNOWN"; kindLabel: string; status: "READING" | "WAITING" | "SAVING" | "SAVED" | "KEPT_ONLY" | "CANCELLED"; locationId: string; locationName: string; locationCode: string | null;
-  practice: boolean; pages: number[]; photo: boolean; check: PaperCheck | null; form: PaperForm; notes: string[]; written: { store: string | null; date: string; party: string; note: string; /** A move whose paper says the rice came to this very store. */ toHere: boolean; /** Suppliers or customers with a name almost like the written one. */ like: string[] } | null; zoom: number[];
+  practice: boolean; pages: number[]; photo: boolean; check: PaperCheck | null; form: PaperForm; /** Which form the server has (lib/paper-draft.ts). */ stamp: string; notes: string[]; written: { store: string | null; date: string; party: string; note: string; /** A move whose paper says the rice came to this very store. */ toHere: boolean; /** Suppliers or customers with a name almost like the written one. */ like: string[] } | null; zoom: number[];
   /** The reader sees another kind than the one chosen, or none is chosen yet. `who`: only these may save that kind. */
   looksLike: { kind: PaperKind; label: string; who: string | null } | null;
   docs: DocRef[]; asks: PaperAsk[]; different: boolean; documentNo: string | null; takenBy: string; createdAt: string; savedBy: string | null; savedAt: string | null; undoneBy: string | null; undoneAt: string | null;
@@ -48,6 +48,14 @@ export interface PaperRow {
   documentNo: string | null; docs: number; asks: number; undone: boolean; lines: number; short: number | null; takenBy: string; savedBy: string | null; checkingBy: string | null; createdAt: string; savedAt: string | null;
 }
 export interface PaperWarning { code: string; text: string; doc?: DocRef }
+/** Papers with one of these may be in the app already: the photo can be filed without saving anything. */
+const MAYBE_THERE = ["SAME_NO", "SAME_LINES", "SAME_PAPER", "SAME_SLIP", "RECENT", "MOVED", "COUNTED", "SAME_SALE", "SAME_AMOUNT", "WALKINS"];
+export const maybeThere = (w: readonly PaperWarning[]): boolean => w.some((x) => MAYBE_THERE.includes(x.code));
+/** "Save anyway" does not help here: a sales slip number is saved once. */
+export const neverSaved = (w: readonly PaperWarning[]): boolean => w.some((x) => x.code === "SAME_SLIP");
+const FIX_AT: Record<string, "what" | "lines"> = { SAME_SLIP: "what", SAME_NO: "what", DATE: "what", DIRECTION: "what", WAREHOUSE: "what", NEW_SUPPLIER: "what", OPEN_ORDER: "what", OTHER_ORDER: "what", EXTRA: "lines", MORE: "lines", SHORT: "lines", COUNT_AGAIN: "lines", NEW_CUSTOMER: "lines" };
+/** Where "Go back" leads: the step with the thing the first warning is about. Null: stay here. A pre-order has its customer on the first step. */
+export const fixAt = (w: readonly PaperWarning[], kind: string): "what" | "lines" | null => { const c = w.find((x) => FIX_AT[x.code])?.code; return !c ? null : c === "NEW_CUSTOMER" && kind === "ORDER" ? "what" : FIX_AT[c]!; };
 export type SaveAnswer = { saved: true; docs: DocRef[]; no: string; next: string | null; asked: number } | { saved: false; warnings: PaperWarning[] };
 
 // ───────────────────────── calls ─────────────────────────
@@ -209,6 +217,21 @@ export function totalWords(lines: Pick<KeptLine, "productId" | "got">[], product
 export const needsSignature = (kind: string): boolean => kind !== "COUNT";
 export const isAmount = (kind: string): boolean => AMOUNT_KINDS.includes(kind);
 
+/** Cash of an earlier day was maybe counted that day, so the app asks where it is before it touches today's drawer. */
+export const oldCash = (kind: string, f: PaperForm, today = todayManila()): boolean => kind === "CREDIT_PAYMENT" && f.method === "cash" && !!f.date && f.date < today;
+
+/** Each rice of the paper with what it costs. A free sack (price 0) is averaged with the paid ones; an empty price means not known. */
+function ricePrices(f: PaperForm): Map<string, { got: number; priceMinor: number | null }> {
+  const by = new Map<string, { got: number; sum: number; priced: boolean }>();
+  for (const l of f.lines) {
+    if (l.skip || !l.productId || !l.got) continue;
+    const r = by.get(l.productId) ?? { got: 0, sum: 0, priced: true };
+    r.got += l.got; if (l.priceMinor === null) r.priced = false; else r.sum += l.priceMinor * l.got;
+    by.set(l.productId, r);
+  }
+  return new Map([...by].map(([id, r]) => [id, { got: r.got, priceMinor: r.priced ? Math.round(r.sum / r.got) || null : null }]));
+}
+
 /** The first step ("What is this paper?"), in the server's order. Empty when the lines can be checked. */
 export function headNeeds(kind: string, f: PaperForm, o: { owner: boolean; today?: string }): string[] {
   const out: string[] = [], today = o.today ?? todayManila();
@@ -228,6 +251,7 @@ export function headNeeds(kind: string, f: PaperForm, o: { owner: boolean; today
   if (kind === "EXPENSE" && !f.cash) out.push("Choose if it was paid from the drawer.");
   if (kind === "CREDIT_PAYMENT" && !f.customerId) out.push("Choose the customer who paid.");
   if (kind === "CREDIT_PAYMENT" && f.method !== "cash" && f.method !== "gcash") out.push("Choose Cash or GCash.");
+  if (oldCash(kind, f, today) && !f.cash) out.push("Choose where this cash is now.");
   if (kind === "ORDER" && !f.customerId && f.customerName.trim().length < 2) out.push("Choose or type the customer.");
   return out;
 }
@@ -246,10 +270,10 @@ export function linesNeed(kind: string, f: PaperForm, p: Progress, customers: Pa
   if (isAmount(kind)) return out;
   if (!live.length) out.push("There are no lines yet. Add the rice on the paper.");
   if (kind === "RESACK" && live.length && (!live.some((v) => v.kept.side === "in") || !live.some((v) => v.kept.side === "out") || live.some((v) => !v.kept.side))) out.push("Mark every line as Went in or Came out.");
-  if (kind === "DELIVERY" && f.makeOrder && live.some((v) => (v.kept.got ?? 0) > 0 && !v.kept.priceMinor)) out.push("Type the price of every rice, so what you owe is right.");
+  if (kind === "DELIVERY" && f.makeOrder && [...ricePrices(f).values()].some((r) => r.priceMinor === null)) out.push("Type the price of every rice, so what you owe is right.");
   if (isSale(kind)) {
-    const sales = f.sales.filter((s) => !s.skip && live.some((v) => v.kept.sale === s.n));
-    if (live.length && !sales.length) out.push("Every sale on this page is set to Skip.");
+    const sales = f.sales.filter((s) => !s.skip && live.some((v) => v.kept.sale === s.n && v.kept.got !== 0));
+    if (live.some((v) => v.kept.got !== 0) && !sales.length) out.push("Every sale on this page is set to Skip.");
     for (const s of sales) {
       const who = s.written || s.newName || "Walk-in";
       if (!s.method) out.push(`${who}: choose how it was paid.`);
@@ -283,22 +307,15 @@ export function totalNote(kind: string, check: PaperCheck | null, f: PaperForm, 
 /** A supplier that is typed, not chosen from the list. */
 export const newSupplier = (kind: string, f: PaperForm, suppliers: PaperSetup["suppliers"] = []): string | null => {
   const name = f.supplierName.trim();
-  return kind === "DELIVERY" && !f.supplierId && name.length >= 2 && !suppliers.some((s) => s.name.trim().toLowerCase() === name.toLowerCase()) ? name : null;
+  return kind === "DELIVERY" && !f.supplierId && !f.purchaseOrderId && name.length >= 2 && !suppliers.some((s) => s.name.trim().toLowerCase() === name.toLowerCase()) ? name : null;
 };
 
 /** The costs this delivery changes, old and new, for the one who may see costs. Not when a supplier order already says the cost. */
 export function newCosts(kind: string, f: PaperForm, products: PaperProduct[]): { id: string; name: string; was: number; now: number; priceMinor: number }[] {
   if (kind !== "DELIVERY" || f.purchaseOrderId) return [];
-  const by = new Map<string, { got: number; sum: number; priced: boolean }>();
-  for (const l of f.lines) {
-    if (l.skip || !l.productId || !l.got) continue;
-    const r = by.get(l.productId) ?? { got: 0, sum: 0, priced: true };
-    r.got += l.got; if (l.priceMinor) r.sum += l.priceMinor * l.got; else r.priced = false;
-    by.set(l.productId, r);
-  }
-  return [...by].flatMap(([id, r]) => {
-    const p = products.find((x) => x.id === id), now = Math.round(r.sum / r.got);
-    return p && typeof p.costMinor === "number" && r.priced && now !== p.costMinor ? [{ id, name: p.name, was: p.costMinor, now, priceMinor: p.priceMinor }] : [];
+  return [...ricePrices(f)].flatMap(([id, { priceMinor: now }]) => {
+    const p = products.find((x) => x.id === id);
+    return p && typeof p.costMinor === "number" && now !== null && now !== p.costMinor ? [{ id, name: p.name, was: p.costMinor, now, priceMinor: p.priceMinor }] : [];
   });
 }
 
@@ -324,7 +341,7 @@ export function saveDoes(kind: string, f: PaperForm, o: { store: string; to: str
     case "SLIP": case "NOTEBOOK": return `The stock of ${o.store} goes down.${f.sales.some((s) => !s.skip && s.method === "cash") ? (f.cash === "drawer" ? " The cash is added to today's drawer." : " Today's drawer stays the same.") : ""}`;
     case "SUPPLIER_PAYMENT": return `What you owe ${f.supplierName || "this supplier"} goes down by ${amount}.${old ? ` It is recorded today, with ${dayWords(f.date)} in its note.` : ""}`;
     case "EXPENSE": return `An expense of ${amount} is recorded for ${o.store}${old ? ` on ${dayWords(f.date)}` : ""}. ${f.cash === "drawer" ? "It comes out of the drawer." : "The drawer stays the same."}`;
-    case "CREDIT_PAYMENT": return `The credit of ${f.customerName || "this customer"} goes down by ${amount}.${f.method === "cash" ? " The cash goes into the drawer." : ""}${old && Date.parse(`${today}T12:00:00+08:00`) - Date.parse(`${f.date}T12:00:00+08:00`) >= 3 * 86_400_000 ? " The paper is old, so it is recorded today." : ""}`;
+    case "CREDIT_PAYMENT": return `The credit of ${f.customerName || "this customer"} goes down by ${amount}.${f.method !== "cash" ? "" : !oldCash(kind, f, today) || f.cash === "drawer" ? " The cash goes into today's drawer." : " Today's drawer stays the same."}${old && Date.parse(`${today}T12:00:00+08:00`) - Date.parse(`${f.date}T12:00:00+08:00`) >= 3 * 86_400_000 ? " The paper is old, so it is recorded today." : ""}`;
     case "ORDER": return `A pre-order is made at ${o.store}. It waits in Orders.`;
     default: return "";
   }

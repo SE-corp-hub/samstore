@@ -77,7 +77,7 @@ export function LineCard({ view, of, kind, setup, form, practice, strip, looking
   const options = [...new Set([...(line?.productId ? [line.productId] : []), ...(line?.options ?? [])])].slice(0, 4);
   const pickRice = !kept.productId || allRice || (state === "open" && why.some((w) => w === "NAME" || w === "NAME_OTHER" || w === "SIZE"));
   // The price was read and fits: one box less to look at. "Change" still shows it.
-  const priceBox = isSale(kind) || (two && setup.owner && setup.cost && (wide || !line || !kept.priceMinor || why.some((w) => w === "PRICE_FAR" || w === "NO_COST" || w === "LINE_SUM")));
+  const priceBox = isSale(kind) || (two && setup.owner && setup.cost && (wide || !line || kept.priceMinor === null || why.some((w) => w === "PRICE_FAR" || w === "NO_COST" || w === "LINE_SUM")));
   // New rice comes in with a delivery, or is found by a count. The stock-only login sees no prices, so others add it.
   const canAdd = kind === "DELIVERY" || kind === "COUNT";
   const addRice = canAdd && setup.money ? <button type="button" className="btn btn-lg btn-outline-dark" onClick={() => setAdding(true)}><i className="bi bi-plus-lg me-1" aria-hidden="true"></i>Add a new item</button> : null;
@@ -155,7 +155,7 @@ export function LineCard({ view, of, kind, setup, form, practice, strip, looking
               <div className="pp-picks">{(["in", "out"] as const).map((s) => <button key={s} type="button" className={`btn btn-lg ${kept.side === s ? "btn-dark" : "btn-outline-dark"}`} aria-pressed={kept.side === s} onClick={() => onChange({ side: s })}>{s === "in" ? "Went in" : "Came out"}</button>)}</div>
             </div>
           )}
-          {priceBox && <PesoBox id={`${id}-price`} label="Price of one (₱)" value={kept.priceMinor} onChange={(priceMinor) => onChange({ priceMinor })} />}
+          {priceBox && <PesoBox id={`${id}-price`} label={two ? "Price of one (₱), 0 if it was free" : "Price of one (₱)"} value={kept.priceMinor} onChange={(priceMinor) => onChange({ priceMinor })} />}
         </div>
         {money && kept.paper !== null && (
           <p className={`pp-sum ${fits === false ? "is-bad" : "is-ok"}`}>
@@ -192,7 +192,7 @@ export function SaleHead({ sale, setup, kind, onChange, totalMinor }: { sale: Sa
   const id = `sale-${sale.n}`;
   const value = sale.customerId ?? (sale.newName ? "new" : "");
   const elsewhere = !!sale.method && sale.method !== "cash" && sale.method !== "utang"; // GCash and the like have a reference number
-  const missing = !sale.skip && ((!!sale.written && !sale.customerId && !sale.newName) || !sale.method || (elsewhere && !sale.reference) || noCredit(sale, setup.customers));
+  const missing = !sale.skip && ((!!sale.written && !sale.customerId && !sale.newName) || !sale.method || noCredit(sale, setup.customers));
   // Who and how is one short line once it is known. It stays open while the person fills it in, until they tap Done.
   const [wide, setWide] = useState(missing);
   const title = <div className="pp-sale-title"><strong>{saleName(sale, setup)}</strong>{!wide && !missing && <span className="pp-soft">{sale.skip ? "Skipped, already in the app" : sale.method ? PAY_WORD[sale.method] : ""}</span>}<span className="pp-num">{peso(totalMinor)}</span></div>;
@@ -216,7 +216,7 @@ export function SaleHead({ sale, setup, kind, onChange, totalMinor }: { sale: Sa
             {(Object.keys(PAY_WORD) as SalePay[]).map((m) => <option key={m} value={m}>{PAY_WORD[m]}</option>)}
           </select>
         </label>
-        {elsewhere && <label className="pp-num-field" htmlFor={`${id}-ref`}>Reference number<input id={`${id}-ref`} className="form-control form-control-lg" maxLength={60} value={sale.reference} onChange={(e) => onChange({ reference: e.target.value })} /></label>}
+        {elsewhere && <label className="pp-num-field" htmlFor={`${id}-ref`}>Reference number (if written)<input id={`${id}-ref`} className="form-control form-control-lg" maxLength={60} value={sale.reference} onChange={(e) => onChange({ reference: e.target.value })} /></label>}
       </div>
       {!sale.skip && noCredit(sale, setup.customers) && <p className="pp-sum is-bad" role="status"><i className="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>{saleName(sale, setup)} has no credit limit yet. The owner sets it in Credit. Or choose Cash or GCash.</p>}
       <div className="pp-sale-end">

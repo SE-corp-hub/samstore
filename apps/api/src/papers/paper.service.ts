@@ -28,10 +28,10 @@ export const forbidden = (message: string): { ok: false; error: ApiError } => ({
 export const missing = (message = "Paper not found"): { ok: false; error: ApiError } => ({ ok: false, error: { type: "not_found", message } });
 
 export interface DocRef { n: number; type: string; id: string; no: string }
-/** A question for the owner. COST: `appMinor` is the cost used, `wasMinor` the one before this paper. PRICE: `appMinor` is the selling price now, `offerMinor` the one offered, `chosenMinor` the one the owner said Yes to. */
+/** A question for the owner. COST: `appMinor` is the cost used, `wasMinor` the one before this paper. PRICE: `appMinor` is the selling price now, `offerMinor` the one offered, `chosenMinor` the one the owner said Yes to. OWE: `paperMinor` is what it comes to. SUPPLIER: `like` are names on the list almost like the new one, `chosenName` the one it was. */
 export interface PaperAsk {
   id: string; type: "COST" | "OWE" | "SUPPLIER" | "PRICE"; productId?: string; name?: string; orderId?: string; text: string; state: "open" | "yes" | "no";
-  paperMinor?: number; appMinor?: number; wasMinor?: number; costMinor?: number; offerMinor?: number; chosenMinor?: number;
+  paperMinor?: number; appMinor?: number; wasMinor?: number; costMinor?: number; offerMinor?: number; chosenMinor?: number; like?: { id: string; name: string }[]; chosenName?: string;
 }
 /** What each reader answered, with the short ids they were given. Never changed after, except by a closer look. */
 export interface KeptReading { pair: PhotoPair; first: Read<PaperAnswer>; second: Read<SecondAnswer>; products: Record<string, string>; stores: Record<string, string>; zoomed: number[] }
@@ -346,13 +346,15 @@ export async function setKind(storeId: string, actor: Actor, id: string, input: 
   if (!kind) return invalid("Choose what this paper is.");
   const no = kindRefusal(actor.role, kind);
   if (no) return forbidden(no);
-  const place = await placeFor(storeId, actor, input.locationId ?? p.locationId);
-  if (!place.ok) return place;
-  if (kind === p.kind && place.value.id === p.locationId) return { ok: true, value: { id } };
+  // A paper that already waits at its store is finished there, also when the owner turned the switch off since.
+  const at = input.locationId && input.locationId !== p.locationId ? await placeFor(storeId, actor, input.locationId) : null;
+  if (at && !at.ok) return at;
+  const locationId = at?.value.id ?? p.locationId;
+  if (kind === p.kind && locationId === p.locationId) return { ok: true, value: { id } };
   const r = p.read as unknown as KeptReading | null;
-  const again = r?.first.answer ? await checkAgain(storeId, place.value.id, kind, r) : null;
+  const again = r?.first.answer ? await checkAgain(storeId, locationId, kind, r) : null;
   await prisma.paperScan.update({ where: { id }, data: {
-    kind, locationId: place.value.id,
+    kind, locationId,
     ...(again ? { check: again.check as unknown as Prisma.InputJsonValue, kept: again.form as unknown as Prisma.InputJsonValue, supplierId: again.supplierId } : {}),
   } });
   return { ok: true, value: { id } };
@@ -377,6 +379,9 @@ const hideMoney = (role: string, kind: string): boolean => isInventoryRole(role)
 export const heldBy = (p: Pick<PaperScan, "checkingById" | "checkingAt">, userId: string, now = Date.now()): string | null =>
   p.checkingById && p.checkingById !== userId && p.checkingAt && now - p.checkingAt.getTime() < CHECKING_MS ? p.checkingById : null;
 
+/** Which form is on the server now. A tablet that lost the internet knows by it if its own newer copy still belongs on top. */
+const stampOf = (kept: unknown): string => createHash("sha1").update(JSON.stringify(kept ?? null)).digest("hex").slice(0, 16);
+
 export async function paperDetail(storeId: string, actor: Actor, id: string) {
   const got = await paperFor(storeId, actor, id);
   if (!got.ok) return got;
@@ -397,7 +402,7 @@ export async function paperDetail(storeId: string, actor: Actor, id: string) {
   const body = {
     id: p.id, kind: p.kind, kindLabel: isPaperKind(p.kind) ? KIND_LABEL[p.kind] : "Paper", status: p.status, locationId: p.locationId, locationName: place?.name ?? "", locationCode: place?.code ?? null,
     practice: photoMode(place?.photoPaper) === "practice", pages: photos.map((x) => x.page), photo: photos.length > 0 && seesPhoto(actor, p),
-    check, form: p.kept ? formFrom(p.kept) : { ...EMPTY_FORM }, notes: p.notes as string[],
+    check, form: p.kept ? formFrom(p.kept) : { ...EMPTY_FORM }, stamp: stampOf(p.kept), notes: p.notes as string[],
     /** What the paper says about itself, to show beside the form. */
     written: a ? { store: saysName, date: a.date_written, party: a.party, note: a.note, toHere: r!.stores[a.to_store] === p.locationId, like } : null,
     /** The reader sees another kind than the one chosen (or none is chosen yet). `who`: this login may not save that kind, and these may. */
@@ -450,7 +455,7 @@ export function trustForm(form: PaperForm, p: PaperScan, role: string): PaperFor
 }
 
 /** "Finish later": the form is kept and the paper goes back to Waiting for whoever checks it next. */
-export async function keepDraft(storeId: string, actor: Actor, id: string, input: unknown, leave: boolean): Promise<PaperResult<{ id: string }>> {
+export async function keepDraft(storeId: string, actor: Actor, id: string, input: unknown, leave: boolean): Promise<PaperResult<{ id: string; stamp: string }>> {
   const got = await paperFor(storeId, actor, id);
   if (!got.ok) return got;
   const p = got.value;
@@ -458,7 +463,7 @@ export async function keepDraft(storeId: string, actor: Actor, id: string, input
   const held = await heldRefusal(p, actor);
   if (held) return held;
   await prisma.paperScan.updateMany({ where: { id, status: "WAITING" }, data: { kept: trustForm(formFrom(input), p, actor.role) as unknown as Prisma.InputJsonValue, ...(leave ? { checkingById: null, checkingAt: null } : { checkingById: actor.userId, checkingAt: new Date() }) } });
-  return { ok: true, value: { id } };
+  return { ok: true, value: { id, stamp: stampOf((await prisma.paperScan.findUnique({ where: { id }, select: { kept: true } }))?.kept) } };
 }
 
 /** "Throw away": the photo goes too. The one who took it, or the owner or a manager. */
@@ -497,19 +502,20 @@ export async function paperListOf(storeId: string, actor: Actor, q: { tab?: stri
   const own = seesEveryStore(actor.role) ? q.locationId || null : actor.homeLocationId ?? "__no_store__";
   const tab: PaperTab = q.tab === "saved" || q.tab === "different" ? q.tab : "waiting";
   const before = q.before && !Number.isNaN(Date.parse(q.before)) ? new Date(q.before) : null;
+  const where: Prisma.PaperScanWhereInput = {
+    storeId, ...(own ? { locationId: own } : {}), ...(isInventoryRole(actor.role) ? { kind: { in: ["UNKNOWN", ...kindsFor(actor.role)] } } : {}),
+    ...(tab === "waiting" ? { status: { in: ["READING", "WAITING", "SAVING"] } } : tab === "saved" ? { status: { in: ["SAVED", "KEPT_ONLY"] } } : { status: "SAVED", different: true }),
+  };
+  const total = tab === "waiting" ? await prisma.paperScan.count({ where }) : null; // the page below has 40 at most
   const rows = await prisma.paperScan.findMany({
-    where: {
-      storeId, ...(own ? { locationId: own } : {}), ...(isInventoryRole(actor.role) ? { kind: { in: ["UNKNOWN", ...kindsFor(actor.role)] } } : {}),
-      ...(tab === "waiting" ? { status: { in: ["READING", "WAITING", "SAVING"] } } : tab === "saved" ? { status: { in: ["SAVED", "KEPT_ONLY"] } } : { status: "SAVED", different: true }),
-      ...(before ? { createdAt: { lt: before } } : {}),
-    },
+    where: { ...where, ...(before ? { createdAt: { lt: before } } : {}) },
     orderBy: { createdAt: "desc" }, take: 40,
     select: { id: true, kind: true, status: true, locationId: true, location: { select: { name: true, code: true } }, partyName: true, paperNo: true, paperDate: true, documentNo: true, docs: true, asks: true, different: true, takenById: true, savedById: true, savedAt: true, undoneAt: true, checkingById: true, checkingAt: true, createdAt: true, kept: true, check: true, photos: { where: { page: 1 }, take: 1, select: { tiny: true } } },
   });
   const names = await namesOf(rows.flatMap((r) => [r.takenById, r.savedById, r.checkingById]));
   const owner = isOwnerLogin(actor.role);
   return {
-    tab, more: rows.length === 40,
+    tab, total, more: rows.length === 40,
     papers: rows.map((r) => ({
       id: r.id, kind: r.kind, label: isPaperKind(r.kind) ? KIND_LABEL[r.kind] : r.status === "WAITING" ? "Choose what it is" : "Paper", status: r.status, locationId: r.locationId, store: r.location.name, code: r.location.code,
       // A small picture of page 1, so a paper is found by its looks. The same people see it as see the photo.

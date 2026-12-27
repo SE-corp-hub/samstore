@@ -15,7 +15,7 @@ import PaperTake, { PickPhoto } from "./PaperTake";
 import PaperWork from "./PaperWork";
 
 type ListTab = "waiting" | "saved" | "different";
-type View = { at: "list" } | { at: "take"; file: File | null; kind: PaperKind | null } | { at: "paper"; id: string; sheetDate: string | null } | { at: "sheets" };
+type View = { at: "list" } | { at: "take"; file: File | null; kind: PaperKind | null } | { at: "paper"; id: string; sheetDate: string | null; /** Opened once more, as a waiting paper. */ again?: number } | { at: "sheets" };
 const inAddress = (): string | null => { try { return new URL(window.location.href).searchParams.get("paper"); } catch { return null; } };
 const ago = (iso: string): string => { const h = Math.floor((Date.now() - new Date(iso).getTime()) / 3_600_000); return h >= 24 ? `${Math.floor(h / 24)} day${h >= 48 ? "s" : ""} waiting` : ""; };
 
@@ -54,9 +54,9 @@ export default function PaperPanel({ onNavigate }: { onNavigate?: (tab: string) 
     if (!before && !quiet) setRows(null);
     setListError(null);
     try {
-      const r = await paperCall<{ papers: PaperRow[]; more: boolean }>(`?tab=${which}${store ? `&locationId=${encodeURIComponent(store)}` : ""}${before ? `&before=${encodeURIComponent(before)}` : ""}`);
+      const r = await paperCall<{ papers: PaperRow[]; more: boolean; total: number | null }>(`?tab=${which}${store ? `&locationId=${encodeURIComponent(store)}` : ""}${before ? `&before=${encodeURIComponent(before)}` : ""}`);
       setRows((x) => (before && x ? [...x, ...r.papers] : r.papers)); setMore(r.more);
-      if (which === "waiting" && !before) setWaiting(r.papers.length);
+      if (which === "waiting" && !before) setWaiting(r.total ?? r.papers.length);
     } catch (e) { setRows((x) => (quiet && x ? [...x] : x ?? [])); if (!quiet) setListError(wordsOf(e)); }
   }, []);
   const loadOutbox = useCallback(() => { void waitingPhotos().then(setOutbox); }, []);
@@ -104,8 +104,8 @@ export default function PaperPanel({ onNavigate }: { onNavigate?: (tab: string) 
   if (view.at === "sheets") return <section className="pp"><PaperSheets setup={setup} onStore={(id) => void loadSetup(id)} onBack={toList} /></section>;
   if (view.at === "paper") return (
     <section className="pp">
-      <PaperWork key={view.id} id={view.id} setup={setup} sheetDate={view.sheetDate} waiting={waiting} onBack={toList} onSetup={newSetup} onNavigate={(t) => onNavigate?.(t)}
-        onNext={() => { void paperCall<{ papers: PaperRow[] }>("?tab=waiting").then((r) => { const next = r.papers.filter((p) => !p.checkingBy && p.id !== view.id).pop(); setWaiting(r.papers.length); if (next) show({ at: "paper", id: next.id, sheetDate: null }); else toList(); }).catch(toList); }} />
+      <PaperWork key={`${view.id}:${view.again ?? 0}`} id={view.id} setup={setup} sheetDate={view.sheetDate} waiting={waiting} onBack={toList} onSetup={newSetup} onNavigate={(t) => onNavigate?.(t)} onAgain={(id) => { setWaiting((n) => n + 1); show({ at: "paper", id, sheetDate: null, again: (view.again ?? 0) + 1 }); }}
+        onNext={() => { void paperCall<{ papers: PaperRow[]; total: number | null }>("?tab=waiting").then((r) => { const next = r.papers.filter((p) => !p.checkingBy && p.id !== view.id).pop(); setWaiting(r.total ?? r.papers.length); if (next) show({ at: "paper", id: next.id, sheetDate: null }); else toList(); }).catch(toList); }} />
     </section>
   );
   if (view.at === "take" && mineOn.length) return (
@@ -141,11 +141,11 @@ export default function PaperPanel({ onNavigate }: { onNavigate?: (tab: string) 
       )}
       {outbox.length > 0 && (
         <section className="pp-card pp-outbox" aria-label="Photos waiting on this tablet">
-          <h2 className="h5 mb-1"><i className="bi bi-wifi-off me-2" aria-hidden="true"></i>{outbox.length === 1 ? "1 photo on this tablet, waiting for the internet" : `${outbox.length} photos on this tablet, waiting for the internet`}</h2>
+          <h2 className="h5 mb-1"><i className={`bi ${outbox.every((p) => p.said) ? "bi-exclamation-triangle-fill" : "bi-wifi-off"} me-2`} aria-hidden="true"></i>{outbox.length === 1 ? "1 photo" : `${outbox.length} photos`} on this tablet, {outbox.every((p) => p.said) ? "not sent" : "waiting for the internet"}</h2>
           <ul>{outbox.map((p) => (
             <li key={p.key}>
               <img src={p.pages[0]?.small} alt="" />
-              <span>{setup.stores.find((s) => s.id === p.locationId)?.name ?? "Store"}, {whenWords(new Date(p.at).toISOString())}{p.pages.length > 1 ? `, ${p.pages.length} pages` : ""}{p.userId !== me ? <small>Sent when the person who took it logs in on this tablet.</small> : null}</span>
+              <span>{setup.stores.find((s) => s.id === p.locationId)?.name ?? "Store"}, {whenWords(new Date(p.at).toISOString())}{p.pages.length > 1 ? `, ${p.pages.length} pages` : ""}{p.userId !== me ? <small>Sent when the person who took it logs in on this tablet.</small> : p.said ? <small className="is-said">Not sent: {p.said}</small> : null}</span>
               <button type="button" className="btn btn-outline-danger" onClick={() => void (async () => { if (await askConfirm("Delete this photo from the tablet? It was not sent yet.", { ok: "Delete it", cancel: "Keep it", danger: true })) await dropPhoto(p.key); })()}>Delete</button>
             </li>
           ))}</ul>
